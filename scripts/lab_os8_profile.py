@@ -4,7 +4,7 @@ import json
 from reference_bridge_profile import verify_scope
 
 PROFILE = "lab-os8-snapshot-patch"
-VERSION = "1.25.9003"
+VERSION = "1.25.9004"
 BASE = "1.25.1"
 TAG = f"zenplus-{PROFILE}-v{VERSION}"
 REFERENCE = "00a1f3a6-a93f-4143-abe3-f63f5d05fdf1"

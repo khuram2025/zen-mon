@@ -1321,7 +1321,7 @@ def sign_and_archive(build_dir, manifest, version, provenance, *, filename=None)
             fpath = Path(root) / fname
             if fpath.name in ("checksums.sha256", "manifest.json.sig"):
                 continue
-            rel = fpath.relative_to(build_dir)
+            rel = fpath.relative_to(build_dir).as_posix()
             h = sha256_file(str(fpath))
             checksums_lines.append(f"{h}  {rel}")
     (build_dir / "checksums.sha256").write_text("\n".join(checksums_lines) + "\n")
@@ -1372,7 +1372,7 @@ def build_reporting_component(version, changelog):
 
 
 def build_reference_bridge(version, minimum, changelog):
-    if version == "1.25.9003":
+    if version == "1.25.9004":
         import lab_os8_profile as profile
     elif version == "1.25.9002":
         import reference_reporter_profile as profile
@@ -1792,7 +1792,7 @@ Examples:
 
     if args.command == "build":
         if args.reference_os_report_bridge or args.lab_os8_patch:
-            if args.reference_os_report_bridge == args.lab_os8_patch or args.lab_os8_patch != (args.version == "1.25.9003"):
+            if args.reference_os_report_bridge == args.lab_os8_patch or args.lab_os8_patch != (args.version == "1.25.9004"):
                 parser.error("Choose the matching single-enrollment release profile")
             if (not args.skip_agent_artifacts or args.os_report_component or args.os_patch_report_only
                     or args.include_migrations or args.migration or args.agent_artifact_dir):
