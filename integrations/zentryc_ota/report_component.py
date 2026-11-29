@@ -32,6 +32,14 @@ def eligible(appliance, requested_firmware, reference_id, *, base=FIRMWARE):
                 and requested_firmware == appliance.current_version == base)
 
 
+def os8_lab_allowed(appliance, policy):
+    return (eligible(appliance, FIRMWARE, "00a1f3a6-a93f-4143-abe3-f63f5d05fdf1")
+            and appliance.rollout_group == "lab-os8-snapshot-20261129"
+            and policy is not None and policy.stage == "canary" and not policy.auto_promote
+            and policy.completed_at is None and policy.target_group == appliance.rollout_group
+            and policy.target_pct == 100)
+
+
 def read_artifact(directory):
     with (Path(directory) / FILENAME).open("rb") as stream:
         data = stream.read(MAX_BYTES + 1)

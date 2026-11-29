@@ -1,0 +1,50 @@
+[
+  {
+    "name": "krb5-locales",
+    "required": "1.20.1-6ubuntu2.12",
+    "installed": "1.20.1-6ubuntu2.10",
+    "architecture": "all"
+  },
+  {
+    "name": "libdw1t64",
+    "required": "0.190-1.1ubuntu0.2",
+    "installed": "0.190-1.1ubuntu0.1",
+    "architecture": "amd64"
+  },
+  {
+    "name": "libelf1t64",
+    "required": "0.190-1.1ubuntu0.2",
+    "installed": "0.190-1.1ubuntu0.1",
+    "architecture": "amd64"
+  },
+  {
+    "name": "libgssapi-krb5-2",
+    "required": "1.20.1-6ubuntu2.12",
+    "installed": "1.20.1-6ubuntu2.10",
+    "architecture": "amd64"
+  },
+  {
+    "name": "libk5crypto3",
+    "required": "1.20.1-6ubuntu2.12",
+    "installed": "1.20.1-6ubuntu2.10",
+    "architecture": "amd64"
+  },
+  {
+    "name": "libkrb5-3",
+    "required": "1.20.1-6ubuntu2.12",
+    "installed": "1.20.1-6ubuntu2.10",
+    "architecture": "amd64"
+  },
+  {
+    "name": "libkrb5support0",
+    "required": "1.20.1-6ubuntu2.12",
+    "installed": "1.20.1-6ubuntu2.10",
+    "architecture": "amd64"
+  },
+  {
+    "name": "libtiff6",
+    "required": "4.5.1+git230720-4ubuntu2.6",
+    "installed": "4.5.1+git230720-4ubuntu2.5",
+    "architecture": "amd64"
+  }
+]

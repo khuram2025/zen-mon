@@ -163,8 +163,10 @@ def main() -> None:
         installed_version = read_member(tar, "code/.version").decode().splitlines()[0]
         if installed_version != args.version:
             raise RuntimeError("code/.version does not match release version")
-        if manifest.get("release_profile") in ("reference-os-report-bridge", "reference-os-patch-reporter"):
-            if manifest["release_profile"] == "reference-os-patch-reporter":
+        if manifest.get("release_profile") in ("reference-os-report-bridge", "reference-os-patch-reporter", "lab-os8-snapshot-patch"):
+            if manifest["release_profile"] == "lab-os8-snapshot-patch":
+                import lab_os8_profile as bridge
+            elif manifest["release_profile"] == "reference-os-patch-reporter":
                 import reference_reporter_profile as bridge
             else:
                 import reference_bridge_profile as bridge

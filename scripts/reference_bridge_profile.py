@@ -23,14 +23,14 @@ def verify(repo, manifest, archive):
     verify_scope(manifest, archive, files, TAG, PROFILE, VERSION, BASE, STEPS, [])
 
 
-def verify_scope(manifest, archive, files, tag, profile, version, base, steps, rollback_steps):
+def verify_scope(manifest, archive, files, tag, profile, version, base, steps, rollback_steps, *, reference=REFERENCE):
     inventory = {k: hashlib.sha256(data).hexdigest() for k, data in files.items()}
     metadata = {"manifest.json", "manifest.json.sig", "checksums.sha256"}
     names = [m.name for m in archive.getmembers() if m.isfile()]
     if (len(names) != len(set(names)) or set(names) != set(files) | metadata
             or manifest.get("source", {}).get("tag") != tag or manifest.get("release_profile") != profile
             or manifest.get("version") != version or manifest.get("min_version") != base
-            or manifest.get("arch") != "amd64" or manifest.get("target_enrollment") != REFERENCE
+            or manifest.get("arch") != "amd64" or manifest.get("target_enrollment") != reference
             or manifest.get("steps") != steps or manifest.get("rollback_steps") != rollback_steps
             or manifest.get("agent_artifacts_included") is not False or manifest.get("agent_packages") != []
             or manifest.get("payload_files") != inventory):
