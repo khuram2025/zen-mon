@@ -104,6 +104,7 @@ const InventoryOverviewPage = lazy(() => import('@/pages/inventory/InventoryOver
 const InventoryAssetsPage = lazy(() => import('@/pages/inventory/InventoryAssetsPage').then((m) => ({ default: m.InventoryAssetsPage })))
 const InventoryOsPage = lazy(() => import('@/pages/inventory/InventoryOsPage').then((m) => ({ default: m.InventoryOsPage })))
 const InventorySoftwarePage = lazy(() => import('@/pages/inventory/InventorySoftwarePage').then((m) => ({ default: m.InventorySoftwarePage })))
+const InventoryServicesPage = lazy(() => import('@/pages/inventory/InventoryServicesPage').then((m) => ({ default: m.InventoryServicesPage })))
 const InventoryProductPage = lazy(() => import('@/pages/inventory/InventoryProductPage').then((m) => ({ default: m.InventoryProductPage })))
 const InventoryHardwarePage = lazy(() => import('@/pages/inventory/InventoryHardwarePage').then((m) => ({ default: m.InventoryHardwarePage })))
 const InventoryChangesPage = lazy(() => import('@/pages/inventory/InventoryChangesPage').then((m) => ({ default: m.InventoryChangesPage })))
@@ -198,6 +199,7 @@ export default function App() {
             <Route path="os" element={<InventoryOsPage />} />
             <Route path="software" element={<InventorySoftwarePage />} />
             <Route path="software/:productKey" element={<InventoryProductPage />} />
+            <Route path="services" element={<InventoryServicesPage />} />
             <Route path="hardware" element={<InventoryHardwarePage />} />
             <Route path="changes" element={<InventoryChangesPage />} />
             <Route path="settings" element={<InventorySettingsPage />} />

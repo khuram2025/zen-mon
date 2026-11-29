@@ -29,6 +29,7 @@ import type { ServerItem, ServerService } from '@/types/servers'
 import { useServices } from '../data'
 import { CreateHostRuleDialog } from './AlertsTab'
 import { EmptyState, Panel, Pill, StatTile, type Tone } from '../ui'
+import { splitServiceTargets } from '@/components/forms/servicePickerModel'
 
 /* ── Helpers ─────────────────────────────────────────────────────── */
 
@@ -131,7 +132,8 @@ export function ServicesTab({ server }: { server: ServerItem }) {
   )
   const ruleByService = useMemo(() => {
     const map = new Map<string, HostRule>()
-    for (const r of serviceRules) if (r.target) map.set(r.target.toLowerCase(), r)
+    // A rule may name several services (one alert per service): each of them is monitored by it.
+    for (const r of serviceRules) for (const n of splitServiceTargets(r.target)) if (!map.has(n.toLowerCase())) map.set(n.toLowerCase(), r)
     return map
   }, [serviceRules])
 
@@ -435,7 +437,7 @@ export function ServicesTab({ server }: { server: ServerItem }) {
                       </BodyCell>
                       <BodyCell className="pr-4 text-right">
                         {rule ? (
-                          rule.server_id ? (
+                          rule.server_id && splitServiceTargets(rule.target).length === 1 ? (
                             <Button
                               size="sm"
                               variant="ghost"
@@ -447,8 +449,10 @@ export function ServicesTab({ server }: { server: ServerItem }) {
                               <BellOff /> Remove alert
                             </Button>
                           ) : (
-                            <span className="text-xs text-muted" title="Defined for all servers — edit it on the Alerts page">
-                              Global rule
+                            <span className="text-xs text-muted" title={rule.server_id
+                              ? `The rule "${rule.name}" watches ${splitServiceTargets(rule.target).length} services — edit it on the Alerts tab`
+                              : 'Defined for all servers — edit it on the Alerts page'}>
+                              {rule.server_id ? 'Shared rule' : 'Global rule'}
                             </span>
                           )
                         ) : (

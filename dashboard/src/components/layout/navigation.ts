@@ -335,6 +335,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/inventory/assets', label: 'Assets', icon: Boxes, hint: 'Servers and network devices in one list', permission: 'inventory.view' },
       { to: '/inventory/os', label: 'Operating Systems', icon: MonitorCog, hint: 'OS and firmware releases, versions and builds', permission: 'inventory.view' },
       { to: '/inventory/software', label: 'Software', icon: Package, extra: ['/inventory/software/'], hint: 'Installed software catalog and versions', permission: 'inventory.view' },
+      { to: '/inventory/services', label: 'Services', icon: ServerCog, hint: 'Windows and Linux services across every server, classified', permission: 'inventory.view' },
       { to: '/inventory/hardware', label: 'Hardware', icon: Cpu, hint: 'Vendors, models, modules and server hardware', permission: 'inventory.view' },
       { to: '/inventory/changes', label: 'Changes', icon: History, hint: 'Installs, removals, upgrades and firmware changes', permission: 'inventory.view' },
       // inventory.view opens the page; without inventory.manage it is read-only (a note names the permission). A role

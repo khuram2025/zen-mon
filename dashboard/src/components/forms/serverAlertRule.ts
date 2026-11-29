@@ -13,6 +13,7 @@ import {
 } from './conditionTree'
 
 export * from './serverMetrics'
+import { MAX_SERVICE_TARGET, joinServiceTargets, serviceRuleLabel, splitServiceTargets } from './servicePickerModel'
 export { COMBINABLE_SERVER_METRICS, MAX_TREE_CONDITIONS, TREE_INSTANCE, isTreeGroup, treeConditions } from './conditionTree'
 
 /** Heartbeat silence before an Agent offline rule fires when it sets none (server_availability.DOWN_AFTER_S). */
@@ -24,7 +25,7 @@ export const MIN_SILENCE_SECONDS = 90
 export function serverRuleCondition(r: { metric: string; operator?: string | null; threshold?: number | null; target?: string | null; min_duration?: number | null; condition_tree?: ServerTree | null }): string {
   if (r.condition_tree && Array.isArray(r.condition_tree.items)) return serverTreeLabel(r.condition_tree)
   const kind = serverMetricKind(r.metric)
-  if (kind === 'svc') return `Service ${r.target || '?'} stopped`
+  if (kind === 'svc') return serviceRuleLabel(r.target)
   if (kind === 'proc') return `Process ${r.target || '?'} not running`
   if (kind === 'event') return serverMetricLabel(r.metric)
   if (kind === 'auto') {
@@ -76,6 +77,10 @@ export function serverTreeLabel(tree: ServerTree): string {
 
 /** What stops a combined server rule from being saved, or null (mirrors rule_conditions.validate_tree). */
 export function serverTreeProblem(tree: ServerTree): string | null {
+  // Mirrors rule_conditions.validate_tree: several services are a single-condition Service stopped rule.
+  if (treeConditions(tree).some((c) => c.metric === 'host_service_down' && splitServiceTargets(c.target).length > 1)) {
+    return 'A service condition in a combined rule watches one service: keep one, or use a Service stopped rule for several services.'
+  }
   return treeProblem('server', tree)
 }
 
@@ -241,7 +246,10 @@ export function serverDraftProblem(s: ServerDraft): { step: 'trigger' | 'scope';
   const c = s.conditions[0]
   const kind = serverMetricKind(c?.metric)
   if (!c || !isServerMetric(c.metric)) return { step: 'trigger', message: 'Choose what to watch on the server.' }
-  if (kind === 'svc' && !s.target.trim()) return { step: 'trigger', message: 'Enter the service name.' }
+  if (kind === 'svc' && !splitServiceTargets(s.target).length) return { step: 'trigger', message: 'Choose at least one service.' }
+  if (kind === 'svc' && joinServiceTargets(splitServiceTargets(s.target)).length > MAX_SERVICE_TARGET) {
+    return { step: 'trigger', message: 'These services do not fit one rule: split them over two rules.' }
+  }
   if (kind === 'proc' && !s.target.trim()) return { step: 'trigger', message: 'Enter the process name.' }
   const spec = serverMetric(c.metric)
   if (kind === 'pct' && isServerPercent(c.metric) && !(Number(c.threshold) >= 0 && Number(c.threshold) <= 100)) {
@@ -298,7 +306,7 @@ export function serverRulePayload(s: ServerDraft): Record<string, unknown> {
     scope_tag: filtered ? String(s.scope_tag || '').trim() || null : null,
     group_id: filtered ? s.group_id || null : null,
     // auto: the services to leave out (patterns), optional.
-    target: kind === 'svc' || kind === 'proc' ? s.target.trim() : kind === 'auto' ? s.target.trim() || null : null,
+    target: kind === 'svc' ? joinServiceTargets(splitServiceTargets(s.target)) : kind === 'proc' ? s.target.trim() : kind === 'auto' ? s.target.trim() || null : null,
     priority: s.priority || null,
     escalation_policy_id: s.escalation_mode === 'policy' ? s.escalation_policy_id || null : null,
     schedule_start: s.schedule_start || null,

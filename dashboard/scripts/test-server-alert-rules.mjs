@@ -88,6 +88,23 @@ assert.equal(S.serverRulePayload({ ...svc, target: ' MSSQLSERVER ' }).target, 'M
 assert.equal(S.serverRulePayload({ ...svc, target: 'x' }).min_duration, 0, 'service state rules fire on the reported state')
 assert.equal(S.serverDraftProblem({ ...svc, target: 'x', server_id: '__pick__' })?.step, 'scope')
 assert.equal(S.serverRulePayload({ ...svc, target: 'x', server_id: '__pick__' }).server_id, null)
+// Several services in one rule (the picker): stored as "a, b", one alert per server and service.
+assert.equal(S.serverRulePayload({ ...svc, target: ' MSSQLSERVER ,SQLSERVERAGENT,, mssqlserver' }).target, 'MSSQLSERVER, SQLSERVERAGENT')
+assert.equal(S.serverRuleCondition({ metric: 'host_service_down', target: 'MSSQLSERVER, SQLSERVERAGENT' }),
+  'Any of 2 services stopped (MSSQLSERVER, SQLSERVERAGENT)')
+assert.equal(S.serverRuleCondition({ metric: 'host_service_down', target: 'nginx' }), 'Service nginx stopped')
+assert.equal(S.serverDraftProblem({ ...svc, target: ' , ' })?.message, 'Choose at least one service.')
+assert.match(S.serverDraftProblem({ ...svc, target: Array.from({ length: 40 }, (_, i) => `Service${i}`).join(',') })?.message ?? '', /split them over two rules/)
+assert.match(S.serverTreeProblem({ logic: 'OR', items: [{ metric: 'host_service_down', target: 'a, b' }, { metric: 'host_cpu_pct', operator: '>', threshold: 90 }] }) ?? '',
+  /watches one service/, 'a combined rule names one service per condition (rule_conditions.validate_tree)')
+assert(wiz.includes('<ServicePicker value={s.target}'), 'the wizard picks services from what the servers report')
+assert(fs.readFileSync('src/components/forms/ServerConditionTree.tsx', 'utf8').includes('<ServicePicker multiple={false}'), 'a combined condition picks one service')
+assert(fs.readFileSync('src/pages/servers/detail/tabs/AlertsTab.tsx', 'utf8').includes('<ServicePicker value={target}'), 'the server page picks from its services')
+const P = await load(`export * from './src/components/forms/servicePickerModel'`)
+assert.deepEqual(P.splitServiceTargets('a, B\nb ,c'), ['a', 'B', 'c'])
+assert.equal(P.joinServiceTargets(['x', ' y ', 'X']), 'x, y')
+assert(P.targetNamesService('MSSQLSERVER, SQLBrowser', 'sqlbrowser') && !P.targetNamesService('MSSQLSERVER', 'SQL'))
+assert.equal(P.serviceRuleLabel('a,b,c,d,e,f'), 'Any of 6 services stopped (a, b, c, d and 2 more)')
 
 // Tag and group scope (rules without a server): only servers with the tag and/or in the device group.
 assert.equal(st.server_scope, 'one', 'a one-server rule opens on "One server"')

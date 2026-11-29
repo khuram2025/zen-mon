@@ -17,7 +17,9 @@ Depth metrics (``host_depth_metrics``): ``host_swap_pct``,
 ``host_disk_latency_ms`` (per disk), ``host_nic_errors`` (per NIC),
 ``host_clock_skew_s``, ``host_fs_days_left`` (per mount; ``<``/``<=`` only)
 and ``host_auto_service_stopped`` (per service; stored as ``> 0``, ``target``
-= service name patterns to leave out). ``cooldown`` delays a re-opened
+= service name patterns to leave out). ``host_service_down`` ("Service stopped")
+names one service or several, comma separated (stored as "a, b"; at most
+255 characters): several give one incident per server and service. ``cooldown`` delays a re-opened
 incident's trigger until that long after the last notified one.
 
 Combined rules (migrate-211, ``app.services.rule_conditions``): a
@@ -40,16 +42,18 @@ from datetime import time
 from typing import Annotated, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import scoping
 from app.core.database import get_db
 from app.core.security import get_current_user, require_permission
 from app.services import alert_rule_scope as rs
 from app.services import rule_conditions as rc
 from app.services import alert_rule_exclusions as rx
+from app.services import host_depth_metrics as hdm
 from app.services.alert_priority import priority_for
 from app.services.audit_service import write_audit_log
 
@@ -96,6 +100,24 @@ def _metric_rule(metric, operator, threshold, target):
         if threshold is None or float(threshold) <= 0:
             raise HTTPException(422, "Days until full must be more than 0")
     return operator, threshold
+
+
+_TARGET_MAX = 255     # alert_rules.target is VARCHAR(255)
+
+
+def _service_target(metric, target):
+    """The stored target of a rule: for "Service stopped" the named services, trimmed, without
+    repeats, as "a, b" (422 when they do not fit the column); other metrics' target as given."""
+    if metric != "host_service_down":
+        return target
+    names = hdm.service_targets(target)
+    if not names:
+        raise HTTPException(400, "target is required for host_service_down")
+    joined = ", ".join(names)
+    if len(joined) > _TARGET_MAX:
+        raise HTTPException(422, f"The {len(names)} services do not fit one rule ({len(joined)} of "
+                                 f"{_TARGET_MAX} characters): split them over two rules")
+    return joined
 
 
 class HostRuleCreate(BaseModel):
@@ -333,6 +355,21 @@ async def list_host_rules(
     return {"items": [_row(r) for r in rows]}
 
 
+@router.get("/service-names")
+async def service_names(
+    q: Optional[str] = Query(None, max_length=200, description="Words of the service name, display name or category"),
+    server_id: Optional[UUID] = Query(None, description="Only the services this server reports"),
+    limit: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Service names for the "Service stopped" rule editor: what the servers the caller can see report
+    (Windows services and systemd units), most widespread first, classified like Inventory > Services."""
+    from app.services import server_service_catalog as ssc
+    scope = await scoping.visible_tags(db, user)
+    return await ssc.picker(db, scope=scope, q=q, server_id=str(server_id) if server_id else None, limit=limit)
+
+
 @router.post("")
 async def create_host_rule(
     data: HostRuleCreate,
@@ -348,6 +385,7 @@ async def create_host_rule(
             raise HTTPException(422, "Choose what the rule watches")
         if data.metric in ("host_process_down", "host_service_down") and not data.target:
             raise HTTPException(400, f"target is required for {data.metric}")
+        data.target = _service_target(data.metric, data.target)
         data.operator, data.threshold = _metric_rule(data.metric, data.operator, data.threshold, data.target)
         combined = {"condition_tree": None, "metric": data.metric, "operator": data.operator,
                     "threshold": data.threshold, "target": data.target, "condition_logic": "AND",
@@ -449,6 +487,10 @@ async def update_host_rule(
         elif was_combined and any(k in fields for k in ("metric", "operator", "threshold", "target",
                                                            "reset_threshold")):
             raise HTTPException(422, "This rule combines conditions: change them through condition_tree")
+        if "target" in fields or "metric" in fields:
+            merged = {**before, **fields}
+            if merged.get("metric") == "host_service_down":
+                fields["target"] = _service_target("host_service_down", merged.get("target"))
         if any(k in fields for k in ("metric", "operator", "threshold")):
             merged = {**before, **fields}
             op, thr = _metric_rule(merged.get("metric"), merged.get("operator"), merged.get("threshold"),

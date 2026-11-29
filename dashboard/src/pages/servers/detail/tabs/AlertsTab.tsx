@@ -36,6 +36,8 @@ import type { ServerItem } from '@/types/servers'
 import { serverMetricLabel, serverRuleCondition, serverScopeLabel } from '@/components/forms/serverAlertRule'
 import { groupsApi } from '@/pages/groups/api'
 import { EmptyState, Panel, Pill, Segmented, StatTile, type Tone } from '../ui'
+import { ServicePicker } from '@/components/forms/ServicePicker'
+import { joinServiceTargets, serviceRuleLabel, splitServiceTargets } from '@/components/forms/servicePickerModel'
 
 /* ── Types and labels ────────────────────────────────────────────── */
 
@@ -119,7 +121,7 @@ export function ruleCondition(r: HostRule): string {
   // A combined rule (several conditions): its conditions in words.
   if ((r as any).condition_tree) return serverRuleCondition(r as any)
   const m = HOST_METRICS.find((x) => x.value === r.metric)
-  if (m?.kind === 'svc') return `Service ${r.target || '?'} stopped`
+  if (m?.kind === 'svc') return serviceRuleLabel(r.target)
   if (m?.kind === 'proc') return `Process ${r.target || '?'} not running`
   if (m?.kind === 'event') return metricLabel(r.metric)
   if (m?.kind === 'flag') return 'Agent silent, server still answers ping'
@@ -719,9 +721,8 @@ export function CreateHostRuleDialog({
 
   const create = useMutation({
     mutationFn: async () => {
-      if ((kind === 'svc' || kind === 'proc') && !target.trim()) {
-        throw new Error(kind === 'svc' ? 'Service name is required' : 'Process name is required')
-      }
+      if (kind === 'svc' && !splitServiceTargets(target).length) throw new Error('Choose at least one service')
+      if (kind === 'proc' && !target.trim()) throw new Error('Process name is required')
       return (await api.post('/host-alert-rules', {
         name: name || `${metricLabel(metric)} alert`,
         metric, operator,
@@ -734,7 +735,7 @@ export function CreateHostRuleDialog({
         clear_duration: (kind === 'pct' || kind === 'event') && clearMinutes.trim() !== '' ? Math.round(Number(clearMinutes) * 60) : null,
         reset_threshold: kind === 'pct' && resetLevel.trim() !== '' ? Number(resetLevel) : null,
         recovery_alert: kind === 'event' ? false : recovery,
-        target: (kind === 'svc' || kind === 'proc') ? target.trim() : null,
+        target: kind === 'svc' ? joinServiceTargets(splitServiceTargets(target)) : kind === 'proc' ? target.trim() : null,
         server_id: allServers ? null : serverId,
         notify_channels: channels,
         priority: priority === 'auto' ? null : priority,
@@ -750,7 +751,7 @@ export function CreateHostRuleDialog({
 
   const autoLevel = autoReset(operator, Number(threshold))
   const preview = kind === 'svc'
-    ? `Service ${target.trim() || '…'} stopped`
+    ? (splitServiceTargets(target).length ? serviceRuleLabel(target) : 'Service … stopped')
     : kind === 'proc'
       ? `Process ${target.trim() || '…'} not running`
       : kind === 'event' ? metricLabel(metric) : kind === 'flag'
@@ -911,13 +912,21 @@ export function CreateHostRuleDialog({
             </div>
           ) : (
             <div className="space-y-1.5">
-              <Label>{kind === 'svc' ? 'Service name' : 'Process name'}</Label>
-              <Input
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                placeholder={kind === 'svc' ? 'e.g. MSSQLSERVER' : 'e.g. nginx.exe'}
-                required
-              />
+              <Label>{kind === 'svc' ? 'Services' : 'Process name'}</Label>
+              {kind === 'svc' ? (
+                <>
+                  {/* This server's services, unless the rule is for every server. */}
+                  <ServicePicker value={target} onChange={setTarget} serverId={allServers ? null : serverId} />
+                  <p className="text-xs text-muted">Several services give one alert per server and service.</p>
+                </>
+              ) : (
+                <Input
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="e.g. nginx.exe"
+                  required
+                />
+              )}
             </div>
           )}
 

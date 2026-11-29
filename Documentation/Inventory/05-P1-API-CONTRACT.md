@@ -1919,6 +1919,31 @@ Phase 1 adds fields and filters to two existing endpoints. They are part of this
 
 ---
 
+### 3.16 `GET /api/v1/inventory/services`
+
+Server services across the estate (the Services page), added after phase 1. Permission `inventory.view`. One row per service name across the visible servers (Windows services and systemd units from `server_service_inventory`), counted from each server's newest service snapshot only; classified by name patterns. The full description, including grouping of Windows per-user services and the classification, is `docs/server-services-inventory.md`; the service module is `server/app/services/server_service_catalog.py`.
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Words of the service name, display name, description or category label |
+| `category` | Repeatable; one of `database`, `web-server`, `directory`, `security`, `backup`, `monitoring`, `virtualization`, `messaging`, `remote-access`, `network`, `file-print`, `update`, `os-component`, `other` (422 otherwise). A category named here is shown even when hidden by default |
+| `platform` | `windows`, `linux` or `other`: services reported by at least one server of that platform |
+| `state` | `running`, `stopped` or `auto_stopped`: services with at least one server in that state (`auto_stopped` = starts automatically and is stopped now) |
+| `include_os` | `true` includes the operating system's own services, left out by default and counted in `hidden_os` |
+| `sort` | `name`, `display_name`, `category`, `servers` (default), `running`, `stopped`, `auto_stopped` or `rules` |
+| `order` | `asc` or `desc`; default `desc` for counts, `asc` for words |
+| `page`, `page_size` | As in section 2 |
+
+The response carries `items` (each with `key`, `name`, `display_name`, `description`, `category`, `category_label`, `per_user`, `platforms`, `servers`, `running`, `stopped`, `other_state`, `automatic`, `auto_stopped`, `last_seen` and `rules`, the enabled single-condition Service stopped rules naming it), `total`, `page`, `page_size`, `hidden_os`, `categories` (every category with its count over every filter but the category), `servers_reporting`, `totals` (`services`, `stopped_automatic`, `watched`) and `scope` as in 3.1. The grouped table is cached for 60 s per scope.
+
+Errors: `401`, `403`, `422`.
+
+### 3.17 `GET /api/v1/inventory/services/servers`
+
+The servers that report one service. Permission `inventory.view`. Parameters: `name` (required, case is ignored; a per-user template name lists its instances), `state` (`running`, `stopped` or `auto_stopped`), `q` (server name or address), `sort` (`server`, `state`, `start_mode` or `updated_at`), `order`, `page`, `page_size`. The response carries `name`, `display_name`, `category`, `items` (one per server: `server_id`, `server_name`, `ip_address`, `os_type`, `os_name`, `service_name`, `display_name`, `state`, `start_mode`, `pid`, `updated_at`, `state_class`, `start_class`), `total`, `page` and `page_size`.
+
+Errors: `401`, `403`, `404` when no server in the caller's scope reports the service, `422`.
+
 ## 4. The drill-down map
 
 Principle 1: every number is a link to the list behind it, and the drilled list's `total` equals the number clicked. The server half of the test is `server/tests/test_inventory_api.py` (T-UI2); it implements exactly this table and runs it against the seeded fleet, for every number of `/summary`, `/os` (all three `kind` values), `/hardware` (several vendors) and `/changes`. The software rows are executed by `server/tests/test_inventory_software.py` (every product's hosts, every version's hosts and installs, every category, the footers).

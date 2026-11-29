@@ -158,7 +158,7 @@ assert(routes.includes('/netflow/:section') && routes.includes('/reports') && ro
 }
 
 // The module's own rows: each resolves, the product page resolves under Software, and nothing is orphaned.
-for (const to of ['/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/hardware', '/inventory/changes', '/inventory/settings']) {
+for (const to of ['/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/services', '/inventory/hardware', '/inventory/changes', '/inventory/settings']) {
   assert(resolves(to), `${to} resolves`)
 }
 assert(resolves('/inventory/software/google-chrome') && !resolves('/inventory/nope'))
@@ -166,8 +166,8 @@ assert(resolves('/inventory/software/google-chrome') && !resolves('/inventory/no
   const inventoryRoutes = routes.filter((p) => p === '/inventory' || p.startsWith('/inventory/')).sort()
   assert.deepEqual(inventoryRoutes, [
     '/inventory', '/inventory/assets', '/inventory/changes', '/inventory/hardware', '/inventory/os',
-    '/inventory/settings', '/inventory/software', '/inventory/software/:productKey',
-  ], 'Phase 1 ships exactly these Inventory routes (no Lifecycle, no Compliance)')
+    '/inventory/services', '/inventory/settings', '/inventory/software', '/inventory/software/:productKey',
+  ], 'Phase 1 ships exactly these Inventory routes (no Lifecycle, no Compliance), plus Services')
   // The smoke script must require every one of them.
   const smoke = read('scripts/smoke-routes.mjs')
   for (const r of inventoryRoutes) assert(smoke.includes(`'${r}'`), `smoke-routes.mjs requires ${r}`)
@@ -873,7 +873,7 @@ function layoutAt(url, permissions, summary) {
   assert.match(view, /<h1[^>]*>.*Inventory<a /s, 'heading, with the documentation link beside it')
   assert(decode(view).includes('Every operating system, software title and hardware model across servers and network devices.'))
   const tabs = anchors(view).filter((a) => a.attrs.class?.includes('border-b-2'))
-  assert.deepEqual(tabs.map((t) => t.href), ['/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/hardware', '/inventory/changes', '/inventory/settings'], 'UI-07: a view-only role gets every tab, Settings included (read-only), in sidebar order')
+  assert.deepEqual(tabs.map((t) => t.href), ['/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/services', '/inventory/hardware', '/inventory/changes', '/inventory/settings'], 'UI-07: a view-only role gets every tab, Settings included (read-only), in sidebar order')
   assert(view.includes('aria-label="Inventory sections"'))
   assert.equal(tabs.filter((t) => t.attrs['aria-current'] === 'page').map((t) => t.href).join(), '/inventory/assets', 'the current tab is marked')
   assert(view.includes('https://zentryc.com/kb/zenplus/inventory/assets/'), 'the documentation link follows the tab')
@@ -882,7 +882,7 @@ function layoutAt(url, permissions, summary) {
   assert(!/Inventory as of \d{4}-/.test(textOf(view)), 'a summary generated today is labelled with the time only')
   const manage = layoutAt('/inventory', ['inventory.view', 'inventory.manage'], SUMMARY)
   assert(anchors(manage).some((a) => a.href === '/inventory/settings'), 'the Settings tab')
-  assert.equal(anchors(manage).filter((a) => a.attrs.class?.includes('border-b-2')).length, 7)
+  assert.equal(anchors(manage).filter((a) => a.attrs.class?.includes('border-b-2')).length, 8)
   // RG-06: manage WITHOUT view opens nothing (the API refuses the read without view): no tabs at all.
   assert.equal(anchors(layoutAt('/inventory', ['inventory.manage'], SUMMARY)).filter((a) => a.attrs.class?.includes('border-b-2')).length, 0)
   assert(manage.includes('href="https://zentryc.com/kb/zenplus/inventory/"'), 'the Overview article')
@@ -901,7 +901,7 @@ function layoutAt(url, permissions, summary) {
   // Tabs from the navigation tree, by permission.
   const can = (perms) => NA.canFromPermissions(perms)
   assert.deepEqual(m.inventoryTabs(can([])).map((t) => t.label), [])
-  assert.deepEqual(m.inventoryTabs(can(['inventory.view'])).map((t) => t.label), ['Overview', 'Assets', 'Operating Systems', 'Software', 'Hardware', 'Changes', 'Inventory Settings'])
+  assert.deepEqual(m.inventoryTabs(can(['inventory.view'])).map((t) => t.label), ['Overview', 'Assets', 'Operating Systems', 'Software', 'Services', 'Hardware', 'Changes', 'Inventory Settings'])
   assert.deepEqual(m.inventoryTabs(can(['inventory.manage'])).map((t) => t.label), [], 'RG-06: manage without view sees no tab')
   assert.equal(m.inventoryTabs(can(['inventory.view', 'inventory.manage'])).at(-1).label, 'Inventory Settings')
 }
