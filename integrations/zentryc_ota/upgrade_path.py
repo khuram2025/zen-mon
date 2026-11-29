@@ -129,6 +129,9 @@ def halt_failing_rollouts(rollouts):
 
 
 def rollout_allows(appliance, release, rollout):
+    if (getattr(release, "changelog", "") or "").startswith("[Ubuntu snapshot] "):
+        from ota.ubuntu_snapshot import rollout_allowed
+        return rollout_allowed(appliance, release, rollout)
     if getattr(release, "version", None) in ("1.25.9003", "1.25.9004"):
         from ota.report_component import os8_lab_allowed
         return os8_lab_allowed(appliance, rollout)

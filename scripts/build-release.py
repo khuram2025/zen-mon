@@ -1371,8 +1371,12 @@ def build_reporting_component(version, changelog):
                                 filename=f"{component.TAG}.zup")
 
 
-def build_reference_bridge(version, minimum, changelog):
-    if version == "1.25.9004":
+def build_reference_bridge(version, minimum, changelog, *, ubuntu_snapshot=False):
+    if ubuntu_snapshot:
+        from ubuntu_snapshot_profile import SnapshotProfile
+        profile = SnapshotProfile(ZENPLUS_DIR, version)
+        changelog = "[Ubuntu snapshot] " + changelog
+    elif version == "1.25.9004":
         import lab_os8_profile as profile
     elif version == "1.25.9002":
         import reference_reporter_profile as profile
@@ -1714,6 +1718,7 @@ Examples:
     build_p.add_argument("--severity", "-s", default="normal",
                          choices=["critical", "security", "normal", "optional"])
     build_p.add_argument("--min-version", default=None, help="Minimum version to upgrade from")
+    build_p.add_argument("--ubuntu-security-snapshot", action="store_true", help="Build the committed per-enrollment Ubuntu snapshot policy")
     build_p.add_argument("--lab-os8-patch", action="store_true", help="Build the exact eight-package clone-only patch")
     build_p.add_argument("--reference-os-report-bridge", action="store_true", help="Build the isolated reference OTA")
     build_p.add_argument("--os-report-component", action="store_true", help="Build standalone legacy reporting component")
@@ -1791,13 +1796,14 @@ Examples:
     args = parser.parse_args()
 
     if args.command == "build":
-        if args.reference_os_report_bridge or args.lab_os8_patch:
-            if args.reference_os_report_bridge == args.lab_os8_patch or args.lab_os8_patch != (args.version == "1.25.9004"):
+        if args.reference_os_report_bridge or args.lab_os8_patch or args.ubuntu_security_snapshot:
+            if (sum((args.reference_os_report_bridge, args.lab_os8_patch, args.ubuntu_security_snapshot)) != 1
+                    or args.lab_os8_patch != (args.version == "1.25.9004")):
                 parser.error("Choose the matching single-enrollment release profile")
             if (not args.skip_agent_artifacts or args.os_report_component or args.os_patch_report_only
                     or args.include_migrations or args.migration or args.agent_artifact_dir):
                 parser.error("Single-enrollment release cannot include other release steps")
-            build_reference_bridge(args.version, args.min_version, args.changelog)
+            build_reference_bridge(args.version, args.min_version, args.changelog, ubuntu_snapshot=args.ubuntu_security_snapshot)
             return
         if args.os_report_component:
             if (not args.skip_agent_artifacts or args.min_version or args.os_patch_report_only

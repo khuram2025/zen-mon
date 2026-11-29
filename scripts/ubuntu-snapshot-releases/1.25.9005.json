@@ -1,0 +1,7 @@
+{
+  "action": "plan",
+  "base": "1.25.9004",
+  "enrollment": "00a1f3a6-a93f-4143-abe3-f63f5d05fdf1",
+  "snapshot": "20261129T080000Z",
+  "reporter_sha256": "9b8138407eece28772705f9ffed2b7af6372bf19c7e72e2956e0c6e654059709"
+}
