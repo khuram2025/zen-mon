@@ -1375,7 +1375,7 @@ def build_reference_bridge(version, minimum, changelog, *, ubuntu_snapshot=False
     if ubuntu_snapshot:
         from ubuntu_snapshot_profile import SnapshotProfile
         profile = SnapshotProfile(ZENPLUS_DIR, version)
-        changelog = "[Ubuntu snapshot] " + changelog
+        changelog = profile.changelog
     elif version == "1.25.9004":
         import lab_os8_profile as profile
     elif version == "1.25.9002":
@@ -1510,6 +1510,9 @@ def publish_package(zup_path: Path, version: str, changelog: str,
 
     print("  Verifying signature, checksums, version, secrets, and release scope ...")
     verify_release_package(zup_path, version, appliance_only)
+
+    if manifest.get("release_profile") == "ubuntu-security-snapshot":
+        changelog = manifest["changelog"]
 
     print(f"\nPublishing v{version} to {SERVER_URL} ...")
 

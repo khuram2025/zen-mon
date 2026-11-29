@@ -1,7 +1,7 @@
 import { regionalDate } from '@/lib/regionalTime'
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { pathHold, pathSummary, stepRole } from './updatePath'
+import { pathHold, pathSummary, releaseNote, stepRole } from './updatePath'
 import {
   AlertTriangle,
   Check,
@@ -313,7 +313,7 @@ export function UpdatesTabContent() {
               Status: {status.active_update.status} · started {fmtDate(status.active_update.started_at)}
             </p>
             {status.active_update.changelog && (
-              <p className="mt-1 text-xs text-muted">{status.active_update.changelog}</p>
+              <p className="mt-1 text-xs text-muted">{releaseNote(status.active_update.changelog)}</p>
             )}
           </div>
         </div>
@@ -505,7 +505,7 @@ export function UpdatesTabContent() {
                   <li key={step.id} className="rounded-lg bg-surface2 p-3">
                     <p className="text-sm font-medium">{index + 1}. v{step.version} <span className={`ml-2 text-xs ${stepRole(plan.steps, index).required ? 'text-amber-500' : 'text-muted'}`}>{stepRole(plan.steps, index).label}</span></p>
                     {stepRole(plan.steps, index).reason && <p className="mt-1 text-xs">{stepRole(plan.steps, index).reason}</p>}
-                    <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{step.changelog}</p>
+                    <p className="mt-1 whitespace-pre-wrap text-xs text-muted">{releaseNote(step.changelog)}</p>
                   </li>
                 ))}
               </ol>
@@ -596,7 +596,7 @@ export function UpdatesTabContent() {
                     )}
                   </div>
                   {r.changelog && (
-                    <p className="mt-0.5 truncate text-xs text-muted">{r.changelog}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted">{releaseNote(r.changelog)}</p>
                   )}
                   {r.error && (
                     <p className="mt-1 break-all rounded bg-red-500/5 px-2 py-1 font-mono text-xs text-red-400">

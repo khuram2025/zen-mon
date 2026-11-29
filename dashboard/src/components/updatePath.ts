@@ -18,6 +18,14 @@ export interface PathAttempt {
   completed_at: string
 }
 
+// Installed appliances can retain the original 1.25.9005 note in their local update history.
+export function releaseNote(note: string): string {
+  if (note === '[Ubuntu snapshot] Plan the security updates for this Ubuntu installation through the authenticated Zentryc snapshot. No OS installation.') {
+    return '[Ubuntu snapshot] Security update check.'
+  }
+  return note
+}
+
 /** The update server stops offering a version to an appliance after this many failed installs. */
 export const MAX_FAILED_ATTEMPTS = 3
 
