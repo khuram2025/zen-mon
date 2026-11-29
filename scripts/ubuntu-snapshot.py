@@ -2,7 +2,6 @@
 """Plan or apply Ubuntu security fixes using only a signed release's Zentryc snapshot."""
 import argparse
 import configparser
-from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -45,7 +44,9 @@ def configure(directory, stamp, suite, enrollment, key):
         raise ValueError("Invalid enrollment credentials")
     directory.chmod(0o711)
     for name in ("empty", "lists", "archives"):
-        (directory / name).mkdir(mode=0o755)
+        path = directory / name
+        path.mkdir()
+        path.chmod(0o755)  # Allow _apt to traverse these even under a private service umask.
     url = f"https://{HOST}/api/v1/ubuntu-snapshots/{stamp}/"
     (directory / "ubuntu.list").write_text("".join(
         f"deb [signed-by={KEYRING}] {url} {pocket} {' '.join(COMPONENTS)}\n"
@@ -105,7 +106,7 @@ def transaction(cache, apt_pkg, suite, stamp):
         required.append({"name": pkg.shortname, "architecture": old.architecture,
                          "installed": old.version, "required": target.version})
         if (pkg._pkg.selected_state == apt_pkg.SELSTATE_HOLD or not pkg.candidate
-                or apt_pkg.version_compare(pkg.candidate.version, target.version) < 0
+                or pkg.candidate.version != target.version
                 or old.source_name != target.source_name):
             blocked.append(pkg.fullname)
         else:
@@ -178,7 +179,7 @@ def worker(stamp, action, expected):
         raise ValueError("An incomplete dpkg transaction needs attention")
     subprocess.run(["apt-get", "-q", "update"], stdout=sys.stderr, check=True, timeout=600)
     # Refresh and compare under the same system lock held through native APT commit.
-    with apt_pkg.SystemLock() if action == "apply" else nullcontext():
+    with apt_pkg.SystemLock():
         cache = apt.Cache(memonly=True)
         plan = transaction(cache, apt_pkg, suite, stamp)
         write_receipt(plan)
