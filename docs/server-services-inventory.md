@@ -17,6 +17,9 @@ that collect them), one row per service name across servers. Source: `server_ser
   protection, backup, monitoring & management agents, virtualisation & containers, mail & messaging, remote
   access, network services, file & print, updates, operating system, other. It only labels rows. Operating
   system services are hidden unless `include_os=true` (or the category is chosen), and counted as `hidden_os`.
+  Windows built-ins are exact service names, so a new Windows release adds names that show as `other` until
+  they are listed; add them to the operating-system list with a case in `tests/test_server_service_catalog.py`,
+  and never guess an in-house application's category.
 - **Counts.** `servers`, `running`, `stopped` (`stopped`, `stop_pending`, `dead`, `failed` — what the
   evaluator reads as stopped), `auto_stopped` (automatic start and stopped now), `rules` (enabled
   single-condition "Service stopped" rules naming it).

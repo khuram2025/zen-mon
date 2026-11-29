@@ -78,7 +78,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("web-server", _rx(
         r"^w3svc$", r"^iisadmin$", r"^was$", r"^apphostsvc$", r"^w3logsvc$", r"world wide web publishing",
         r"^nginx", r"^apache2?(@|$)", r"^apache ?(http|tomcat|\d)", r"^httpd", r"^tomcat", r"^php[0-9.]*-fpm", r"^jetty", r"^wildfly", r"^jboss",
-        r"^weblogic", r"^websphere", r"^gunicorn", r"^uwsgi", r"^caddy", r"^lighttpd", r"^iis\b", r"^pm2")),
+        r"^aspnet_state$", r"^weblogic", r"^websphere", r"^gunicorn", r"^uwsgi", r"^caddy", r"^lighttpd", r"^iis\b", r"^pm2")),
     ("directory", _rx(
         r"^ntds$", r"^kdc$", r"^netlogon$", r"^adws$", r"^dfsr$", r"^ismserv$", r"^adfssrv$", r"^certsvc$",
         r"active directory", r"^slapd", r"^sssd", r"^krb5kdc", r"^kadmin", r"^winbind", r"^samba-ad-dc",
@@ -91,7 +91,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
         r"^klnagent", r"^avp", r"^auditd", r"^fail2ban", r"^apparmor", r"^firewalld", r"^ufw$", r"^ossec",
         r"^wazuh", r"carbon ?black", r"^cbdefense", r"^qualys", r"^nessus", r"^osqueryd", r"^sysmon",
         r"^aide", r"^tanium", r"^cortex", r"^traps", r"^cyserver", r"^paloalto", r"^forti(client|edr|ems)",
-        r"^ivanti", r"antivirus", r"anti-?malware", r"endpoint (protection|security)")),
+        r"^ivanti", r"^bdesvc$", r"bitlocker", r"antivirus", r"anti-?malware", r"endpoint (protection|security)")),
     ("backup", _rx(
         r"^veeam", r"^vss$", r"^wbengine$", r"^swprv$", r"acronis", r"commvault", r"^gxcvd", r"^gxvss", r"netbackup",
         r"^bpinetd", r"^vnetd", r"arcserve", r"backup ?exec", r"^bacula", r"^bareos", r"^restic", r"^duplicati",
@@ -118,12 +118,12 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
     ("remote-access", _rx(
         r"^termservice$", r"^sessionenv$", r"^umrdpservice$", r"remote desktop", r"^sshd?$", r"^ssh@", r"^openssh",
         r"teamviewer", r"anydesk", r"vnc", r"^xrdp", r"screenconnect", r"splashtop", r"logmein", r"^tssdis$",
-        r"^tscgateway", r"^rdms$", r"^tsgateway", r"^bomgar", r"^beyondtrust")),
+        r"^tscgateway", r"^rdms$", r"^tsgateway", r"^bomgar", r"^beyondtrust", r"rustdesk")),
     ("network", _rx(
         r"^dns$", r"^named$", r"^bind9?$", r"^unbound", r"^dnsmasq", r"^dhcpserver$", r"^dhcpd", r"^isc-dhcp",
         r"^kea-", r"^haproxy", r"^keepalived", r"^openvpn", r"^wg-quick", r"^wireguard", r"^strongswan", r"^ipsec",
         r"^remoteaccess$", r"^squid", r"^ntpd?$", r"^chronyd?$", r"^ntpsec", r"^systemd-timesyncd", r"^frr",
-        r"^bird", r"^quagga", r"^radvd", r"^nps$", r"^wins$", r"^ipam", r"^envoy", r"^traefik", r"^varnish")),
+        r"^bird", r"^quagga", r"^radvd", r"^nps$", r"^wins$", r"^ipam", r"^envoy", r"^traefik", r"^varnish", r"^zerotier")),
     ("file-print", _rx(
         r"^lanmanserver$", r"^smbd?$", r"^nmbd", r"^samba$", r"^nfs", r"^rpcbind", r"^spooler$", r"^cups",
         r"^dfs$", r"^vsftpd", r"^proftpd", r"^pure-ftpd", r"^ftpsvc$", r"^msftpsvc$", r"^rsync", r"^srmsvc$",
@@ -131,7 +131,7 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
         r"^msiscsi$", r"^printnotify$")),
     ("update", _rx(
         r"^wuauserv$", r"^usosvc$", r"^waasmedicsvc$", r"^trustedinstaller$", r"^gupdatem?$", r"^googleupdater",
-        r"^edgeupdatem?$", r"^microsoftedgeelevationservice$", r"^mozillamaintenance$", r"^adobearmservice$",
+        r"^edgeupdatem?$", r"^microsoftedgeelevationservice$", r"^googlechromeelevationservice$", r"^mozillamaintenance$", r"^adobearmservice$",
         r"^unattended-upgrades", r"^packagekit", r"^apt-daily", r"^dnf-automatic", r"^dnf-makecache", r"^yum-cron",
         r"^wsusservice$", r"^wsuscertserver$", r"update service", r"\bupdater?\b")),
     ("os-component", _rx(
@@ -172,7 +172,12 @@ _RULES: tuple[tuple[str, re.Pattern], ...] = (
         r"spectrum|perceptionsimulation|sharedrealitysvc|mixedrealityopenxrsvc|walletservice|wfdsconmgrsvc|"
         r"wpcmonsvc|wlpasvc|wmansvc|cloudidsvc|dusmsvc|dispbrokerdesktopsvc|dialogblockingservice|"
         r"vacsvc|webthreatdefsvc|webthreatdefusersvc|"
-        r"cimfs|whesvc|hns|nvagent|kpssvc|kdssvc)$",
+        r"cimfs|whesvc|hns|nvagent|kpssvc|kdssvc|"
+        # Added in Windows 11 24H2 / Server 2025 and recent cumulative updates (seen on real appliances).
+        r"adpsvc|assignedaccessmanagersvc|dcsvc|dosvc|gameinputsvc|hgclientservice|hpatchmon|inventorysvc|"
+        r"ipxlatcfgsvc|localkdc|mcmsvc|mcpmanagementservice|naturalauthentication|peerdistsvc|"
+        r"printdeviceconfigurationservice|printscanbrokerservice|refsdedupsvc|rsopprov|sacsvr|"
+        r"textinputmanagementservice|warpjitsvc|wsaifabricsvc|wwansvc|zthelper)$",
         r"^microsoft ", r"^windows ")),
 )
 
