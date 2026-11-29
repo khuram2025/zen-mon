@@ -1372,7 +1372,9 @@ def build_reporting_component(version, changelog):
 
 
 def build_reference_bridge(version, minimum, changelog):
-    if version == "1.25.9002":
+    if version == "1.25.9003":
+        import lab_os8_profile as profile
+    elif version == "1.25.9002":
         import reference_reporter_profile as profile
     else:
         import reference_bridge_profile as profile
@@ -1712,6 +1714,7 @@ Examples:
     build_p.add_argument("--severity", "-s", default="normal",
                          choices=["critical", "security", "normal", "optional"])
     build_p.add_argument("--min-version", default=None, help="Minimum version to upgrade from")
+    build_p.add_argument("--lab-os8-patch", action="store_true", help="Build the exact eight-package clone-only patch")
     build_p.add_argument("--reference-os-report-bridge", action="store_true", help="Build the isolated reference OTA")
     build_p.add_argument("--os-report-component", action="store_true", help="Build standalone legacy reporting component")
     build_p.add_argument("--os-patch-report-only", action="store_true", help="Build the two-file reporting overlay")
@@ -1788,10 +1791,12 @@ Examples:
     args = parser.parse_args()
 
     if args.command == "build":
-        if args.reference_os_report_bridge:
+        if args.reference_os_report_bridge or args.lab_os8_patch:
+            if args.reference_os_report_bridge == args.lab_os8_patch or args.lab_os8_patch != (args.version == "1.25.9003"):
+                parser.error("Choose the matching single-enrollment release profile")
             if (not args.skip_agent_artifacts or args.os_report_component or args.os_patch_report_only
                     or args.include_migrations or args.migration or args.agent_artifact_dir):
-                parser.error("Reference bridge accepts only its signed read-only profile")
+                parser.error("Single-enrollment release cannot include other release steps")
             build_reference_bridge(args.version, args.min_version, args.changelog)
             return
         if args.os_report_component:
