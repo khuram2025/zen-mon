@@ -4,6 +4,8 @@ Run the probe with Ubuntu's Python so python-apt is independent of the
 application virtual environment. Never refresh apt lists or apply a transaction.
 """
 import json
+import hashlib
+from datetime import datetime, timedelta, timezone
 import os
 import platform
 import re
@@ -105,6 +107,9 @@ def assess():
 
 
 def collect_os_patch_check():
+    record = snapshot_assessment()
+    if record is not None:
+        return record
     try:
         completed = subprocess.run(
             ["/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve())],
@@ -115,5 +120,25 @@ def collect_os_patch_check():
         return result("unknown", "OS package assessment unavailable")
 
 
+def snapshot_assessment():
+    receipt = Path("/var/lib/zenplus-updater/ubuntu-security-report.json")
+    try:
+        record = json.loads(receipt.read_text())
+        assessment = record["assessment"]
+        if assessment["status"] == "unknown":
+            return assessment
+        stamp = datetime.strptime(record["snapshot"], "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        if (not timedelta(0) <= datetime.now(timezone.utc) - stamp < timedelta(days=7)
+                or hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).hexdigest() != record["dpkg_sha256"]):
+            return {**assessment, "status": "unknown", "reason": "New Ubuntu snapshot assessment required", "packages": []}
+        return assessment
+    except FileNotFoundError:
+        if not receipt.exists():
+            return None
+    except (KeyError, ValueError, OSError, TypeError):
+        pass
+    return {"baseline": "ubuntu-snapshot", "status": "unknown", "reason": "Snapshot receipt unavailable", "packages": []}
+
+
 if __name__ == "__main__":
-    print(json.dumps(assess()))
+    print(json.dumps(snapshot_assessment() or assess()))
