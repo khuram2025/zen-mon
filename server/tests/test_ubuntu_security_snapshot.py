@@ -43,6 +43,15 @@ APT = NS(SELSTATE_HOLD=1, get_architectures=lambda: ["amd64"],
          version_compare=lambda a, b: int(a) - int(b))
 
 
+def test_private_cache_prepares_download_staging_for_apt(tmp_path, monkeypatch):
+    ownership = []
+    monkeypatch.setattr(snapshot.shutil, "chown", lambda path, user, group: ownership.append((path, user, group)))
+    snapshot.configure(tmp_path, "20261129T080000Z", "noble", "a" * 36, "fixture")
+    partial = tmp_path / "archives" / "partial"
+    assert partial.is_dir()
+    assert ownership == [(partial, "_apt", "root")]
+
+
 @pytest.mark.parametrize("count", [0, 1, 8, 103])
 def test_plan_uses_the_installed_inventory(count):
     cache = Cache(Package(f"pkg-{i}", "1", "2") for i in range(count))
