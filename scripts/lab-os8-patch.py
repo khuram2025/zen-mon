@@ -6,6 +6,9 @@ import json
 import os
 from pathlib import Path
 import platform
+import pwd
+import shutil
+import stat
 import subprocess
 import tempfile
 
@@ -85,20 +88,43 @@ def patch(action):
     if action != "install":
         raise ValueError(action)
     with tempfile.TemporaryDirectory(prefix="os8-archives-") as tmp:
-        call(["apt-get", "download", *pins], cwd=tmp)
-        archives = sorted(Path(tmp).glob("*.deb"))
+        root = Path(tmp)
+        incoming = root / "incoming"
+        sealed = root / "verified"
+        sealed.mkdir(mode=0o700)
+        incoming.mkdir(mode=0o700)
+        downloader = pwd.getpwnam("_apt")
+        if not downloader.pw_uid or not downloader.pw_gid:
+            raise ValueError("Expected an unprivileged APT account")
+        os.chown(incoming, downloader.pw_uid, downloader.pw_gid)
+        root.chmod(0o711)
+        call(["/usr/bin/apt-get", "download", *pins], cwd=incoming,
+             user=downloader.pw_uid, group=downloader.pw_gid, extra_groups=())
+        archives = []
         found = {}
-        for deb in archives:
+        for source in sorted(incoming.glob("*.deb")):
+            deb = sealed / source.name
+            fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as src, deb.open("xb") as dst:
+                if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                    raise ValueError("Expected a regular package archive")
+                shutil.copyfileobj(src, dst)
+            digest = hashlib.sha256(deb.read_bytes()).hexdigest()
+            if digest not in hashes.values():
+                raise ValueError("Unexpected package archive digest")
             info = tuple(call(["dpkg-deb", "-f", str(deb), k]).strip() for k in ("Package", "Version", "Architecture"))
             if info in found:
                 raise ValueError("Duplicate archive")
-            found[info] = hashlib.sha256(deb.read_bytes()).hexdigest()
+            found[info] = digest
+            archives.append(deb)
         if found != hashes or inventory() != before:
             raise ValueError("Archive or package inventory mismatch")
+        print(f"Verified {len(archives)} Ubuntu archives downloaded as _apt (uid {downloader.pw_uid})", flush=True)
         # dpkg receives only the validated archives and does not resolve additional packages.
         call(["dpkg", "--force-confdef", "--force-confold", "--install", *map(str, archives)])
     if inventory() != expected or call(["dpkg", "--audit"]).strip():
         raise ValueError("Installed package inventory differs from the approved plan")
+    print("Verified exact dpkg inventory changes: " + ", ".join(sorted(pins)), flush=True)
 
 
 if __name__ == "__main__":
