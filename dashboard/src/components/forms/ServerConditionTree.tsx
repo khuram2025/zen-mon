@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
 import { cn } from '@/lib/utils'
+import { ServicePicker } from './ServicePicker'
 import {
   MAX_TREE_CONDITIONS, SELF_LABEL, TREE_INSTANCE, TREE_LINKS, catalogMetric, conditionsFor, isTreeGroup, newCondition,
   treeConditions, treeLabel,
@@ -93,11 +94,18 @@ function ConditionRow({ subject, c, onChange, onRemove, canRemove }: {
           </label>
         </>
       )}
-      {(kind === 'svc' || kind === 'proc') && (
+      {kind === 'svc' && (
+        <div className="min-w-[200px] flex-1 space-y-1">
+          <span className={FIELD}>Service</span>
+          {/* One service per condition: a rule for several services is a single-condition Service stopped rule. */}
+          <ServicePicker multiple={false} ariaLabel="Service name" value={c.target || ''} onChange={(v) => onChange({ ...c, target: v })} />
+        </div>
+      )}
+      {kind === 'proc' && (
         <label className="min-w-[150px] flex-1 space-y-1">
-          <span className={FIELD}>{kind === 'svc' ? 'Service name' : 'Process name'}</span>
-          <Input value={c.target || ''} aria-label={kind === 'svc' ? 'Service name' : 'Process name'}
-            placeholder={kind === 'svc' ? 'e.g. nginx' : 'e.g. nginx.exe'} onChange={(e) => onChange({ ...c, target: e.target.value })} />
+          <span className={FIELD}>Process name</span>
+          <Input value={c.target || ''} aria-label="Process name"
+            placeholder="e.g. nginx.exe" onChange={(e) => onChange({ ...c, target: e.target.value })} />
         </label>
       )}
       {kind === 'auto' && (

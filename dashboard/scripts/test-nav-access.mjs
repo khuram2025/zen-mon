@@ -177,9 +177,9 @@ const visible = (perms) => {
   assert.equal(group.label, 'Inventory & Compliance')
   assert.equal(group.short, 'Inventory', 'UI-23: the collapsed rail names the module, not its first tab')
   assert.notEqual(group.short, group.items[1].label)
-  assert.deepEqual(group.items.map((i) => i.label), ['Overview', 'Assets', 'Operating Systems', 'Software', 'Hardware', 'Changes', 'Inventory Settings'])
+  assert.deepEqual(group.items.map((i) => i.label), ['Overview', 'Assets', 'Operating Systems', 'Software', 'Services', 'Hardware', 'Changes', 'Inventory Settings'])
   assert.deepEqual(group.items.map((i) => i.to), [
-    '/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/hardware', '/inventory/changes', '/inventory/settings',
+    '/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/services', '/inventory/hardware', '/inventory/changes', '/inventory/settings',
   ])
   // "Inventory" means one thing: the Servers row is All Servers (same route).
   const servers = NAV_GROUPS.find((g) => g.id === 'servers').items
@@ -193,7 +193,7 @@ const visible = (perms) => {
   }
   const viewer = visible(['dashboard.view', 'inventory.view'])
   assert(viewer.groups.includes('inventory'))
-  for (const label of ['Overview', 'Assets', 'Operating Systems', 'Software', 'Hardware', 'Changes', 'Inventory Settings']) assert(viewer.labels.has(`inventory:${label}`), label)
+  for (const label of ['Overview', 'Assets', 'Operating Systems', 'Software', 'Services', 'Hardware', 'Changes', 'Inventory Settings']) assert(viewer.labels.has(`inventory:${label}`), label)
   assert(!visible(['inventory.manage']).groups.includes('inventory'), 'manage without view shows nothing (the API refuses the read)')
   assert(visible(['inventory.view', 'inventory.manage']).labels.has('inventory:Inventory Settings'))
   assert(!visible(['inventory.export']).groups.includes('inventory'), 'export alone shows nothing')
@@ -223,7 +223,7 @@ assert(!teams.security.groups.includes('servers') && !teams.security.groups.incl
 // Owner decision D9: network, systems and security teams see the inventory (view only); the application team does not.
 for (const name of ['network', 'systems', 'security']) {
   assert(teams[name].groups.includes('inventory'), `${name} team sees Inventory`)
-  for (const label of ['Overview', 'Assets', 'Operating Systems', 'Software', 'Hardware', 'Changes', 'Inventory Settings']) {
+  for (const label of ['Overview', 'Assets', 'Operating Systems', 'Software', 'Services', 'Hardware', 'Changes', 'Inventory Settings']) {
     assert(teams[name].labels.has(`inventory:${label}`), `${name} team: ${label}`)
   }
   assert(!pyList(`_${name.toUpperCase()}_TEAM`).includes('inventory.manage'), `${name} team can read the inventory settings but never change them`)

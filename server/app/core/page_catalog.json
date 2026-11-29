@@ -1004,6 +1004,19 @@
       ]
     },
     {
+      "key": "/inventory/services",
+      "label": "Services",
+      "group": "inventory",
+      "group_label": "Inventory & Compliance",
+      "gates": [
+        {
+          "any": [
+            "inventory.view"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/inventory/hardware",
       "label": "Hardware",
       "group": "inventory",

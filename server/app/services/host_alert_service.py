@@ -718,21 +718,82 @@ async def dispatch_to_channels(db: AsyncSession, channel_ids: list, ctx: dict) -
 
 # ── Evaluation ───────────────────────────────────────────────────────────────
 
+async def _recovery_holds(db: AsyncSession, metric: str, server_id: str) -> bool:
+    """Whether the controller's recovery window holds a service/process reading back: the controller was
+    down, so a list the agent could not deliver meanwhile must not read as a stopped service."""
+    from app.services import controller_recovery as cr
+    recovery = await cr.load(db)
+    if not recovery:
+        return False
+    table = "server_service_inventory" if metric == "host_service_down" else "server_process_inventory"
+    observed = (await db.execute(text(f"SELECT max(updated_at) FROM {table} WHERE server_id=:sid"),
+                                 {"sid": server_id})).scalar()
+    return bool(recovery.hold_missing(observed, datetime.now(timezone.utc).timestamp(), 180))
+
+
+async def _stopped_services(db: AsyncSession, server_id: str, names: list[str]) -> dict[str, bool] | None:
+    """{name: stopped} for the services a several-service rule watches on one server, matched ignoring
+    case (the service control manager ignores it too); a service the server does not report reads as not
+    stopped, like the one-service rule. None while the controller's recovery window holds readings back."""
+    if await _recovery_holds(db, "host_service_down", server_id):
+        return None
+    stopped = {str(r[0]).lower() for r in (await db.execute(text(
+        """SELECT DISTINCT lower(service_name) FROM server_service_inventory
+           WHERE server_id = :sid
+             AND lower(service_name) = ANY(CAST(:names AS text[]))
+             AND lower(state) IN ('stopped','stop_pending','dead','failed')"""
+    ), {"sid": server_id, "names": [n.lower() for n in names]})).all()}
+    return {n: n.lower() in stopped for n in names}
+
+
+async def _evaluate_services(db: AsyncSession, rule, names: list[str], targets: list[str], opened: dict, *,
+                             now: float, allowed: bool, counts: dict, servers: dict, ips: dict, branding,
+                             parents: dict) -> None:
+    """A "Service stopped" rule naming several services: one incident per server and service
+    (``rule:<id>:service:<name>``). An incident of a service the rule no longer names, and the one-per-server
+    incident the rule had while it named one service, are closed without a recovery notice unless the
+    latter can continue as a service that is still stopped."""
+    wanted = {n.lower(): n for n in names}
+    for sid in targets:
+        states = await _stopped_services(db, sid, names)
+        if states is None:
+            continue
+        base = (sid, _dedupe(rule, None))
+        legacy = opened.get(base)
+        if legacy is not None:
+            stopped = [n for n in names if states[n] and (sid, _dedupe(rule, n)) not in opened]
+            if stopped:
+                key = _dedupe(rule, stopped[0])
+                await _stamp_state(db, legacy.id, {"dedupe": key, "service": stopped[0],
+                                                   "legacy_dedupe": base[1]})
+                opened[(sid, key)] = opened.pop(base)
+            else:
+                await _resolve_unwatched(db, rule, sid, "the single service it watched before", legacy)
+                opened.pop(base, None)
+                counts["resolved"] += 1
+        for dim in sorted(_dims_open(rule, sid, opened)):
+            if dim.lower() not in wanted:
+                await _resolve_unwatched(db, rule, sid, f"service {dim}", opened.pop((sid, _dedupe(rule, dim))))
+                counts["resolved"] += 1
+        await db.commit()
+        hostname = servers.get(sid, "server")
+        for name in names:
+            breach = states[name]
+            await _apply_state(db, rule, sid, hostname, name, breach, 1.0 if breach else 0.0,
+                               f"{name} {'stopped' if breach else 'running'}", allowed=allowed, counts=counts,
+                               opened=opened.get((sid, _dedupe(rule, name))), ip_address=ips.get(sid, ""),
+                               branding=branding, now=now, suppressed=parents.get(sid))
+        await db.commit()
+
+
 async def _current_value(db: AsyncSession, rule, server_id: str, ch_fleets: dict | None = None,
                          fs_worst: dict | None = None) -> tuple[bool, float, str] | None:
     """(breach, value, detail) for a service/process rule against one server,
     or None to skip. Threshold metrics are judged on history instead."""
     metric = rule.metric
 
-    if metric in {"host_service_down", "host_process_down"}:
-        from app.services import controller_recovery as cr
-        recovery = await cr.load(db)
-        if recovery:
-            table = "server_service_inventory" if metric == "host_service_down" else "server_process_inventory"
-            observed = (await db.execute(text(f"SELECT max(updated_at) FROM {table} WHERE server_id=:sid"),
-                                         {"sid": server_id})).scalar()
-            if recovery.hold_missing(observed, datetime.now(timezone.utc).timestamp(), 180):
-                return None
+    if metric in {"host_service_down", "host_process_down"} and await _recovery_holds(db, metric, server_id):
+        return None
 
     if metric == "host_service_down":
         if not rule.target:
@@ -793,6 +854,8 @@ def _float(value) -> float | None:
 def _dim_key(rule) -> str:
     """The dimension's part of the dedupe key and metadata: "mount" for
     filesystems, "disk", "nic" or "service" for the depth metrics."""
+    if getattr(rule, "metric", None) == "host_service_down":
+        return "service"      # a rule naming several services: one incident per service
     return hdm.DIMENSION_KEYS.get(getattr(rule, "metric", None), "mount")
 
 
@@ -860,8 +923,8 @@ async def _notify_rule(db: AsyncSession, rule, hostname: str, *, value: float | 
     label = ap.host_label(hostname, ip_address)
     target = (getattr(rule, "target", None) or "").strip()
     status_detail = None
-    if target and rule.metric == "host_service_down":
-        status_detail = f"service {target} " + ("is running again" if is_recovery else "has stopped")
+    if (dimension or target) and rule.metric == "host_service_down":
+        status_detail = f"service {dimension or target} " + ("is running again" if is_recovery else "has stopped")
     elif target and rule.metric == "host_process_down":
         status_detail = f"process {target} " + ("is running again" if is_recovery else "is not running")
     elif dimension and rule.metric == hdm.AUTO_SERVICE_STOPPED:
@@ -1870,7 +1933,19 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
             await db.commit()
             continue
 
+        if rule.metric == "host_service_down" and len(hdm.service_targets(rule.target)) > 1:
+            await _evaluate_services(db, rule, hdm.service_targets(rule.target), targets, opened, now=now,
+                                     allowed=allowed, counts=counts, servers=servers, ips=ips,
+                                     branding=branding, parents=parents)
+            continue
+
         if rule.metric not in THRESHOLD_METRICS:
+            if rule.metric == "host_service_down":
+                # Back to one service: the per-service incidents of the several-service rule are no longer watched.
+                for sid in targets:
+                    for dim in sorted(_dims_open(rule, sid, opened)):
+                        await _resolve_unwatched(db, rule, sid, f"service {dim}", opened.pop((sid, _dedupe(rule, dim))))
+                        counts["resolved"] += 1
             for sid in targets:
                 res = await _current_value(db, rule, sid)
                 if res is None:

@@ -88,6 +88,7 @@ import {
   type ServerTree,
 } from './serverAlertRule'
 import { TagPicker } from '@/components/tags/TagPicker'
+import { ServicePicker } from './ServicePicker'
 import { groupsApi, treeOrder, type DeviceGroup } from '@/pages/groups/api'
 import { usePolicies } from '@/features/escalation/api'
 import {
@@ -1633,10 +1634,16 @@ export function AlertRuleWizardDialog({
                             onChange={(e) => updateCond(0, { reset_threshold: e.target.value === '' ? null : Number(e.target.value) })} />
                         </FormField>
                       )}
-                      {(serverKind === 'svc' || serverKind === 'proc') && (
-                        <FormField label={serverKind === 'svc' ? 'Service name' : 'Process name'} required
-                          hint={serverKind === 'svc' ? 'The Windows service or systemd unit name, as the agent reports it.' : 'The executable name, as the agent reports it.'}>
-                          <Input value={s.target} onChange={(e) => setS({ ...s, target: e.target.value })} placeholder={serverKind === 'svc' ? 'e.g. MSSQLSERVER' : 'e.g. nginx.exe'} />
+                      {serverKind === 'svc' && (
+                        <FormField label="Services" required
+                          hint={`Pick from the services your servers report (Windows services and systemd units), or type a name. Several services give one alert per server and service.${serverScope === 'one' && s.server_id && s.server_id !== '__pick__' ? ' Listing the chosen server’s services.' : ''}`}>
+                          <ServicePicker value={s.target} onChange={(v) => setS((st) => ({ ...st, target: v }))}
+                            serverId={serverScope === 'one' ? s.server_id : null} />
+                        </FormField>
+                      )}
+                      {serverKind === 'proc' && (
+                        <FormField label="Process name" required hint="The executable name, as the agent reports it.">
+                          <Input value={s.target} onChange={(e) => setS({ ...s, target: e.target.value })} placeholder="e.g. nginx.exe" />
                         </FormField>
                       )}
                       {serverKind === 'auto' && (

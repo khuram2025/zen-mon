@@ -124,6 +124,7 @@ const requiredRoutes = [
   '/inventory/os',
   '/inventory/software',
   '/inventory/software/:productKey',
+  '/inventory/services',
   '/inventory/hardware',
   '/inventory/changes',
   '/inventory/settings',

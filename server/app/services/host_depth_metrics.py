@@ -243,6 +243,20 @@ def exclude_patterns(target: Optional[str]) -> list[str]:
     return [p.strip().lower() for p in re.split(r"[,;\n]+", target or "") if p.strip()]
 
 
+def service_targets(target: Optional[str]) -> list[str]:
+    """The services a "Service stopped" rule (host_service_down) watches: its comma-separated target,
+    trimmed, without blanks and repeats ignoring case (first spelling kept). One name is the classic rule
+    (one incident per server); several give one incident per server and service."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in re.split(r"[,\n]+", target or ""):
+        name = part.strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+    return out
+
+
 def excluded(name: str, display: Optional[str], patterns: list[str]) -> bool:
     names = [n.lower() for n in (name, display or "") if n]
     return any(fnmatch.fnmatchcase(n, p) for p in patterns for n in names)

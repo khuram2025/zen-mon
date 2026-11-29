@@ -22,6 +22,9 @@ Routes (prefix /api/v1/inventory):
     GET /software/publishers              publisher facet of the catalog
     GET /software/{product_key}           product page: header, every version ranked, raw-name evidence
     GET /software/{product_key}/installations   where the product is installed (one row per software row)
+    GET /services                         server services across the estate, grouped by name and classified
+                                          (server_service_catalog), with the category facet
+    GET /services/servers?name=           the servers that report one service, with its state there
     GET /trends                           daily snapshot series (200 with restricted=true for a scoped caller)
     GET /settings                         module settings (inventory.view); PUT needs inventory.manage, is audited and
                                           answers 503 (nothing saved) when its audit entry cannot be stored
@@ -47,6 +50,7 @@ from app.services import inventory_export as export
 from app.services import inventory_query as iq
 from app.services import inventory_software_query as isq
 from app.services import inventory_trends_settings as its
+from app.services import server_service_catalog as ssc
 from app.services.audit_service import AuditUnavailable, write_audit_log
 
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
@@ -298,6 +302,56 @@ async def list_software_installations(
         raise _unprocessable(exc)
     if out is None:
         raise HTTPException(status_code=404, detail=_PRODUCT_NOT_FOUND)
+    return out
+
+
+# ── Server services ──────────────────────────────────────────────
+
+@router.get("/services")
+async def list_services(
+    q: Optional[str] = Query(None, max_length=iq.MAX_TEXT, description="Words of the service name, display name, description or category"),
+    category: list[str] = Query(default=[], description="Repeatable; a category named here is shown even when hidden by default"),
+    platform: Optional[Literal["windows", "linux", "other"]] = Query(None),
+    state: Optional[Literal["running", "stopped", "auto_stopped"]] = Query(None, description="Services with at least one server in this state"),
+    include_os: bool = Query(False, description="Include the operating system's own services (left out by default)"),
+    sort: str = Query("servers", pattern="^(" + "|".join(ssc.SORTS) + ")$"),
+    order: Optional[Literal["asc", "desc"]] = Query(None, description="Default: desc for counts, else asc"),
+    page: int = Query(1, ge=1, le=iq.MAX_PAGE),
+    page_size: int = Query(iq.DEFAULT_PAGE_SIZE, ge=1, le=iq.MAX_PAGE_SIZE),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """One page of the services the visible servers report, one row per service name, classified."""
+    scope = await scoping.visible_tags(db, user)
+    direction = order or ("asc" if sort in ("name", "display_name", "category") else "desc")
+    try:
+        return await ssc.catalog(db, scope=scope, q=q, category=category, platform=platform, state=state,
+                                 include_os=include_os, sort=sort, order=direction, page=page, page_size=page_size)
+    except iq.InvalidFilter as exc:
+        raise _unprocessable(exc)
+
+
+@router.get("/services/servers")
+async def list_service_servers(
+    name: str = Query(..., min_length=1, max_length=255, description="The service name (case is ignored)"),
+    state: Optional[Literal["running", "stopped", "auto_stopped"]] = Query(None),
+    q: Optional[str] = Query(None, max_length=iq.MAX_TEXT, description="Server name or address"),
+    sort: str = Query("server", pattern="^(" + "|".join(ssc.SERVER_SORTS) + ")$"),
+    order: Literal["asc", "desc"] = Query("asc"),
+    page: int = Query(1, ge=1, le=iq.MAX_PAGE),
+    page_size: int = Query(iq.DEFAULT_PAGE_SIZE, ge=1, le=iq.MAX_PAGE_SIZE),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """The servers that report a service. 404 when no server in the caller's scope reports it."""
+    scope = await scoping.visible_tags(db, user)
+    try:
+        out = await ssc.servers_of(db, name, scope=scope, state=state, q=q, sort=sort, order=order,
+                                   page=page, page_size=page_size)
+    except iq.InvalidFilter as exc:
+        raise _unprocessable(exc)
+    if out is None:
+        raise HTTPException(status_code=404, detail="Service not found")
     return out
 
 

@@ -225,6 +225,11 @@ def _normalize_leaf(c: dict, used: set[str], n: int, subject: str) -> dict:
     target = (str(c.get("target")).strip() if c.get("target") is not None else "") or None
     if spec.target == "required" and not target:
         raise TreeError(f"Name the {spec.instance} this condition watches")
+    if metric == "host_service_down" and target and "," in target:
+        # A combined rule's service condition watches one service; several services are a
+        # single-condition "Service stopped" rule (one incident per service).
+        raise TreeError("A service condition in a combined rule watches one service: name one, or make "
+                        "a Service stopped rule for several services")
     if spec.target == "none":
         target = None
     if spec.window_s:
