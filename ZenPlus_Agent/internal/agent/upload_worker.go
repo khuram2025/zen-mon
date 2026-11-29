@@ -225,6 +225,12 @@ func (w *uploadWorker) run() {
 		case <-timerC:
 			timerC = nil
 		}
+		// select picks randomly among ready cases, so a wake or timer that was
+		// pending when Close cancelled the worker can win over ctx.Done. A
+		// closed worker must never start another drain.
+		if w.ctx.Err() != nil {
+			return
+		}
 
 		drainer, enabled, externalNotBefore, generation := w.snapshot()
 		if !enabled || drainer == nil {
