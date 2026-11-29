@@ -28,6 +28,8 @@ class SnapshotProfile:
                 or (p["action"] == "apply" and not re.fullmatch(r"[a-f0-9]{64}", p.get("plan_sha256", "")))):
             raise ValueError("Invalid snapshot release policy")
         self.VERSION, self.BASE, self.REFERENCE = version, p["base"], p["enrollment"]
+        self.changelog = ("[Ubuntu snapshot] Security update check." if p["action"] == "plan"
+                          else "[Ubuntu snapshot] Security updates.")
         self.TAG = f"zenplus-{PROFILE}-v{version}"
 
     def payload(self, repo):
