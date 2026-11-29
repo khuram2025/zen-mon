@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,10 @@ def configure(directory, stamp, suite, enrollment, key):
         path = directory / name
         path.mkdir()
         path.chmod(0o755)  # Allow _apt to traverse these even under a private service umask.
+    # python-apt does not create the download staging directory in a custom archive cache.
+    partial = directory / "archives" / "partial"
+    partial.mkdir(mode=0o700)
+    shutil.chown(partial, user="_apt", group="root")
     url = f"https://{HOST}/api/v1/ubuntu-snapshots/{stamp}/"
     (directory / "ubuntu.list").write_text("".join(
         f"deb [signed-by={KEYRING}] {url} {pocket} {' '.join(COMPONENTS)}\n"

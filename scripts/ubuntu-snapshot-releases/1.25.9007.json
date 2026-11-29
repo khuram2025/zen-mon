@@ -1,0 +1,8 @@
+{
+  "action": "apply",
+  "base": "1.25.9005",
+  "enrollment": "00a1f3a6-a93f-4143-abe3-f63f5d05fdf1",
+  "snapshot": "20261129T080000Z",
+  "reporter_sha256": "fa4e50bf8afa9a6f544b486275e164305cd85446aae0b1ac38a5b5c2a1f8abc3",
+  "plan_sha256": "43accc74b9a5c7951199d7d65584da11e242757a3d23fc4953436681ca1c55d2"
+}
