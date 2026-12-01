@@ -74,6 +74,16 @@ def _validate_packages(packages: Iterable[str]) -> list[str]:
     return pkgs
 
 
+def _installed(package: str) -> bool:
+    """True when dpkg reports the package fully installed."""
+    try:
+        result = subprocess.run(["dpkg-query", "-W", "-f=${db:Status-Status}", package],
+                                capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "installed"
+
+
 def _run_apt(args: list[str], timeout: int) -> None:
     """Run an apt-get command and raise on non-zero exit."""
     cmd = ["apt-get", "-y", "-o", "Dpkg::Options::=--force-confdef",
@@ -98,9 +108,16 @@ def apt_update(step: dict, extract_dir: str, cfg) -> None:
 
 @step_handler("apt_install")
 def apt_install(step: dict, extract_dir: str, cfg) -> None:
-    """Install one or more Debian packages."""
+    """Install the listed Debian packages that are not installed yet."""
     _require_root()
     packages = _validate_packages(step.get("packages", []))
+    missing = [p for p in packages if not _installed(p)]
+    if not missing:
+        # Nothing to install: never reach for the package mirrors, which an
+        # appliance behind a customer firewall may not be able to.
+        logger.info("Packages already installed: %s", ", ".join(packages))
+        return
+    packages = missing
 
     if step.get("update_first", True):
         _run_apt(["update"], timeout=step.get("update_timeout", 180))

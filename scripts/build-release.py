@@ -1022,15 +1022,12 @@ def build_package(version: str, changelog: str, severity: str,
     steps.append({"type": "run_hook", "script": "code/scripts/ota-create-backup.py", "timeout": 600})
 
     # Heal the OS prerequisites every appliance needs but older installers
-    # missed. apt_install is idempotent — already-present packages are a
-    # no-op. Listed packages must stay in lockstep with install.sh's core
-    # apt-get install line so fresh installs and OTA upgrades converge.
-    steps.append({
-        "type": "apt_install",
-        "packages": ["snmp", "iputils-ping", "cloud-image-utils"],
-        "update_first": True,
-        "timeout": 300,
-    })
+    # missed. A hook (not apt_install, which always ran apt-get update and
+    # failed updates on appliances that cannot reach the Ubuntu mirrors):
+    # it touches apt only for a missing package and, being in the signed
+    # package, applies under every updater version. Its package lists stay
+    # in lockstep with install.sh's core apt-get install line.
+    steps.append({"type": "run_hook", "script": "code/scripts/ensure-os-prerequisites.py", "timeout": 900})
 
     steps.append({"type": "apply_code", "method": "replace", "source": "code/"})
 

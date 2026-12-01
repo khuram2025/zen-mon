@@ -106,7 +106,7 @@ appliance executor runs them in order. The current ZenPlus recipe is:
 
 1. `stop_services` — `zenplus-api`, `zenplus-poller`, `zenplus-netflow-collector`
 2. `backup` — `code` + `database` (used by `rollback_steps` if anything fails)
-3. `apt_install` — heal OS prerequisites (`snmp`, `iputils-ping`); idempotent
+3. `run_hook ensure-os-prerequisites.py` — heal OS prerequisites (`snmp`, `iputils-ping`; optional `cloud-image-utils`); touches apt only when one is missing, so appliances without Ubuntu mirror access still update
 4. `apply_code` — replace `/opt/zenplus` code from `code/`
 5. `run_hook` — `setup-support.sh`, `fetch-geoip.py` (idempotent, best-effort)
 6. `pip_install` — from `requirements.txt`. Requirements that are new or
