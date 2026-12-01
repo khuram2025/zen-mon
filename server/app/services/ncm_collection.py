@@ -327,6 +327,7 @@ class KeyRejectedError(CaptureError):
 
 KEY_HELP = 'Paste an OpenSSH or PEM private key (Ed25519, ECDSA P-256/384/521 or RSA).'
 _PASSPHRASE_REQUIRED = 'The private key is encrypted: save its passphrase on the connection profile.'
+_PEM_ENCRYPTED = re.compile(r'^(?:-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type: 4,ENCRYPTED)$', re.M)
 
 
 def load_private_key(text, passphrase=None):
@@ -386,7 +387,13 @@ def load_private_key(text, passphrase=None):
             message = str(exc).lower()
             if secret is None and ('password' in message or 'encrypted' in message):
                 raise KeyLoadError(_PASSPHRASE_REQUIRED, 'key_passphrase_required') from None
-            if secret is not None and ('password' in message or 'decrypt' in message or 'checksum' in message):
+            # An encrypted PEM block (PKCS#8 or traditional) cannot be inspected
+            # without the right passphrase: a wrong one usually fails the CBC
+            # padding check ("bad decrypt"), but about 1 in 256 passes it and the
+            # garbage then fails as "could not deserialize". Either way it is the
+            # passphrase, never a damaged key.
+            if secret is not None and (_PEM_ENCRYPTED.search(text) or 'password' in message
+                                       or 'decrypt' in message or 'checksum' in message):
                 raise KeyLoadError('The saved passphrase does not decrypt the private key: re-enter the passphrase '
                                    'on the connection profile.', 'key_passphrase_wrong') from None
             raise KeyLoadError('The private key is damaged or incomplete (copy the whole BEGIN ... END block). '

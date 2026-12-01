@@ -266,3 +266,28 @@ def test_device_without_publickey_login_is_named():
     with pytest.raises(KeyRejectedError, match='does not accept SSH key login .*offers: password'):
         collection.fetch_config('127.0.0.1', 'fortinet', 'backup', '', '', server.port, pkey=key)
     server.join()
+
+
+@pytest.mark.parametrize('fmt', [serialization.PrivateFormat.PKCS8, serialization.PrivateFormat.TraditionalOpenSSL])
+def test_wrong_passphrase_that_passes_the_padding_check_is_still_the_passphrase(monkeypatch, fmt):
+    # About 1 in 256 wrong passphrases decrypt an encrypted PEM block with valid
+    # CBC padding; the garbage then fails as "could not deserialize" instead of
+    # "bad decrypt". Force that path so it is tested every run, not by chance.
+    text = private_text(ec.generate_private_key(ec.SECP256R1()), fmt, 'secret-pass')
+
+    def garbage(*args, **kwargs):
+        raise ValueError('Could not deserialize key data. The data may be in an incorrect format.')
+
+    monkeypatch.setattr(serialization, 'load_pem_private_key', garbage)
+    with pytest.raises(KeyLoadError) as exc:
+        load_private_key(text, 'wrong-pass')
+    assert exc.value.reason == 'key_passphrase_wrong'
+
+
+def test_a_damaged_unencrypted_key_with_a_passphrase_is_still_damaged():
+    text = private_text(ec.generate_private_key(ec.SECP256R1()), serialization.PrivateFormat.PKCS8)
+    lines = text.splitlines()
+    damaged = '\n'.join([lines[0], lines[1][:20], lines[-1]])
+    with pytest.raises(KeyLoadError) as exc:
+        load_private_key(damaged, 'some-pass')
+    assert exc.value.reason == 'key_format'
