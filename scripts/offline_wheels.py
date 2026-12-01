@@ -15,10 +15,17 @@ falls back to the bundled wheels when the index is unreachable. Updaters
 that know about ``wheels/`` try a fully offline install first.
 
 Only requirements that are new or changed since the oldest version allowed
-to upgrade to this release (``min_version``) are bundled, with their full
-dependency closure, for every supported appliance Python. Requirements that
-an appliance at ``min_version`` already has installed are satisfied locally
-and never reach the index.
+to upgrade to this release (``min_version``), or since any release between it
+and this one, are bundled, with their full dependency closure, for every
+supported appliance Python. Requirements that an appliance on any of those
+releases already has installed are satisfied locally.
+
+Appliances never install Python packages from a package index: the packaged
+requirements file carries ``--no-index`` and ``--only-binary :all:``, which
+every updater version honours, so the only code pip can install is a wheel
+covered by the package's signed per-file inventory, and no source build runs
+as root. A venv that has drifted from the requirements is refused by the
+signed preflight (``pip install --dry-run``) before anything changes.
 """
 
 from __future__ import annotations
@@ -31,6 +38,8 @@ from pathlib import Path
 
 WHEELS_DIR = "wheels"
 FIND_LINKS_LINE = f"--find-links {WHEELS_DIR}"
+OFFLINE_LINES = ("--no-index", "--only-binary :all:")
+_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
 # Ubuntu 22.04 ships Python 3.10 and 24.04 ships Python 3.12; the appliance
 # venv is created from the system interpreter. glibc 2.35 (22.04) is the
@@ -90,6 +99,36 @@ def base_requirements(repo: Path, min_version: str) -> str:
     return result.stdout
 
 
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in text.split("."))
+
+
+def release_tags(repo: Path, min_version: str, version: str | None) -> list[str]:
+    """Release versions from min_version up to, not including, version."""
+    if not version:
+        return [min_version]
+    result = subprocess.run(["git", "-C", str(repo), "tag", "-l", "v*"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(f"Cannot list release tags: {result.stderr.strip()}")
+    low, high = _version(min_version), _version(version)
+    found = {min_version}
+    for tag in result.stdout.split():
+        match = _TAG.match(tag)
+        if match and low <= tuple(map(int, match.groups())) < high:
+            found.add(tag[1:])
+    return sorted(found, key=_version)
+
+
+def changed_since(repo: Path, min_version: str, version: str | None, current: str) -> list[str]:
+    """Requirement lines that differ from any release an appliance may upgrade from."""
+    changed: dict[str, None] = {}
+    for base in release_tags(repo, min_version, version):
+        for line in changed_requirements(base_requirements(repo, base), current):
+            changed[line] = None
+    return list(changed)
+
+
 def _pip(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, "-m", "pip", *args, "--disable-pip-version-check"],
                           capture_output=True, text=True)
@@ -127,16 +166,22 @@ def _build_pure_wheels(requirements: list[str], built: Path) -> None:
                 )
 
 
-def bundle_wheels(build_dir: Path, repo: Path, min_version: str) -> list[str]:
+def bundle_wheels(build_dir: Path, repo: Path, min_version: str,
+                  version: str | None = None) -> list[str]:
     """Download wheels for changed requirements into build_dir/wheels.
 
-    Rewrites build_dir/requirements.txt to look in that directory. Returns
-    the bundled wheel file names (empty when nothing changed).
+    Rewrites build_dir/requirements.txt so pip installs only from those
+    wheels and what is already installed, never from an index. Returns the
+    bundled wheel file names (empty when nothing changed).
     """
     req_path = build_dir / "requirements.txt"
     current = req_path.read_text()
-    changed = changed_requirements(base_requirements(repo, min_version), current)
+    changed = changed_since(repo, min_version, version, current)
+    header = ["# Python packages install only from this signed package, never",
+              "# from a package index, and only from wheels (no source builds).",
+              *OFFLINE_LINES]
     if not changed:
+        req_path.write_text("\n".join(header) + "\n" + current)
         return []
 
     wheels = build_dir / WHEELS_DIR
@@ -155,9 +200,5 @@ def bundle_wheels(build_dir: Path, repo: Path, min_version: str) -> list[str]:
     finally:
         shutil.rmtree(built, ignore_errors=True)
 
-    req_path.write_text(
-        "# Wheels for dependencies added since the oldest supported upgrade\n"
-        "# source are bundled so the update installs without index access.\n"
-        f"{FIND_LINKS_LINE}\n{current}"
-    )
+    req_path.write_text("\n".join([*header, FIND_LINKS_LINE]) + "\n" + current)
     return sorted(p.name for p in wheels.glob("*.whl"))

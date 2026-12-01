@@ -668,6 +668,10 @@ setup_databases() {
         sleep 2; retries=$((retries - 1))
     done
 
+    # Freeze the image just started (registry digest in a root-owned compose
+    # override) so a later recreate never picks up a newer 24-alpine build.
+    python3 "$ZENPLUS_HOME/scripts/pin-clickhouse-image.py" >/dev/null 2>&1 || true
+
     # Run ClickHouse migrations — init/fix first, then any migrate-*-clickhouse.sql
     # in lexical order. (Pre-1.2.2 builds skipped these, leaving fleets without
     # snmp_if_metrics / services_v2 tables.)

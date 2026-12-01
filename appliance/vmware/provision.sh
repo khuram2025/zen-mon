@@ -209,7 +209,10 @@ sysctl --system
 # Pin the packaged ClickHouse image by digest after pulling on the build network.
 docker pull clickhouse/clickhouse-server:24-alpine
 digest=$(docker image inspect --format '{{index .RepoDigests 0}}' clickhouse/clickhouse-server:24-alpine)
-sed -i "s|image: clickhouse/clickhouse-server:24-alpine|image: $digest|" /opt/zenplus/docker-compose.yml
+# The signed docker-compose.yml stays unmodified (an OTA replaces it); the pin
+# lives in the root-owned compose override that OTA updates keep.
+python3 /opt/zenplus/scripts/pin-clickhouse-image.py --from-image clickhouse/clickhouse-server:24-alpine
+grep -qF "@${digest#*@}" /opt/zenplus/docker-compose.override.yml
 printf '%s\n' "$digest" > /etc/zentryc/clickhouse-image.txt
 systemctl start postgresql redis-server
 while read -r version cluster rest; do pg_ctlcluster "$version" "$cluster" start || true; done < <(pg_lsclusters --no-header)

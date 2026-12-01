@@ -6,6 +6,8 @@ import platform
 import subprocess
 from pathlib import Path
 
+from .components import collect_components
+
 logger = logging.getLogger("zenplus.updater")
 
 ZENPLUS_DIR = Path("/opt/zenplus")
@@ -211,4 +213,7 @@ def collect_inventory() -> dict:
         "node_count": get_node_count(),
         "schema_status": get_schema_status(),
         "dashboard_build": get_dashboard_build(),
+        # Platform component versions (OS, kernel, databases, container,
+        # Python venv drift); stored by the portal in appliances.metadata.
+        "components": collect_components(),
     }
