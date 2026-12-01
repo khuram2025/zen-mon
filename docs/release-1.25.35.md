@@ -1,7 +1,7 @@
-# ZenPlus 1.25.34
+# ZenPlus 1.25.35
 
-Groundwork for fleet OS and component updates. Nothing visible changes in the
-dashboard.
+Groundwork for fleet OS and component updates, and a dashboard security
+update. Nothing visible changes in the dashboard.
 
 - Every check-in now reports the appliance's platform versions: Ubuntu
   release, kernel and whether a reboot is pending, the tracked OS packages,
@@ -19,6 +19,10 @@ dashboard.
   install without changing anything and stops, with the reason, if the
   appliance's Python environment does not match the release.
 
-Includes everything in 1.25.33. No migration. Appliance-only package;
-minimum upgrade base 1.24.36; signed Windows agent catalog preserved.
-Details: PR #222.
+- The dashboard uses react-router 7.18.6, which fixes advisories
+  GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj and GHSA-mjj8-rxh9-q8f5.
+
+1.25.34 was tagged but never built or published. Includes everything in
+1.25.33. No migration. Appliance-only package; minimum upgrade base 1.24.36;
+signed Windows agent catalog preserved.
+Details: PR #222, PR #224.
