@@ -18,9 +18,18 @@ over SSH.
   Debian package versions, whether Ubuntu's own unattended upgrades run, the
   running PostgreSQL and ClickHouse server versions, the ClickHouse container
   image and its pin, the Docker engine, and the Python venv (version, pip,
-  distribution fingerprint, pinned requirements it does not meet). The portal
-  stores it in `appliances.metadata`. A reading that cannot be taken is
-  `null`, never a guess.
+  distribution fingerprint, pinned requirements it does not meet). A reading
+  that cannot be taken is `null`, never a guess. Shipped in 1.25.35.
+- **Portal storage.** The zentryc.com check-in view keeps only the fields its
+  serializer declares (`disk`, `services_status`, `uptime`, `node_count`,
+  `os_patch_check`) in `appliances.metadata` and drops everything else, so
+  `components` arrives but is not stored until the portal hook is deployed:
+  `integrations/zentryc_ota/checkin_metadata.py` validates and size-bounds the
+  report (known keys only, ≤ 16 KB; a refused or missing report keeps the
+  previous one) and stores it as `components` plus `components_reported_at`.
+  `install_checkin_metadata.py` adds the one call to the reviewed
+  `ota/views_appliance.py` (hash-checked, `--dry-run` first, backup kept) on a
+  staged portal before production; restart the portal workers afterwards.
 - **ClickHouse image pin.** `docker-compose.yml` keeps the moving
   `24-alpine` tag; every release runs `scripts/pin-clickhouse-image.py`, which
   writes the registry digest of the image the container already runs to a
@@ -44,8 +53,9 @@ over SSH.
 
 ## Before Track A goes fleet-wide
 
-- Read the component reports and list appliances by Ubuntu series. 22.04
-  appliances leave standard support in April 2027 and go first in Track C.
+- Deploy the portal hook, then read the component reports and list appliances
+  by Ubuntu series. 22.04 appliances leave standard support in April 2027 and
+  go first in Track C.
 - Generalise the snapshot OTA from its single lab enrollment to rollout rings
   (lab clone → reference appliance → one customer → 10 % → all) with
   automatic approval only for plans contained in the reference-tested
