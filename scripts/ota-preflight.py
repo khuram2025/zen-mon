@@ -2,6 +2,7 @@
 """Signed first-step version gate, including appliances running older updaters."""
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -9,6 +10,45 @@ sys.dont_write_bytecode = True  # keep the verified payload inventory unchanged
 PAYLOAD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PAYLOAD))
 from updater.version_policy import validate_transition
+
+
+def _pip_version(pip):
+    out = subprocess.run([str(pip), "--version"], capture_output=True, text=True, timeout=30).stdout
+    try:
+        return tuple(int(x) for x in out.split()[1].split(".")[:2])
+    except (IndexError, ValueError):
+        return None
+
+
+def check_python_packages(installed):
+    """Dry-run the offline package install before anything changes.
+
+    Updates install Python packages only from what is installed and the
+    signed package's wheels. An appliance whose venv cannot be satisfied that
+    way is refused here, with pip's reason, instead of failing mid-update.
+    """
+    requirements = PAYLOAD.parent / "requirements.txt"
+    pip = installed / "venv" / "bin" / "pip"
+    if not requirements.is_file() or not pip.exists():
+        return True
+    version = _pip_version(pip)
+    if version is None or version < (22, 2):
+        print("Python package dry run skipped: pip without --dry-run")
+        return True
+    args = [str(pip), "install", "--dry-run", "--quiet", "--disable-pip-version-check",
+            "--no-cache-dir", "--no-index", "--only-binary", ":all:"]
+    wheels = PAYLOAD.parent / "wheels"
+    if wheels.is_dir():
+        args += ["--find-links", str(wheels)]
+    result = subprocess.run([*args, "-r", str(requirements)], capture_output=True, text=True,
+                            timeout=90, cwd=str(PAYLOAD.parent))
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()[-800:]
+        print("Python packages cannot be installed from the signed package: "
+              f"{detail}", file=sys.stderr)
+        return False
+    print("Python packages verified installable offline")
+    return True
 
 
 def main():
@@ -27,6 +67,9 @@ def main():
         print(enforce(installed))
     except SecretFloorError as exc:
         print(str(exc), file=sys.stderr)
+        return 1
+    # Nothing has changed yet, so a refusal here needs no rollback.
+    if not check_python_packages(installed):
         return 1
     from updater.backup_transaction import begin_transaction
     begin_transaction(manifest['update_id'])

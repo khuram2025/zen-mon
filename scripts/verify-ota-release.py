@@ -195,6 +195,11 @@ def main() -> None:
                 if f'code/bin/{helper}' not in members:
                     raise RuntimeError(f'required management CLI/helper missing: {helper}')
 
+        if ("code/scripts/offline_wheels.py" in members and "requirements.txt" in members
+                and b"OFFLINE_LINES" in read_member(tar, "code/scripts/offline_wheels.py")):
+            requirement_options = read_member(tar, "requirements.txt").decode().splitlines()
+            if "--no-index" not in requirement_options or "--only-binary :all:" not in requirement_options:
+                raise RuntimeError("packaged requirements.txt must install offline from wheels only")
         steps = manifest.get("steps", [])
         if not steps or steps[0].get("script") != "code/scripts/ota-preflight.py":
             raise RuntimeError("required version preflight must be the first update step")

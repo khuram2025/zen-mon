@@ -26,29 +26,29 @@ def _run_pip(args: list[str]) -> subprocess.CompletedProcess:
 
 @step_handler("pip_install")
 def pip_install(step: dict, extract_dir: str, cfg) -> None:
+    """Install from the signed package only: installed packages and bundled wheels.
+
+    There is deliberately no fallback to a package index. Anything pip could
+    fetch from the network is outside the package signature, and a source
+    archive would run its build code as root. A venv that cannot be satisfied
+    offline fails this step (and the update rolls back); the signed preflight
+    normally refuses such an appliance before anything changes.
+    """
     req_file = step.get("requirements", "requirements.txt")
     req_path = os.path.join(extract_dir, req_file)
 
     if not os.path.exists(req_path):
         raise FileNotFoundError(f"Requirements file not found: {req_path}")
 
-    logger.info("Installing Python dependencies from %s", req_file)
+    logger.info("Installing Python dependencies from %s (offline)", req_file)
+    args = ["--no-index", "--only-binary", ":all:"]
     wheels = os.path.join(os.path.dirname(req_path), WHEELS_DIR)
-    result = None
     if os.path.isdir(wheels):
-        # Packages bundle wheels for dependencies added since the oldest
-        # supported upgrade source. Try those alone first so appliances
-        # without access to the package index neither fail nor wait on
-        # index retries.
-        result = _run_pip(["--no-index", "--find-links", wheels, "-r", req_path])
-        if result.returncode != 0:
-            logger.warning("Offline install from bundled wheels incomplete, "
-                           "retrying with the package index: %s", result.stderr.strip())
-    if result is None or result.returncode != 0:
-        result = _run_pip(["-r", req_path])
+        args += ["--find-links", wheels]
+    result = _run_pip([*args, "-r", req_path])
 
     if result.returncode != 0:
-        raise RuntimeError(f"pip install failed: {result.stderr}")
+        raise RuntimeError(f"pip install failed (offline, signed wheels only): {result.stderr}")
 
     if result.stdout.strip():
         logger.info("pip output: %s", result.stdout.strip())

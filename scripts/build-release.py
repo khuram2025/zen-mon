@@ -975,12 +975,13 @@ def build_package(version: str, changelog: str, severity: str,
         print(f"  + requirements.txt")
         from offline_wheels import bundle_wheels
         try:
-            bundled = bundle_wheels(build_dir, ZENPLUS_DIR, min_version)
+            bundled = bundle_wheels(build_dir, ZENPLUS_DIR, min_version, version)
         except RuntimeError as exc:
             print(f"  ERROR: {exc}")
             sys.exit(1)
         if bundled:
-            print(f"  + wheels/ ({len(bundled)} wheels for dependencies added since {min_version})")
+            print(f"  + wheels/ ({len(bundled)} wheels for dependencies changed since {min_version})")
+        print("  + requirements.txt installs offline only (--no-index, wheels only)")
     else:
         print("  No requirements.txt found")
 
@@ -1006,7 +1007,9 @@ def build_package(version: str, changelog: str, severity: str,
 
     # 6. Create manifest.json
     print("[6/7] Creating manifest ...")
-    steps = [{"type": "run_hook", "script": "code/scripts/ota-preflight.py", "timeout": 30}]
+    # The preflight also dry-runs the offline Python install (pip), so it
+    # gets more than the version gate alone needs.
+    steps = [{"type": "run_hook", "script": "code/scripts/ota-preflight.py", "timeout": 120}]
     # Record the systemd units this package installs as they are now, so a
     # rollback can restore exactly that state (ota-reconcile-storage-rollback.sh).
     # Before stop_services: the snapshot must capture which units were running.
@@ -1045,6 +1048,17 @@ def build_package(version: str, changelog: str, severity: str,
         "script": "code/scripts/reconcile-code-payload.py",
         "timeout": 120,
     })
+
+    # Freeze the ClickHouse image each appliance already runs (registry digest
+    # in a root-owned compose override) before any later hook can recreate the
+    # container from the moving 24-alpine tag. Never pulls or restarts; always
+    # exits 0 and records its outcome for the check-in component report.
+    if (Path(build_dir) / "code" / "scripts" / "pin-clickhouse-image.py").exists():
+        steps.append({
+            "type": "run_hook",
+            "script": "code/scripts/pin-clickhouse-image.py",
+            "timeout": 120,
+        })
 
     # Run setup-support.sh so the support-bundle systemd template, sudoers
     # grant, and runtime dirs are present on appliances that were installed
