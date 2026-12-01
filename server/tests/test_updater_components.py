@@ -72,8 +72,12 @@ def test_failing_probes_report_unknown_and_never_raise(monkeypatch):
     json.dumps(report)
 
 
-def test_check_in_inventory_carries_the_component_report(monkeypatch):
+def test_check_in_inventory_carries_the_component_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(inventory, "ZENPLUS_DIR", tmp_path / "missing")
     monkeypatch.setattr(inventory, "collect_components", lambda: {"kernel": "k"})
     monkeypatch.setattr(inventory, "get_node_count", lambda: 0)
-    monkeypatch.setattr(inventory, "get_services_status", lambda: {})
+    # Stub every probe that reads the installed tree; CI has no /opt/zenplus.
+    for probe in ("get_services_status", "get_disk_usage", "get_schema_status",
+                  "get_dashboard_build", "get_current_version", "get_uptime"):
+        monkeypatch.setattr(inventory, probe, lambda: {})
     assert inventory.collect_inventory()["components"] == {"kernel": "k"}
