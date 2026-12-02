@@ -55,6 +55,19 @@ def test_clickhouse_pin_state_is_reported(tmp_path, monkeypatch):
                                            "checked_at": "t", "reason": ""}
 
 
+def test_clickhouse_upgrade_outcome_is_reported_without_its_working_data(tmp_path, monkeypatch):
+    state = tmp_path / "upgrade.json"
+    monkeypatch.setattr(components, "CLICKHOUSE_UPGRADE_STATE", state)
+    assert components.clickhouse_upgrade() is None
+    state.write_text(json.dumps({"status": "upgraded", "target": "25.3", "from_version": "24.10.2.80",
+                                 "version": "25.3.14.14", "backup": "clickhouse-upgrade/x",
+                                 "updated_at": "t", "snapshot": {"tables": {"a": "MergeTree"}},
+                                 "previous_override": "services: {}", "new_override": "services: {}"}))
+    report = components.clickhouse_upgrade()
+    assert report["status"] == "upgraded" and report["version"] == "25.3.14.14"
+    assert not {"snapshot", "previous_override", "new_override"} & set(report)
+
+
 def test_failing_probes_report_unknown_and_never_raise(monkeypatch):
     def boom(*args, **kwargs):
         raise OSError("no such binary")

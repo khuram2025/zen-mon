@@ -122,9 +122,10 @@ jobs:
   clickhouse-upgrade:
     # Not a required check. Upgrades the real schema and seeded data in place
     # through every step of scripts/clickhouse-upgrade-path.json
-    # (docs/clickhouse-upgrade-plan.md, phase 1).
+    # (docs/clickhouse-upgrade-plan.md, phase 1), then runs the real OTA hook
+    # (phase 2): upgrade from the signed-package archive, rollback, backup restore.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -132,6 +133,7 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install "$(grep -E '^clickhouse-connect==' server/requirements.txt)"
       - run: python scripts/dev/clickhouse-upgrade/run.py
+      - run: sudo -E env "PATH=$PATH" python scripts/dev/clickhouse-upgrade/hook_test.py
 
   poller:
     runs-on: ubuntu-24.04

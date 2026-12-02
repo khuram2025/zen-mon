@@ -25,6 +25,7 @@ ZENPLUS_DIR = Path("/opt/zenplus")
 REQUIREMENTS = ZENPLUS_DIR / "server" / "requirements.txt"
 CLICKHOUSE_CONTAINER = "zenplus-clickhouse"
 CLICKHOUSE_PIN_STATE = Path("/var/lib/zenplus-updater/clickhouse-image.json")
+CLICKHOUSE_UPGRADE_STATE = Path("/var/lib/zenplus-updater/clickhouse-upgrade.json")
 REBOOT_REQUIRED = Path("/var/run/reboot-required")
 PROBE_TIMEOUT = 5
 MAX_LIST = 20
@@ -160,6 +161,16 @@ def clickhouse_pin() -> dict | None:
     return {key: record.get(key) for key in ("status", "image", "checked_at", "reason")}
 
 
+def clickhouse_upgrade() -> dict | None:
+    """Outcome of the last ClickHouse upgrade step (scripts/upgrade-clickhouse.py)."""
+    try:
+        record = json.loads(CLICKHOUSE_UPGRADE_STATE.read_text())
+    except FileNotFoundError:
+        return None
+    return {key: record.get(key) for key in
+            ("status", "target", "from_version", "version", "backup", "updated_at", "reason")}
+
+
 def docker_engine() -> str | None:
     return _run(["docker", "version", "--format", "{{.Server.Version}}"]) or None
 
@@ -216,7 +227,8 @@ def collect_components() -> dict:
         "postgresql": {"server_version": _safe(postgresql_server)},
         "clickhouse": {"server_version": _safe(clickhouse_server),
                        "image": _safe(clickhouse_image),
-                       "pin": _safe(clickhouse_pin)},
+                       "pin": _safe(clickhouse_pin),
+                       "upgrade": _safe(clickhouse_upgrade)},
         "docker": {"server_version": _safe(docker_engine)},
         "python": _safe(python_runtime),
     }
