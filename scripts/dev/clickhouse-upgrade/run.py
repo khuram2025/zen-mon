@@ -47,7 +47,7 @@ def sh(cmd, *, input=None, check=True, timeout=600):
 
 def query(sql: str, *, check=True) -> str:
     return sh(["docker", "exec", "-i", CONTAINER, "clickhouse-client", "--password", PASSWORD,
-               "--multiquery", "--format", "TSV"], input=sql, check=check).stdout
+               "--multiquery", "--format", "TSVRaw"], input=sql, check=check).stdout
 
 
 def start(image: str, data: Path, backups: Path, config: Path) -> None:
@@ -99,7 +99,7 @@ def seed() -> list[str]:
             continue  # filled through its materialized view from the source tables
         random_cols = [(n, t) for n, t, _ in cols if "Date" not in t]
         exprs = [f"CAST(now64(3) AS {t})" if "Date" in t else f"`{n}`" for n, t, _ in cols]
-        structure = ", ".join(f"`{n}` {t}" for n, t in random_cols) or "`_dummy` UInt8"
+        structure = (", ".join(f"`{n}` {t}" for n, t in random_cols) or "`_dummy` UInt8").replace("\\", "\\\\").replace("'", "\\'")
         sql = (f"INSERT INTO zenplus.`{name}` ({', '.join(f'`{n}`' for n, _, _ in cols)}) "
                f"SELECT {', '.join(exprs)} FROM generateRandom('{structure}', 42, 16, 4) LIMIT {SEED_ROWS}")
         result = sh(["docker", "exec", "-i", CONTAINER, "clickhouse-client", "--password", PASSWORD],
