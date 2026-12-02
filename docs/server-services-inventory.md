@@ -20,9 +20,13 @@ that collect them), one row per service name across servers. Source: `server_ser
   Windows built-ins are exact service names, so a new Windows release adds names that show as `other` until
   they are listed; add them to the operating-system list with a case in `tests/test_server_service_catalog.py`,
   and never guess an in-house application's category.
-- **Counts.** `servers`, `running`, `stopped` (`stopped`, `stop_pending`, `dead`, `failed` — what the
-  evaluator reads as stopped), `auto_stopped` (automatic start and stopped now), `rules` (enabled
-  single-condition "Service stopped" rules naming it).
+- **Counts.** `servers`, `running`, `stopped` (`stopped`, `stop_pending`, `dead`, `failed`),
+  `auto_stopped` (automatic start and stopped now), `rules` (enabled single-condition "Service stopped"
+  rules naming it). Linux agents (1.14.5+) report an enabled oneshot job that ended as `exited` and a unit
+  whose start conditions were not met as `skipped`: counted in neither `stopped` nor `auto_stopped`, never
+  "auto-start stopped" on the server page, and left out of the Service health report unless watched. A
+  "Service stopped" rule that names such a unit still fires on it (the evaluator reads `stopped`,
+  `stop_pending`, `dead`, `failed`, `skipped` and `exited` as not running).
 - **Scope.** A tag-scoped caller sees only its servers in the list, the facet, the per-service server list and
   the picker. The grouped table is cached for 60 s per scope.
 

@@ -161,6 +161,65 @@ func TestSystemdStateAndStartModeVocabulary(t *testing.T) {
 	}
 }
 
+// Enabled units an Ubuntu 24.04 VM leaves inactive by design, as
+// `systemctl show` reports them, next to the ones that really stopped.
+func TestSystemdIdleUnitsAreNotStoppedServices(t *testing.T) {
+	unit := func(extra map[string]string) map[string]string {
+		props := map[string]string{
+			"Id": "x.service", "Description": "x", "LoadState": "loaded", "ActiveState": "inactive",
+			"SubState": "dead", "UnitFileState": "enabled", "MainPID": "0", "ExecMainStatus": "0",
+			"Type": "simple", "Result": "success", "RemainAfterExit": "no", "ConditionResult": "yes",
+			"ConditionTimestampMonotonic": "12034305", "InactiveExitTimestampMonotonic": "12036443",
+		}
+		for k, v := range extra {
+			props[k] = v
+		}
+		return props
+	}
+	cases := []struct {
+		name  string
+		props map[string]string
+		want  string
+	}{
+		// grub-common, e2scrub_reap: a oneshot job that ran at boot and ended.
+		{"oneshot finished", unit(map[string]string{"Type": "oneshot"}), "exited"},
+		// cloud-init-local: a RemainAfterExit oneshot nothing pulled in this boot.
+		{"oneshot never run", unit(map[string]string{"Type": "oneshot", "RemainAfterExit": "yes",
+			"ConditionResult": "no", "ConditionTimestampMonotonic": "0", "InactiveExitTimestampMonotonic": "0"}), "exited"},
+		// thermald (ConditionVirtualization=no), networkd-dispatcher.
+		{"condition not met", unit(map[string]string{"Type": "dbus", "ConditionResult": "no",
+			"InactiveExitTimestampMonotonic": "0"}), "skipped"},
+		{"oneshot condition not met", unit(map[string]string{"Type": "oneshot", "ConditionResult": "no"}), "skipped"},
+		// `systemctl stop nginx`: a daemon an operator stopped.
+		{"daemon stopped", unit(map[string]string{"Type": "notify"}), "stopped"},
+		// A daemon never started this boot (a dependency failed) is not hidden.
+		{"daemon never started", unit(map[string]string{"Type": "notify", "ConditionResult": "no",
+			"ConditionTimestampMonotonic": "0", "InactiveExitTimestampMonotonic": "0"}), "stopped"},
+		// `systemctl stop ufw`: a RemainAfterExit oneshot that was active.
+		{"active oneshot stopped", unit(map[string]string{"Type": "oneshot", "RemainAfterExit": "yes"}), "stopped"},
+		// A oneshot whose last run failed but is inactive (reset-failed not run).
+		{"oneshot unsuccessful", unit(map[string]string{"Type": "oneshot", "Result": "exit-code", "ExecMainStatus": "1"}), "stopped"},
+		{"failed", unit(map[string]string{"Type": "oneshot", "ActiveState": "failed", "Result": "exit-code"}), "failed"},
+		{"active exited", unit(map[string]string{"Type": "oneshot", "RemainAfterExit": "yes", "ActiveState": "active",
+			"SubState": "exited"}), "running"},
+	}
+	for _, tc := range cases {
+		svc, ok := systemdService(tc.props)
+		if !ok || svc.State != tc.want {
+			t.Errorf("%s: state %q, want %q", tc.name, svc.State, tc.want)
+		}
+		if svc.StartMode != "auto" {
+			t.Errorf("%s: start mode %q, want auto", tc.name, svc.StartMode)
+		}
+	}
+	for _, p := range []string{"Type", "Result", "RemainAfterExit", "ConditionResult",
+		"ConditionTimestampMonotonic", "InactiveExitTimestampMonotonic"} {
+		if !strings.Contains(strings.Join(systemdServiceProperties, ","), p) {
+			t.Errorf("systemctl show does not ask for %s", p)
+		}
+	}
+}
+
 func TestSystemdShowIsBatched(t *testing.T) {
 	var list strings.Builder
 	for i := 0; i < maxSystemdUnitsPerShow+3; i++ {

@@ -174,6 +174,32 @@ async def test_catalog_counts_the_rules_that_watch_a_service(world):
 # ── "Service stopped" naming several services ───────────────────────────────
 
 @pytest.mark.asyncio
+async def test_linux_jobs_that_ended_or_were_skipped_are_not_stopped_automatic_services(world):
+    """Linux agents 1.14.5+ report an enabled oneshot job that ended as "exited" and a unit whose start conditions
+    were not met as "skipped": not running, but never an automatic service that stopped."""
+    w = world
+    web = add_server(w, "web-01")
+    services(w, web, [("grub-common", "Record successful boot for GRUB", "auto", "exited"),
+                      ("thermald", "Thermal Daemon Service", "auto", "skipped"),
+                      ("nginx", "A high performance web server", "auto", "stopped")])
+    async with session(w.db) as s:
+        out = await ssc.catalog(s, scope=None, include_os=True, sort="name", order="asc")
+    rows = {r["key"]: r for r in out["items"]}
+    for key in ("grub-common", "thermald"):
+        assert (rows[key]["running"], rows[key]["stopped"], rows[key]["auto_stopped"]) == (0, 0, 0), key
+    assert rows["nginx"]["auto_stopped"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_rule_that_names_a_skipped_unit_still_fires(world):
+    w = world
+    rule = add_rule(w, "nginx, thermald")
+    services(w, w.server, [("nginx", None, "auto", "running"), ("thermald", None, "auto", "skipped")])
+    await run(w, T0)
+    assert open_rows(w) == [(f"rule:{rule}:service:thermald", "thermald")]
+
+
+@pytest.mark.asyncio
 async def test_several_services_open_one_incident_each(world):
     w = world
     rule = add_rule(w, "MSSQLSERVER, SQLSERVERAGENT")

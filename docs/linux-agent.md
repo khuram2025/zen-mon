@@ -17,6 +17,19 @@ CPU, memory, disks, disk I/O, network, processes and systemd services (shown
 in Inventory › Services). Event logs and APM are Windows only. Packages are
 built for 64-bit x86 (amd64) hosts with systemd.
 
+Services use the Windows state words (`running`, `stopped`, `failed`, …) plus
+two of their own (1.14.5+): `exited` for an enabled oneshot job that ended
+successfully or was not asked to run this boot, and `skipped` for a unit
+systemd did not start because its start conditions were not met. Neither is
+an automatic service that stopped; a daemon an operator stopped, one that
+never started, and a RemainAfterExit oneshot stopped after it was active stay
+`stopped` (`internal/collectors/systemd.go` `systemdIdleState`).
+
+Volumes are real and network filesystems only: pseudo filesystem types
+(sysfs, proc, tmpfs, cgroup, nsfs, overlay, squashfs…), mounts below kernel
+and container trees (/proc, /sys, /dev, /run/docker, /var/lib/docker, /snap…)
+and mounts without capacity are left out (`internal/collectors/filesystems.go`).
+
 ## Build and delivery
 
 - The package is `zenplus-agent-<AgentVersion>.tar.gz` (the `zenplus-agent`

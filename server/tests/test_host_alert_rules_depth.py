@@ -93,6 +93,8 @@ def test_automatic_service_readings():
     assert hdm.service_reading("stopped", 1067, "stopped").value == 1.0  # crashed
     assert hdm.service_reading("stopped", 0, "stopped").value == 0.0     # finished cleanly
     assert hdm.service_reading("stopped", 1077, "stopped").value == 0.0  # never started since boot
+    assert hdm.service_reading("exited", None, None).value == 0.0       # Linux oneshot job that ended
+    assert hdm.service_reading("skipped", None, None).value == 0.0      # systemd start condition not met
     # No recorded stop to read: unknown, never healthy and never a breach.
     assert hdm.service_reading("stopped", None, None).value is None
     assert hdm.service_reading("stopped", 1067, "running").value is None

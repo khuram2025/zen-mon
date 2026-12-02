@@ -741,7 +741,7 @@ async def _stopped_services(db: AsyncSession, server_id: str, names: list[str]) 
         """SELECT DISTINCT lower(service_name) FROM server_service_inventory
            WHERE server_id = :sid
              AND lower(service_name) = ANY(CAST(:names AS text[]))
-             AND lower(state) IN ('stopped','stop_pending','dead','failed')"""
+             AND lower(state) IN ('stopped','stop_pending','dead','failed','skipped','exited')"""
     ), {"sid": server_id, "names": [n.lower() for n in names]})).all()}
     return {n: n.lower() in stopped for n in names}
 
@@ -802,7 +802,7 @@ async def _current_value(db: AsyncSession, rule, server_id: str, ch_fleets: dict
             """SELECT count(*), max(service_name) FROM server_service_inventory
                WHERE server_id = :sid
                  AND service_name = :target
-                 AND lower(state) IN ('stopped','stop_pending','dead','failed')"""
+                 AND lower(state) IN ('stopped','stop_pending','dead','failed','skipped','exited')"""
         ), {"sid": server_id, "target": rule.target})).first()
         n = int(row[0] or 0)
         return n > 0, float(n), (f"{rule.target} stopped" if n else f"{rule.target} running")

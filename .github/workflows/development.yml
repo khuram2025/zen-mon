@@ -95,6 +95,7 @@ jobs:
       - run: node scripts/test-discovery-rules.mjs
       - run: node scripts/test-service-check-connections.mjs
       - run: node scripts/test-download-agent-dialog.mjs
+      - run: node scripts/test-service-state.mjs
       - run: npm run test:alert-wizard
       - run: npm run test:list-ordering
       - run: npm run test:baseline-details
