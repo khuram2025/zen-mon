@@ -58,9 +58,26 @@ def validate_rollout_path(release, data, *, installed=None, valid_for_days=0):
         released = datetime.fromisoformat(manifest["release_date"])
         if released.tzinfo is None:
             released = released.replace(tzinfo=timezone.utc)
-        if not datetime.now(timezone.utc) - timedelta(days=30) <= released <= datetime.now(timezone.utc) + timedelta(days=1):
+        if released > datetime.now(timezone.utc) + timedelta(days=1):
             raise ValueError(f"Prerequisite {step.version} is outside the default manifest age window; publish a supported replacement path")
-        if valid_for_days and released + timedelta(days=30) <= datetime.now(timezone.utc) + timedelta(days=valid_for_days):
+        # The 30-day window (which appliances enforce on every manifest) applies to the steps
+        # the judged appliances install: above `installed` when a route from an installed
+        # version is checked (check_required_bridges, from 1.24.29, so it still reports an
+        # expiring bridge), otherwise above the release's signed minimum, plus the release
+        # itself. On promotion the catalog bridge, at or below the minimum, is only taken by
+        # appliances below the floor: it is still verified in full (hash, signature, signed
+        # fields, publication, rollout coverage), but its age no longer blocks every release.
+        # From 2026-12-01 17:52 UTC, 30 days after 1.24.36 was signed, no rollout of any
+        # release could be created. Appliances below the floor need a freshly signed
+        # replacement bridge.
+        floor = installed if installed is not None else release.min_version
+        installed_by_supported = (step.pk == release.pk or floor is None
+                                  or version_key(step.version) > version_key(floor))
+        if (installed_by_supported or getattr(settings, "ZENPLUS_OTA_VALIDATE_FULL_CHAIN", False)) \
+                and released < datetime.now(timezone.utc) - timedelta(days=30):
+            raise ValueError(f"Prerequisite {step.version} is outside the default manifest age window; publish a supported replacement path")
+        if valid_for_days and installed_by_supported \
+                and released + timedelta(days=30) <= datetime.now(timezone.utc) + timedelta(days=valid_for_days):
             expiry = (released + timedelta(days=30)).date()
             raise ValueError(f"Signed release {step.version} expires on {expiry}. Publish a supported replacement path.")
         if step.pk == release.pk:
