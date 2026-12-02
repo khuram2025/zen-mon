@@ -136,11 +136,14 @@ def pin(from_image=None):
     image = from_image or running_image_id()
     if not image:
         return record("no_container", reason="ClickHouse container not found; nothing to pin")
+    # An image a ClickHouse upgrade release loaded from its signed package stays
+    # pinned by that local name (with pull_policy: never), even when the same
+    # image was also pulled from a registry at some point.
+    local = pinned_local_ref(previous, image)
+    if local:
+        return record("pinned", local)
     ref = registry_digest(image)
     if not ref:
-        local = pinned_local_ref(previous, image)
-        if local:  # loaded from a signed ClickHouse upgrade release
-            return record("pinned", local)
         return record("unpinnable", reason="running image has no registry digest")
 
     wanted = override_text(ref)

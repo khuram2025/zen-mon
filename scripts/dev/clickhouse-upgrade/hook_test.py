@@ -109,7 +109,10 @@ def setup(path: dict) -> None:
         step = {**step, **image.resolve(step["tag"], path["image"])}
     target = image.fetch(step, path["image"], PACKAGE / image.OUTPUT_DIR,
                          from_series=path["from"]["series"])
-    present = subprocess.run(["docker", "image", "inspect", target["local_ref"]], capture_output=True)
+    # The phase 1 harness pulled the same image by tag: remove it, so the
+    # upgrade can only use what the archive loads.
+    subprocess.run(["docker", "image", "rm", "-f", target["image_id"]], capture_output=True)
+    present = subprocess.run(["docker", "image", "inspect", target["image_id"]], capture_output=True)
     assert present.returncode != 0, "the step's image must come from the archive, not be present already"
     print(f"package: {target['local_ref']} ({target['archive_size'] // 2**20} MB)", flush=True)
 

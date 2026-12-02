@@ -293,7 +293,7 @@ def test_hook_and_pin_share_the_override_format():
         assert os.access(script, os.X_OK) and script.read_text().startswith("#!/usr/bin/python3\n")
 
 
-def test_pin_keeps_a_loaded_image_pinned(tmp_path):
+def test_pin_keeps_a_loaded_image_pinned_even_if_it_was_also_pulled(tmp_path):
     ref = "zenplus-local/clickhouse-server:25.3-alpine-aaaaaaaaaaaa"
     opt = tmp_path / "opt"
     opt.mkdir()
@@ -305,7 +305,7 @@ def test_pin_keeps_a_loaded_image_pinned(tmp_path):
     (bin_dir / "docker").write_text(f"""#!/bin/sh
 case "$*" in
   "inspect --format {{{{.Image}}}} zenplus-clickhouse") echo sha256:loaded ;;
-  "image inspect --format {{{{json .RepoDigests}}}} sha256:loaded") echo '[]' ;;
+  "image inspect --format {{{{json .RepoDigests}}}} sha256:loaded") echo '["clickhouse/clickhouse-server@sha256:{"b" * 64}"]' ;;
   "image inspect --format {{{{.Id}}}} {ref}") echo sha256:loaded ;;
   *) echo "unexpected $*" >&2; exit 9 ;;
 esac
