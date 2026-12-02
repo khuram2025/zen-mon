@@ -1,5 +1,10 @@
 # ZenPlus 1.25.42
 
+> **Retired 2026-12-02.** Installed on net (canary, ClickHouse 25.3.14.14), but the
+> full rollout failed on oly-scan-app-ub: the pre-upgrade backup inherited a 120 s
+> server-side limit and was cancelled (nothing changed). Rollout paused; 1.25.42 is
+> blocked as a prerequisite. The step ships as 1.25.43.
+
 ClickHouse moves from 24.x to 25.3 LTS: the first of four steps to 26.8 LTS
 (docs/clickhouse-upgrade-plan.md). Replaces the retired 1.25.41.
 
