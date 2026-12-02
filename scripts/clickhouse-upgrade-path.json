@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "image": "clickhouse/clickhouse-server",
+  "reason": "Step the fleet's ClickHouse from 24.10 (out of upstream support) to 26.8 LTS through every LTS release; see docs/clickhouse-upgrade-plan.md. Digests are recorded per step when its release is prepared.",
+  "from": {"series": "24.10", "tag": "24.10-alpine"},
+  "steps": [
+    {"series": "25.3", "tag": "25.3-alpine", "digest": null},
+    {"series": "25.8", "tag": "25.8-alpine", "digest": null},
+    {"series": "26.3", "tag": "26.3-alpine", "digest": null},
+    {"series": "26.8", "tag": "26.8-alpine", "digest": null}
+  ]
+}
