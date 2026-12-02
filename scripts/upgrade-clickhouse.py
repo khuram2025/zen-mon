@@ -34,6 +34,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -275,6 +276,38 @@ def verify(before: dict, label: str) -> None:
     log(f"{label}: {len(tables)} tables and views readable, row counts kept")
 
 
+# A data part is a directory named <partition>_<min>_<max>_<level>[_<mutation>].
+PART_NAME = re.compile(r"^[0-9A-Za-z-]+_\d+_\d+_\d+(?:_\d+)?$")
+CONTAINER_ROOT = "/var/lib/clickhouse/"
+
+
+def damaged_parts() -> dict[str, list[str]]:
+    """Entries named like data parts that are not directories, per table.
+
+    ClickHouse 24.x ignores them; 25.3 refuses to load the table ("Cannot set
+    modification time to file"), as on .221 (1.25.41 canary, 2026-12-02), so
+    the step must refuse before anything changes. Every database is scanned:
+    the server loads them all at start.
+    """
+    host_root = mount_source(CONTAINER_ROOT.rstrip("/"))
+    found: dict[str, list[str]] = {}
+    for database, table, path in rows(
+            "SELECT database, name, arrayJoin(data_paths) FROM system.tables "
+            "WHERE engine LIKE '%MergeTree%' AND NOT is_temporary"):
+        if not path.startswith(CONTAINER_ROOT):
+            continue
+        directory = host_root / path[len(CONTAINER_ROOT):]
+        try:
+            entries = list(os.scandir(directory))
+        except OSError:
+            continue
+        bad = sorted(e.name for e in entries
+                     if PART_NAME.match(e.name) and not e.is_dir(follow_symlinks=False))
+        if bad:
+            found[f"{database}.{table}"] = bad
+    return found
+
+
 # ── backup and restore ───────────────────────────────────────────────────────
 
 def wait_operation(op_id: str, done: str, budget_s: int, what: str) -> None:
@@ -426,6 +459,18 @@ def upgrade() -> int:
     previous = override.read_text() if override.is_file() and not override.is_symlink() else None
     if override.exists() and (previous is None or not previous.startswith(MARKER)):
         raise UpgradeError("docker-compose.override.yml is an appliance-local edit; review it before upgrading")
+
+    damaged = damaged_parts()
+    if damaged:
+        total = sum(len(v) for v in damaged.values())
+        tables = ", ".join(f"{t} ({len(v)})" for t, v in sorted(damaged.items())[:6])
+        save_state(read_state(), status="refused_damaged_parts", target=series, version=running,
+                   reason=f"{total} entries named like data parts are not directories: {tables}"[:300])
+        raise UpgradeError(
+            f"ClickHouse data has {total} entries named like data parts that are not directories "
+            f"({tables}; e.g. {next(iter(sorted(damaged.items())))[1][0]}). ClickHouse {series} refuses to "
+            "load such tables. Nothing was changed; repair the data directory first "
+            "(docs/clickhouse-upgrade-plan.md, 'Damaged data').")
 
     # Preflight: room for the backup and the image.
     before = snapshot()

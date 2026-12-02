@@ -1,5 +1,10 @@
 # ZenPlus 1.25.41
 
+> **Retired 2026-12-02.** The .221 canary failed safely (ClickHouse 25.3 refused
+> .221's damaged data; the hook reverted to 24.10). Rollout ed95793e is paused, 1.25.41
+> is no longer a checkpoint and is blocked as a prerequisite. The 25.3 step ships as
+> 1.25.42 with a damaged-data preflight.
+
 ClickHouse moves from 24.10 to 25.3 LTS: the first of four steps to 26.8 LTS
 (docs/clickhouse-upgrade-plan.md).
 

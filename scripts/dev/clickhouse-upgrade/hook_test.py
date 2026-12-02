@@ -5,6 +5,8 @@ backups disk, the ``docker load`` archive built by scripts/clickhouse_image.py.
 
 CI only, as root (sudo -E): it writes /data, /etc/zenplus and /var/lib/zenplus-updater.
 
+  0. a file named like a data part (damaged data, as on .221) is refused before
+     anything changes;
   1. 24.10 with the real schema and seeded rows; the hook upgrades it to the
      first path step from the loaded archive (no registry pull);
   2. the rollback step puts 24.10 back (on the same data, or from the backup);
@@ -129,6 +131,21 @@ def main() -> int:
     assert harness.seed(), "nothing could be seeded"
     original = harness.snapshot()
     print(f"OK {version()}: {len(original)} tables/views seeded", flush=True)
+
+    # 0. damaged data (a file named like a part, as on .221) is refused before any change
+    path = harness.query("SELECT arrayJoin(data_paths) FROM system.tables "
+                         "WHERE database = 'zenplus' AND name = 'ping_metrics'").strip()
+    stray = Path("/data/clickhouse") / path.removeprefix("/var/lib/clickhouse/") / "202610_24854_35082_3320"
+    stray.write_bytes(b"")
+    override_before = (ZENPLUS / "docker-compose.override.yml").read_text()
+    out = hook(expect=1)
+    assert "named like data parts that are not directories" in out and "zenplus.ping_metrics (1)" in out, out
+    assert version().startswith(from_series + "."), version()
+    assert (ZENPLUS / "docker-compose.override.yml").read_text() == override_before
+    assert not (Path("/data/backups/clickhouse") / "clickhouse-upgrade").exists(), "no backup was started"
+    assert state()["status"] == "refused_damaged_parts"
+    stray.unlink()
+    print("OK damaged data refused, nothing changed", flush=True)
 
     # 1. upgrade from the archive
     hook()

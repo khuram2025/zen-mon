@@ -361,3 +361,29 @@ def test_builder_places_the_upgrade_after_storage_setup_and_before_the_schema_ga
                                    source.index('"rollback_steps": ['))
     assert rollback < source.index('"script": "code/scripts/ota-reconcile-storage-rollback.sh"')
     assert "clickhouse_image.build_for_release(version, build_dir)" in source
+
+
+def test_damaged_parts_finds_part_names_that_are_not_directories(tmp_path, monkeypatch):
+    hook = load("upgrade_clickhouse", HOOK)
+    table = tmp_path / "store" / "2cf" / "2cf06ba5"
+    (table / "202612_141766_148208_1301").mkdir(parents=True)       # a real part
+    (table / "detached").mkdir()
+    (table / "format_version.txt").write_text("1")
+    (table / "mutation_2.txt").write_text("")
+    (table / "202610_24854_35082_3320").write_bytes(b"")             # damaged, as on .221
+    (table / "20261006_943_943_0").write_bytes(b"x")                 # daily partition
+    (table / "all_1_1_0").symlink_to(table / "202612_141766_148208_1301")
+    monkeypatch.setattr(hook, "mount_source", lambda destination: tmp_path)
+    monkeypatch.setattr(hook, "rows", lambda sql: [
+        ["zenplus", "service_metrics", "/var/lib/clickhouse/store/2cf/2cf06ba5/"],
+        ["zenplus", "gone", "/var/lib/clickhouse/store/xyz/missing/"],
+        ["other", "elsewhere", "/mnt/other/store/"],
+    ])
+    assert hook.damaged_parts() == {"zenplus.service_metrics":
+                                    ["20261006_943_943_0", "202610_24854_35082_3320", "all_1_1_0"]}
+
+
+def test_damaged_data_is_refused_before_the_backup():
+    source = HOOK.read_text()
+    upgrade = source[source.index("def upgrade()"):]
+    assert upgrade.index("damaged_parts()") < upgrade.index("before = snapshot()") < upgrade.index("backup(name)")
