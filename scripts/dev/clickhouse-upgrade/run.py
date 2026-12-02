@@ -151,7 +151,7 @@ def check_step(series: str, before: dict) -> None:
     for name, old in before.items():
         assert after[name] == old, f"{name} changed on {series}: {old} -> {after[name]}"
         # Read every column of a row (works for views too); output is discarded.
-        query(f"SELECT * FROM zenplus.`{name}` LIMIT 1 FORMAT Null SETTINGS output_format_parallel_formatting = 0")
+        query(f"SELECT * FROM zenplus.`{name}` LIMIT 1 FORMAT Null")
     assert query("SELECT count() FROM system.detached_parts WHERE database = 'zenplus'").strip() == "0"
     assert query("SELECT count() FROM system.mutations WHERE database = 'zenplus' AND NOT is_done").strip() == "0"
     import clickhouse_connect
