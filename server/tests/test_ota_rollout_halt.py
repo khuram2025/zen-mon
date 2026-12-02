@@ -200,7 +200,7 @@ def test_inconsistent_checkpoint_lists_are_refused(tmp_path, changes, message):
 
 def test_policy_without_a_checkpoint_list_keeps_the_floor(tmp_path):
     from release_policy import validate_policy
-    root = policy_root(tmp_path)
+    root = policy_root(tmp_path, minimum_supported_upgrade_base="1.24.36")
     document = json.loads((root / "scripts" / "release-policy.json").read_text())
     del document["required_checkpoints"]
     (root / "scripts" / "release-policy.json").write_text(json.dumps(document))
