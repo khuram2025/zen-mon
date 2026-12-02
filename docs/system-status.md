@@ -114,7 +114,7 @@ Not kept: per-service history, per-core CPU, network throughput. A server agent
 on the appliance itself, or a longer history in ClickHouse, would be the next
 step if a week or a month is wanted; see the review for the recommendation.
 
-## Restart (from 1.25.39)
+## Restart (from 1.25.40)
 
 The health overview ends with a **Restart** card (`components/system/RestartCard.tsx`,
 `GET/POST /api/v1/system/restart`, `app.api.v1.appliance_restart`). It says
