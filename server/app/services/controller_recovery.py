@@ -88,7 +88,7 @@ async def save(db, state: Recovery) -> None:
 
 
 async def transition(db, *, token: str, now: float, ready: bool = False,
-                     planned: bool = False) -> Recovery:
+                     planned: bool = False, planned_reason: str = "planned update") -> Recovery:
     """One epoch across workers. Repeated restarts never renew an unfinished deadline."""
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"), {"key": KEY})
     old = await load(db)
@@ -97,7 +97,7 @@ async def transition(db, *, token: str, now: float, ready: bool = False,
     if changed or gap:
         deadline = old.deadline if old and not old.settled else now + HARD_LIMIT_S
         state = Recovery(now, now if ready and not planned else None, deadline, now, token,
-                         "planned update" if planned else "controller restart or monitoring interruption")
+                         planned_reason if planned else "controller restart or monitoring interruption")
         logger.warning("Monitoring recovery started; controller escalation deadline is %s",
                        datetime.fromtimestamp(deadline, timezone.utc).isoformat())
     else:

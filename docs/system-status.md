@@ -113,3 +113,21 @@ no new service, no ClickHouse table.
 Not kept: per-service history, per-core CPU, network throughput. A server agent
 on the appliance itself, or a longer history in ClickHouse, would be the next
 step if a week or a month is wanted; see the review for the recommendation.
+
+## Restart (from 1.25.39)
+
+The health overview ends with a **Restart** card (`components/system/RestartCard.tsx`,
+`GET/POST /api/v1/system/restart`, `app.api.v1.appliance_restart`). It says
+whether operating system updates are waiting for a restart (Ubuntu's
+`/var/run/reboot-required`), as a count only: never package names, kernel
+versions or paths, like the rest of the tab. **Restart appliance…** (admin,
+confirmed, audit-logged with `required=True`) restarts the appliance about
+5 seconds later through the root storage helper's fixed `reboot` action, which
+re-checks as root that no update, check-in or package-manager run is active.
+The API also refuses while an update, a check-in or a backup/restore runs or a
+restart is already scheduled. Only after the helper accepts does the API record
+a planned monitoring interruption (`controller_recovery.transition(...,
+planned=True, planned_reason="planned restart")`); the API's start after the
+restart continues that recovery epoch, so the gap is held, not paged as
+outages. There is no new sudo grant: the helper's existing rule covers it, and
+the VMware broker allows `reboot` explicitly.

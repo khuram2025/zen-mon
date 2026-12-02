@@ -130,8 +130,13 @@ assert(entry, 'the page catalogue keeps the tab under its address')
 assert.equal(entry.label, 'System status')
 assert.deepEqual(entry.gates.at(-1).any, ['system.admin'], 'the page still needs system.admin')
 // The overview names services by what they do. The software behind them is not written into the page's source.
-for (const file of ['src/components/system/HealthSection.tsx', 'src/components/system/healthMath.ts', 'src/components/system/HealthHistoryChart.tsx', 'src/components/SystemStatusTabContent.tsx']) {
+for (const file of ['src/components/system/HealthSection.tsx', 'src/components/system/healthMath.ts', 'src/components/system/HealthHistoryChart.tsx', 'src/components/SystemStatusTabContent.tsx', 'src/components/system/RestartCard.tsx']) {
   const visible = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
   assert(!/ClickHouse|PostgreSQL|Postgres|Redis|nginx/i.test(visible), `${file} names the software behind a service`)
 }
-console.log('System status tab: renamed everywhere, address and permission unchanged, old links resolve.')
+// The restart card says a restart is waiting in product words: a count, never the packages or the kernel.
+const restartCard = read('src/components/system/RestartCard.tsx').replace(/\/\*[\s\S]*?\*\//g, '')
+assert(!/Ubuntu|kernel|libc|linux-|reboot-required/i.test(restartCard), 'the restart card names system packages')
+assert.match(read('src/components/system/HealthSection.tsx'), /<RestartCard \/>/)
+assert.match(restartCard, /api\.post\('\/system\/restart', \{ confirm: true \}\)/)
+console.log('System status tab: renamed everywhere, address and permission unchanged, old links resolve; restart card in product words.')
