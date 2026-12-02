@@ -79,6 +79,20 @@ interface UpdateStatus {
   subscription: RemoteSubscription | null
   manual_install?: { state: string; target_version: string; message: string; updated_at: string } | null
   maintenance_timezone?: string
+  last_checkin?: LastCheckin | null
+}
+
+/** The updater's most recent check-in with Zentryc (scheduled or Check for Updates). */
+interface LastCheckin {
+  state: 'ok' | 'failed'
+  trigger: 'scheduled' | 'manual'
+  message: string
+  at: string
+}
+
+interface PortalSync {
+  state: 'ok' | 'failed' | 'recent' | 'running' | 'busy' | 'unavailable'
+  last: LastCheckin | null
 }
 
 interface UpdatePlan {
@@ -87,6 +101,28 @@ interface UpdatePlan {
   checked_at: string
   plan_id: string
   steps: { id: string; version: string; min_version: string | null; changelog: string; severity: string }[]
+  sync?: PortalSync | null
+}
+
+function syncToast(sync: PortalSync, updates: number) {
+  const offer = updates ? 'An update is available. ' : 'No update is available. '
+  switch (sync.state) {
+    case 'ok':
+    case 'recent':
+      toast.success('Synced with Zentryc', offer + 'Nothing was installed.')
+      break
+    case 'failed':
+      toast.warning('Sync with Zentryc failed', `${sync.last?.message || 'The check-in did not complete'}. ${offer}`)
+      break
+    case 'running':
+      toast.info('Sync still running', offer + 'Zentryc will receive this appliance\'s status in a moment.')
+      break
+    case 'busy':
+      toast.info('Sync skipped', 'An update is installing; it reports to Zentryc when it finishes.')
+      break
+    default:
+      toast.warning('Sync not available', 'This appliance cannot start a check-in from the dashboard yet. ' + offer)
+  }
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -176,22 +212,31 @@ export function UpdatesTabContent() {
   }, [status])
 
   // Mutations
+  // sync=true (the button): check in with Zentryc first, so the portal gets this
+  // appliance's fresh versions and status; never installs. The automatic refresh
+  // after an install only previews the offers.
   const checkNow = useMutation({
-    mutationFn: async () => (await api.post<UpdatePlan>('/system/check-update', {}, { timeout: 100000 })).data,
+    mutationFn: async (sync: boolean) =>
+      (await api.post<UpdatePlan>('/system/check-update', sync ? { sync: true } : {}, { timeout: 100000 })).data,
     onMutate: () => { setPlan(null); setReviewInstall(false) },
     onSuccess: (data) => {
       setPlan(data)
       setTargetVersion(data.steps.at(-1)?.version || '')
-      toast.success(data.steps.length ? 'Update available' : 'Check complete', 'No update was installed.')
+      if (data.sync) {
+        syncToast(data.sync, data.steps.length)
+        queryClient.invalidateQueries({ queryKey: ['system-update-status'] })
+      } else {
+        toast.success(data.steps.length ? 'Update available' : 'Check complete', 'No update was installed.')
+      }
     },
     onError: (e: any) => toast.error('Check failed', apiErrorMessage(e)),
   })
 
-  const refreshPlan = checkNow.mutate
+  const checkMutate = checkNow.mutate
   useEffect(() => {
     if (status?.auto_update && !status.updater_running && !status.active_update &&
-        plan && plan.from_version !== status.current_version) refreshPlan()
-  }, [status?.auto_update, status?.updater_running, status?.active_update, status?.current_version, plan, refreshPlan])
+        plan && plan.from_version !== status.current_version) checkMutate(false)
+  }, [status?.auto_update, status?.updater_running, status?.active_update, status?.current_version, plan, checkMutate])
 
   const installNow = useMutation({
     mutationFn: async () => (await api.post('/system/install-update', {
@@ -406,17 +451,17 @@ export function UpdatesTabContent() {
             </div>
           </div>
           <button
-            onClick={() => checkNow.mutate()}
+            onClick={() => checkNow.mutate(true)}
             disabled={checkNow.isPending || installNow.isPending || status?.updater_running || !!status?.active_update || !isRegistered}
             className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
-            title={!isRegistered ? 'Register first' : ''}
+            title={!isRegistered ? 'Register first' : 'Sends this appliance\'s status and versions to Zentryc, then checks for updates. Never installs.'}
           >
             {checkNow.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <RefreshCw className="h-4 w-4" />
             )}
-            {checkNow.isPending ? 'Checking…' : 'Check for Updates'}
+            {checkNow.isPending ? (checkNow.variables ? 'Syncing…' : 'Checking…') : 'Check for Updates'}
           </button>
         </div>
 
@@ -455,6 +500,17 @@ export function UpdatesTabContent() {
             <p className="mb-1 text-2xs uppercase tracking-wider text-muted">Update Server</p>
             <p className="text-xs">{status?.server_url || '—'}</p>
             <p className="mt-0.5 text-2xs text-muted">Next check: {fmtDate(status?.next_check)}</p>
+            {status?.last_checkin ? (
+              <p
+                className={cn('mt-0.5 text-2xs', status.last_checkin.state === 'ok' ? 'text-muted' : 'text-amber-400')}
+                title={status.last_checkin.state === 'ok' ? undefined : status.last_checkin.message}
+              >
+                {status.last_checkin.state === 'ok' ? 'Last synced' : 'Last sync failed'}: {fmtDate(status.last_checkin.at)}
+                {' · '}{status.last_checkin.trigger === 'manual' ? 'Check for Updates' : 'scheduled'}
+              </p>
+            ) : (
+              <p className="mt-0.5 text-2xs text-muted">Last synced: not recorded yet</p>
+            )}
           </div>
           <div className="rounded-lg bg-surface2 p-4">
             <p className="mb-1 text-2xs uppercase tracking-wider text-muted">Auto-Update Timer</p>

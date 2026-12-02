@@ -1,0 +1,20 @@
+[Unit]
+Description=ZenPlus check-in with Zentryc (dashboard Check for Updates; never installs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/zenplus
+Environment=PYTHONPATH=/opt/zenplus
+Environment=ZENPLUS_CHECKIN_TRIGGER=manual
+EnvironmentFile=-/opt/zenplus/.env
+# --check: send the full check-in (inventory, platform components, OS patch
+# assessment) and report an offered release without installing it, whatever
+# the automatic-install setting.
+ExecStart=/opt/zenplus/venv/bin/python -B -m updater --check
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=zenplus-updater
+TimeoutStartSec=300
