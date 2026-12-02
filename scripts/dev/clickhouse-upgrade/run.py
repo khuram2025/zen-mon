@@ -102,9 +102,13 @@ def seed() -> list[str]:
         structure = ", ".join(f"`{n}` {t}" for n, t in random_cols) or "`_dummy` UInt8"
         sql = (f"INSERT INTO zenplus.`{name}` ({', '.join(f'`{n}`' for n, _, _ in cols)}) "
                f"SELECT {', '.join(exprs)} FROM generateRandom('{structure}', 42, 16, 4) LIMIT {SEED_ROWS}")
-        if sh(["docker", "exec", "-i", CONTAINER, "clickhouse-client", "--password", PASSWORD],
-              input=sql, check=False).returncode == 0:
+        result = sh(["docker", "exec", "-i", CONTAINER, "clickhouse-client", "--password", PASSWORD],
+                    input=sql, check=False)
+        if result.returncode == 0:
             seeded.append(name)
+        else:
+            print(f"  not seeded {name}: {result.stderr.strip().splitlines()[0][:300] if result.stderr.strip() else '?'}",
+                  flush=True)
     return seeded
 
 
