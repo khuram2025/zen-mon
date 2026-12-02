@@ -30,6 +30,17 @@ over SSH.
   `install_checkin_metadata.py` adds the one call to the reviewed
   `ota/views_appliance.py` (hash-checked, `--dry-run` first, backup kept) on a
   staged portal before production; restart the portal workers afterwards.
+- **Sync on demand.** Settings › Updates › Check for Updates first sends the
+  full check-in (inventory, `components`, OS patch assessment) as root through
+  the bounded `zenplus-updater-install-helper checkin` action, which starts
+  `zenplus-updater-checkin.service` (`updater --check`: never installs, even
+  with automatic installation on), waits up to 45 s for it, then previews the
+  offers unprivileged as before. A successful sync under a minute old is
+  reused. Every check-in, scheduled or manual, is recorded in
+  `/opt/zenplus/updater/logs/checkin-status.json` (time, ok/failed, trigger; no
+  credentials or URLs) and shown as "Last synced". The page's automatic
+  refresh after an install only previews. Before this (1.25.38) a report
+  reached the portal only at the 4-hourly timer check-in.
 - **ClickHouse image pin.** `docker-compose.yml` keeps the moving
   `24-alpine` tag; every release runs `scripts/pin-clickhouse-image.py`, which
   writes the registry digest of the image the container already runs to a

@@ -31,7 +31,8 @@ globalThis.__updatesFixture = {
     return { data: url === '/system/check-update' ? offered : { status: 'queued' } }
   },
 }
-globalThis.__updatesToast = { success: (...args) => notices.push(args), error: (...args) => notices.push(args) }
+globalThis.__updatesToast = { success: (...args) => notices.push(args), error: (...args) => notices.push(args),
+  warning: (...args) => notices.push(args), info: (...args) => notices.push(args) }
 const output = await build({ entryPoints: ['src/components/UpdatesTabContent.tsx'], bundle: true, write: false, format: 'esm', platform: 'browser', jsx: 'automatic', logLevel: 'silent', plugins: [{ name: 'fixtures', setup(b) {
   b.onResolve({ filter: /^(react(?:\/.*)?|react-dom(?:\/.*)?|@tanstack\/react-query)$/ }, arg => ({ path: import.meta.resolve(arg.path), external: true }))
   b.onResolve({ filter: /^@\/lib\/api$/ }, () => ({ path: 'api', namespace: 'fixture' }))
@@ -50,8 +51,10 @@ async function click(label) { assert(button(label), label); await act(async () =
 try {
   await act(async () => root.render(React.createElement(QueryClientProvider, { client }, React.createElement(UpdatesTabContent))))
   await settle()
+  assert(document.body.textContent.includes('Last synced: not recorded yet'))
   await click('Check for Updates')
   assert.deepEqual(calls.map(c => c.url), ['/system/check-update'])
+  assert.deepEqual(calls[0].body, { sync: true }, 'the button asks the appliance to check in with Zentryc')
   assert(document.body.textContent.includes('Required intermediate version'))
   assert(document.body.textContent.includes('v1.24.48 can only be installed from v1.24.46 or later'), 'a required stop says why')
   assert(document.body.textContent.includes('2 installations in order'))
@@ -82,12 +85,29 @@ try {
   await click('Check for Updates')
   assert(document.body.textContent.includes('No eligible updates available'))
   assert(!button('Review installation'))
+  // A sync result is reported; a failed check-in still shows the offers.
+  const synced = { state: 'ok', trigger: 'manual', message: '', at: '2026-12-02T12:00:00+00:00' }
+  offered = { ...offered, sync: { state: 'ok', last: synced } }
+  await click('Check for Updates')
+  assert.equal(notices.at(-1)[0], 'Synced with Zentryc')
+  offered = { ...offered, sync: { state: 'failed', last: { ...synced, state: 'failed', message: 'Could not reach the update server' } } }
+  await click('Check for Updates')
+  assert.equal(notices.at(-1)[0], 'Sync with Zentryc failed')
+  assert(notices.at(-1)[1].startsWith('Could not reach the update server'))
+  assert(document.body.textContent.includes('No eligible updates available'))
+  await act(async () => client.setQueryData(['system-update-status'], { ...status, last_checkin: synced }))
+  await settle()
+  assert(document.body.textContent.includes('Last synced:') && document.body.textContent.includes(' · Check for Updates'))
+  await act(async () => client.setQueryData(['system-update-status'], { ...status, last_checkin: { ...synced, state: 'failed', trigger: 'scheduled' } }))
+  await settle()
+  assert(document.body.textContent.includes('Last sync failed:') && document.body.textContent.includes(' · scheduled'))
+  offered = { ...offered, sync: undefined }
   failure = true
   await click('Check for Updates')
   assert(!document.body.textContent.includes('No eligible updates available'), 'Failed check must clear stale success')
   assert.equal(notices.at(-1)[0], 'Check failed')
   assert.equal(calls.filter(c => c.url === '/system/install-update').length, 1)
-  console.log('Passed: read-only check, required path, review/cancel, selected intermediate install, empty catalog and failed check')
+  console.log('Passed: sync on check, read-only offers, required path, review/cancel, selected intermediate install, empty catalog, sync results and failed check')
 } finally {
   await act(async () => root.unmount())
   client.clear(); dom.window.close(); await rm(temporary, { recursive: true, force: true })

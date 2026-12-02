@@ -38,6 +38,7 @@ from .trust import require_root_owned
 from .health import HealthCheckError, check_http
 from . import history
 from .inventory import collect_inventory, get_current_version
+from . import checkin_status
 from .lockfile import LockError, UpdateLock
 from .os_patch_check import collect_os_patch_check
 
@@ -190,9 +191,15 @@ def checkin(cfg: AgentConfig) -> dict | None:
             resp = client.post("/api/v1/appliances/checkin", json=inventory)
             resp.raise_for_status()
             data = resp.json()
+    except httpx.HTTPStatusError as e:
+        logger.error("Check-in failed: %s", e)
+        checkin_status.write("failed", f"Zentryc answered HTTP {e.response.status_code}")
+        return None
     except httpx.HTTPError as e:
         logger.error("Check-in failed: %s", e)
+        checkin_status.write("failed", "Could not reach the update server")
         return None
+    checkin_status.write("ok")
 
     # Persist subscription data from check-in response, with the node count
     # it answers: the API splits the shared node pool into this appliance's

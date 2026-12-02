@@ -30,6 +30,13 @@ SUBSCRIPTION_PATH = UPDATER_DIR / "config" / "subscription.json"
 VERSION_FILE = Path("/opt/zenplus/.version")
 LOG_FILE = UPDATER_DIR / "logs" / "update.log"
 HISTORY_FILE = UPDATER_DIR / "logs" / "update-history.json"
+# Written by the updater after every check-in with Zentryc (updater/checkin_status.py).
+CHECKIN_STATUS_FILE = UPDATER_DIR / "logs" / "checkin-status.json"
+CHECKIN_UNIT = "zenplus-updater-checkin.service"
+# The bounded helper's fixed action: start the check-in unit (never installs).
+CHECKIN_HELPER = ["sudo", "-n", "/usr/local/sbin/zenplus-updater-install-helper", "checkin"]
+CHECKIN_WAIT_S = 45     # a check-in takes seconds; the OS patch probe is capped at 35 s
+CHECKIN_REUSE_S = 60    # repeated clicks within a minute reuse the last successful sync
 TIMER_DROPIN_DIR = "/etc/systemd/system/zenplus-updater.timer.d"
 TIMER_DROPIN_FILE = f"{TIMER_DROPIN_DIR}/override.conf"
 # Root-owned helper (scripts/setup-updater-privileges.sh) that takes a number
@@ -135,6 +142,8 @@ class UpdateStatus(BaseModel):
     subscription: Optional[RemoteSubscription] = None
     manual_install: Optional[dict] = None
     maintenance_timezone: str = ''
+    # Most recent check-in with Zentryc: {state ok|failed, trigger scheduled|manual, message, at}.
+    last_checkin: Optional[dict] = None
 
 
 class RegisterRequest(BaseModel):
@@ -426,6 +435,7 @@ async def get_update_status(user: User = Depends(require_admin_user)):
         subscription=_load_subscription(),
         manual_install=manual_install,
         maintenance_timezone=datetime.now().astimezone().tzname() or 'appliance local time',
+        last_checkin=_read_checkin_status(),
     )
 
 
@@ -576,24 +586,95 @@ async def update_config(
     return {"status": "ok", "message": "Configuration updated"}
 
 
+def _read_checkin_status() -> Optional[dict]:
+    """The updater's record of its last check-in, or None (never checked in since 1.25.38)."""
+    try:
+        data = json.loads(CHECKIN_STATUS_FILE.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("state") not in ("ok", "failed"):
+        return None
+    try:
+        if datetime.fromisoformat(str(data.get("at"))).tzinfo is None:
+            return None
+    except ValueError:
+        return None
+    return {key: data.get(key) for key in ("state", "trigger", "message", "at")}
+
+
+def _checkin_is_running() -> bool:
+    try:
+        result = subprocess.run(["systemctl", "is-active", CHECKIN_UNIT],
+                                capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.stdout.strip() in ("active", "activating")
+
+
+async def _sync_with_portal() -> dict:
+    """Send a full check-in to Zentryc now (inventory, platform components, OS patch
+    assessment) through the bounded root helper, and wait briefly for its result.
+
+    The check-in never installs. Returns {state, last}: state is ok/failed (this
+    check-in), recent (a successful one under a minute ago was reused), running
+    (still going after CHECKIN_WAIT_S), busy (an update is installing) or
+    unavailable (the helper or unit is missing, e.g. before setup ran)."""
+    last = _read_checkin_status()
+    now = datetime.now(timezone.utc)
+    if last and last["state"] == "ok" and \
+            (now - datetime.fromisoformat(last["at"])).total_seconds() < CHECKIN_REUSE_S:
+        return {"state": "recent", "last": last}
+    if _updater_service_is_running():
+        return {"state": "busy", "last": last}
+    if not _checkin_is_running():
+        try:
+            result = await asyncio.to_thread(subprocess.run, CHECKIN_HELPER,
+                                             capture_output=True, text=True, timeout=15)
+        except (OSError, subprocess.SubprocessError):
+            return {"state": "unavailable", "last": last}
+        if result.returncode:
+            return {"state": "unavailable", "last": last}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + CHECKIN_WAIT_S
+    while loop.time() < deadline:
+        await asyncio.sleep(1)
+        status = _read_checkin_status()
+        if status and datetime.fromisoformat(status["at"]) >= now:
+            return {"state": status["state"], "last": status}
+    return {"state": "running", "last": _read_checkin_status()}
+
+
+class CheckUpdateRequest(BaseModel):
+    # The Check for Updates button sends true; the page's automatic refresh
+    # after an install (and any older client posting {}) only previews.
+    sync: bool = False
+
+
 @router.post("/check-update")
 async def trigger_check(
     user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
+    body: Optional[CheckUpdateRequest] = None,
 ):
-    """Read eligible offers without starting a service or downloading a package."""
+    """Optionally sync this appliance with Zentryc, then read the eligible offers.
+
+    The sync is the updater's full check-in, started as root through the bounded
+    helper so the portal gets fresh versions and status; it never installs. The
+    offers are then read by an unprivileged preview that downloads nothing."""
     if not _registration_is_valid():
         raise HTTPException(
             status_code=400,
             detail="Appliance is not registered. Enter your license key in Settings > Subscription first.",
         )
 
+    sync = await _sync_with_portal() if body is not None and body.sync else None
     plan = await _available_update_plan()
     await write_audit_log(db, actor=user, action='system.update_check',
                          resource_type='system_update', resource_id='updater',
-                         metadata={'status': 'checked', 'available_steps': len(plan['steps'])})
+                         metadata={'status': 'checked', 'available_steps': len(plan['steps']),
+                                   'sync': sync['state'] if sync else 'not_requested'})
     await db.commit()
-    return plan
+    return {**plan, 'sync': sync}
 
 
 async def _available_update_plan():
@@ -624,6 +705,8 @@ async def install_update(body: InstallUpdateRequest,
         raise HTTPException(status_code=400, detail='Appliance is not registered')
     if _updater_service_is_running():
         raise HTTPException(status_code=409, detail='An update is already in progress')
+    if _checkin_is_running():
+        raise HTTPException(status_code=409, detail='A check-in with Zentryc is running. Try again in a few seconds.')
     plan = await _available_update_plan()
     if plan['plan_id'] != body.plan_id or body.target_version not in [s['version'] for s in plan['steps']]:
         raise HTTPException(status_code=409, detail='The upgrade path changed. Check for updates and review it again.')

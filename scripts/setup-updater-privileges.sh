@@ -4,6 +4,8 @@
 #
 # What the zenplus service account (the API) may do to the OTA updater:
 #   - queue an explicitly selected update through the bounded install helper
+#   - start a check-in with Zentryc that never installs (the same helper's
+#     fixed `checkin` action; Settings > Updates > Check for Updates)
 #   - set the updater check interval, via the root-owned
 #     /usr/local/sbin/zenplus-updater-timer-helper, which accepts a number and
 #     writes a fixed [Timer] drop-in
@@ -55,6 +57,7 @@ install -o root -g root -m 0755 "${HELPER_SRC}" "${HELPER_DST}"
 log "Installed ${HELPER_DST}"
 install -o root -g root -m 0755 "${SCRIPT_DIR}/zenplus-updater-install-helper" /usr/local/sbin/zenplus-updater-install-helper
 install -o root -g root -m 0644 "${ZENPLUS_DIR}/updater/systemd/zenplus-updater-install@.service" /etc/systemd/system/zenplus-updater-install@.service
+install -o root -g root -m 0644 "${ZENPLUS_DIR}/updater/systemd/zenplus-updater-checkin.service" /etc/systemd/system/zenplus-updater-checkin.service
 systemctl daemon-reload
 
 bash "${SCRIPT_DIR}/setup-updater-window.sh"

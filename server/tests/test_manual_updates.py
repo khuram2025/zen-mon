@@ -163,6 +163,7 @@ def api(monkeypatch):
     from app.api.v1 import system_updates as api
     monkeypatch.setattr(api, '_registration_is_valid', lambda: True)
     monkeypatch.setattr(api, '_updater_service_is_running', lambda: False)
+    monkeypatch.setattr(api, '_checkin_is_running', lambda: False)
     monkeypatch.setattr(api, 'write_audit_log', AsyncMock())
     return api
 
@@ -172,7 +173,8 @@ async def test_check_endpoint_runs_only_unprivileged_preview(api, monkeypatch):
     preview = {'from_version': '1.24.45', 'plan_id': 'a' * 64, 'steps': [release('1.24.46')]}
     run = Mock(return_value=NS(returncode=0, stdout=json.dumps(preview)))
     monkeypatch.setattr(api.subprocess, 'run', run)
-    assert await api.trigger_check(NS(), NS(commit=AsyncMock())) == preview
+    # Without {sync: true} (the page's automatic refresh) it only previews.
+    assert await api.trigger_check(NS(), NS(commit=AsyncMock())) == {**preview, 'sync': None}
     args = run.call_args.args[0]
     assert args[1:] == ['-B', '-m', 'updater', '--plan']
     assert 'sudo' not in args and 'systemctl' not in args
