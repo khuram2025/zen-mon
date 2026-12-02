@@ -38,6 +38,7 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import migration_order  # noqa: E402
 import linux_agent_package  # noqa: E402
+import clickhouse_image  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from updater.code_inventory import write_payload_manifest  # noqa: E402
@@ -984,6 +985,20 @@ def build_package(version: str, changelog: str, severity: str,
     else:
         print("[3/7] Skipping Go build (--skip-go)")
 
+    # 3b. ClickHouse image for the upgrade step this version ships, if any
+    # (scripts/clickhouse-upgrade-path.json `release`). Fetched from the
+    # registry by its pinned digests and verified blob by blob; the archive is
+    # then covered by the signed per-file inventory like every other file.
+    clickhouse_target = None
+    try:
+        clickhouse_target = clickhouse_image.build_for_release(version, build_dir)
+    except (clickhouse_image.ImageError, OSError) as exc:
+        print(f"  ERROR: ClickHouse image: {exc}")
+        sys.exit(1)
+    if clickhouse_target:
+        print(f"[3b/7] ClickHouse {clickhouse_target['from_series']} -> {clickhouse_target['series']}: "
+              f"{clickhouse_target['local_ref']} ({clickhouse_target['archive_size'] / 1024 / 1024:.0f} MB, verified)")
+
     # 4. Copy requirements.txt
     print("[4/7] Copying pip requirements ...")
     req_file = ZENPLUS_DIR / "server" / "requirements.txt"
@@ -1165,6 +1180,14 @@ def build_package(version: str, changelog: str, severity: str,
                           "source": f"migrations/{f.name}",
                           "dest": f"/opt/zenplus/scripts/{f.name}"})
 
+    # ClickHouse upgrade step (docs/clickhouse-upgrade-plan.md): services are
+    # stopped, the code is in place; backup, load the signed image, recreate
+    # only ClickHouse, verify, and undo it all on a failed check. Before the
+    # schema gate, so the gate converges the schema on the new version.
+    if clickhouse_target:
+        steps.append({"type": "run_hook", "script": "code/scripts/upgrade-clickhouse.py",
+                      "timeout": 1500})
+
     # The schema gate. Emitted on EVERY release, not only schema releases:
     # it converges both databases with the complete migration set that
     # apply_code just landed, heals a ledger that claims a migration ran when
@@ -1269,6 +1292,9 @@ def build_package(version: str, changelog: str, severity: str,
         "agent_artifacts_included": not skip_agent_artifacts,
         "agent_packages": agent_staged,
         "linux_agent_package": linux_agent,
+        "clickhouse_upgrade": ({key: clickhouse_target[key] for key in
+                                ("from_series", "series", "accepts", "image_id", "local_ref")}
+                               if clickhouse_target else None),
         "steps": steps,
         "rollback_steps": [
             # Old updater processes retain their imported restore handler.
@@ -1276,6 +1302,10 @@ def build_package(version: str, changelog: str, severity: str,
             {"type": "stop_services", "services": next(
                 step["services"] for step in steps if step["type"] == "stop_services"
             )},
+            # A ClickHouse upgrade this update made goes back first, before
+            # anything below may recreate the container from the override.
+            *([{"type": "run_hook", "script": "code/scripts/upgrade-clickhouse-rollback.py",
+                "timeout": 1500}] if clickhouse_target else []),
             # The first fixed release runs inside the old updater process.
             # Execute the authenticated restore implementation in a new process.
             {"type": "run_hook", "script": "code/scripts/ota-restore-backup.py",

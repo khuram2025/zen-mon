@@ -51,6 +51,11 @@ over SSH.
   `error` in `/var/lib/zenplus-updater/clickhouse-image.json`. The override is
   outside the signed code tree, so updates and rollbacks keep it. The image
   build (`appliance/vmware/provision.sh`) and `install.sh` pin the same way.
+  A ClickHouse upgrade release (`scripts/upgrade-clickhouse.py`,
+  docs/clickhouse-upgrade-plan.md) replaces the pin with the image it loaded
+  from the signed package (`zenplus-local/clickhouse-server:<tag>-<id>`,
+  `pull_policy: never`); the pin hook keeps such an image `pinned`, and the
+  component report carries the upgrade outcome under `clickhouse.upgrade`.
 - **Python packages offline only.** The packaged `requirements.txt` carries
   `--no-index` and `--only-binary :all:` (honoured by every updater version),
   and `pip_install` has no index fallback: pip installs only what is already

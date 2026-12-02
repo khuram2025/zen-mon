@@ -1,0 +1,523 @@
+#!/usr/bin/python3
+"""Upgrade the appliance's ClickHouse to the image this signed release carries.
+
+Runs as an OTA hook (root) from the release payload, after the services are
+stopped and before the schema gate (docs/clickhouse-upgrade-plan.md):
+
+  1. preflight, before anything changes: the running version is one this step
+     accepts, the compose override is ours, there is room for a backup and the
+     image;
+  2. a full ``BACKUP`` of the ``zenplus`` database to the ``backups`` disk;
+  3. ``docker load`` of the image in the payload (``clickhouse-image/``,
+     covered by the signed inventory) and a check that Docker holds exactly the
+     pinned image;
+  4. the compose override pins the loaded image (``pull_policy: never``) and
+     only the ClickHouse container is recreated;
+  5. checks: healthy, ``version()`` is the step's series, the same tables, no
+     rows lost (1 % allowance for TTL), every table readable, nothing newly
+     detached.
+
+A failed check puts the previous image back on the same data; if that version
+cannot read it, the data directory is set aside (kept, never deleted) and the
+backup is restored. The outcome is recorded in ``STATE`` (reported at check-in).
+
+    upgrade-clickhouse.py                 # the OTA step
+    upgrade-clickhouse.py --rollback      # rollback step: undo an upgrade this update made
+    upgrade-clickhouse.py --restore-backup  # operator: previous image + the pre-upgrade backup
+
+An appliance already on the step's series (or newer) is left alone, so a
+release can be re-run. Exits non-zero when the update must not continue.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.dont_write_bytecode = True  # keep the verified payload inventory unchanged
+
+ZENPLUS_DIR = Path(os.environ.get("ZENPLUS_DIR", "/opt/zenplus"))
+PACKAGE_DIR = Path(__file__).resolve().parents[2]
+TARGET_FILE = PACKAGE_DIR / "clickhouse-image" / "target.json"
+STATE = Path(os.environ.get("ZENPLUS_CLICKHOUSE_UPGRADE_STATE",
+                            "/var/lib/zenplus-updater/clickhouse-upgrade.json"))
+CONTAINER = "zenplus-clickhouse"
+SERVICE = "clickhouse"
+DATABASE = "zenplus"
+HTTP = os.environ.get("ZENPLUS_CLICKHOUSE_HTTP", "http://127.0.0.1:8123/")
+MARKER = "# Managed by scripts/pin-clickhouse-image.py"  # shared with pin-clickhouse-image.py
+BACKUP_PREFIX = "clickhouse-upgrade"
+BACKUP_BUDGET_S = int(os.environ.get("ZENPLUS_CLICKHOUSE_BACKUP_BUDGET_S", "600"))
+RESTORE_BUDGET_S = int(os.environ.get("ZENPLUS_CLICKHOUSE_RESTORE_BUDGET_S", "900"))
+START_WAIT_S = 420
+REVERT_WAIT_S = 300
+ROLLBACK_WINDOW_S = 6 * 3600
+ROW_ALLOWANCE = 0.01  # TTL may drop expired rows while the server restarts
+GIB = 1 << 30
+
+
+class UpgradeError(RuntimeError):
+    pass
+
+
+def log(message: str) -> None:
+    print(f"[clickhouse-upgrade] {message}", flush=True)
+
+
+# ── ClickHouse over HTTP (password in a header, never on a command line) ──────
+
+def _password() -> str:
+    if "CLICKHOUSE_PASSWORD" in os.environ:
+        return os.environ["CLICKHOUSE_PASSWORD"]
+    try:
+        for line in (ZENPLUS_DIR / ".env").read_text().splitlines():
+            key, _, value = line.strip().partition("=")
+            if key.strip() == "CLICKHOUSE_PASSWORD":
+                return value.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def query(sql: str, *, timeout: int = 120) -> str:
+    request = urllib.request.Request(
+        HTTP + f"?max_execution_time={timeout}", data=sql.encode(), method="POST",
+        headers={"X-ClickHouse-User": os.environ.get("CLICKHOUSE_USER", "default"),
+                 "X-ClickHouse-Key": _password(), "X-ClickHouse-Format": "TSVRaw"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout + 15) as response:
+            return response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace").strip().splitlines()
+        raise UpgradeError(f"ClickHouse refused a query: {(detail or ['HTTP %d' % exc.code])[0][:300]}") from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise UpgradeError(f"ClickHouse is not reachable: {exc}") from None
+
+
+def rows(sql: str) -> list[list[str]]:
+    return [line.split("\t") for line in query(sql).splitlines() if line]
+
+
+def server_version() -> str:
+    return query("SELECT version()").strip()
+
+
+def series_of(version: str) -> tuple[int, int]:
+    major, minor = version.split(".")[:2]
+    return int(major), int(minor)
+
+
+# ── Docker and compose ───────────────────────────────────────────────────────
+
+def run(cmd: list[str], *, timeout: int = 120, cwd: Path | None = None) -> str:
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                            cwd=str(cwd) if cwd else None)
+    if result.returncode != 0:
+        raise UpgradeError(f"{' '.join(cmd[:3])} failed: {(result.stderr or result.stdout).strip()[-400:]}")
+    return result.stdout.strip()
+
+
+def container_image_id() -> str | None:
+    try:
+        return run(["docker", "inspect", "--format", "{{.Image}}", CONTAINER])
+    except UpgradeError:
+        return None
+
+
+def mount_source(destination: str) -> Path:
+    mounts = json.loads(run(["docker", "inspect", "--format", "{{json .Mounts}}", CONTAINER]))
+    for mount in mounts:
+        if mount.get("Destination") == destination and mount.get("Type") == "bind":
+            return Path(mount["Source"])
+    raise UpgradeError(f"ClickHouse has no bind mount for {destination}")
+
+
+def recreate() -> None:
+    run(["docker", "compose", "up", "-d", "--no-deps", "--force-recreate", SERVICE],
+        timeout=300, cwd=ZENPLUS_DIR)
+
+
+def wait_healthy(limit_s: int) -> str:
+    deadline = time.monotonic() + limit_s
+    status = "unknown"
+    while time.monotonic() < deadline:
+        try:
+            status = run(["docker", "inspect", "--format", "{{.State.Health.Status}}", CONTAINER])
+        except UpgradeError:
+            status = "missing"
+        if status == "healthy":
+            try:
+                return server_version()
+            except UpgradeError:
+                pass
+        time.sleep(5)
+    raise UpgradeError(f"ClickHouse did not become healthy within {limit_s} s (status {status})")
+
+
+# ── compose override (shared format with pin-clickhouse-image.py) ────────────
+
+def override_path() -> Path:
+    return ZENPLUS_DIR / "docker-compose.override.yml"
+
+
+def override_text(ref: str) -> str:
+    return (f"{MARKER}\n"
+            "# Freezes the ClickHouse image this appliance runs. Do not edit; a\n"
+            "# ClickHouse upgrade release replaces it.\n"
+            "services:\n"
+            f"  {SERVICE}:\n"
+            f"    image: {ref}\n"
+            "    pull_policy: never\n")
+
+
+def write_root_file(path: Path, text: str, mode: int = 0o644) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".chup-")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp, mode)
+        if os.geteuid() == 0:
+            os.chown(tmp, 0, 0)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def restore_override(previous: str | None) -> None:
+    if previous is None:
+        override_path().unlink(missing_ok=True)
+    else:
+        write_root_file(override_path(), previous)
+
+
+# ── state ────────────────────────────────────────────────────────────────────
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_state() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state: dict, **changes) -> dict:
+    state = {**state, **changes, "updated_at": now()}
+    try:
+        write_root_file(STATE, json.dumps(state, indent=2) + "\n", 0o600)
+    except OSError as exc:
+        log(f"could not record the state: {exc}")
+    return state
+
+
+def update_id() -> str | None:
+    try:
+        return json.loads((PACKAGE_DIR / "manifest.json").read_text()).get("update_id")
+    except (OSError, ValueError):
+        return None
+
+
+# ── data checks ──────────────────────────────────────────────────────────────
+
+def snapshot() -> dict:
+    tables = {name: engine for name, engine in rows(
+        f"SELECT name, engine FROM system.tables WHERE database = '{DATABASE}' AND NOT is_temporary")}
+    counts = {table: int(n) for table, n in rows(
+        f"SELECT table, sum(rows) FROM system.parts WHERE database = '{DATABASE}' AND active GROUP BY table")}
+    size = int(query(f"SELECT sum(bytes_on_disk) FROM system.parts "
+                     f"WHERE database = '{DATABASE}' AND active").strip() or 0)
+    detached = int(query(f"SELECT count() FROM system.detached_parts "
+                         f"WHERE database = '{DATABASE}'").strip() or 0)
+    return {"tables": tables, "rows": counts, "bytes": size, "detached": detached}
+
+
+def verify(before: dict, label: str) -> None:
+    tables = dict(rows(f"SELECT name, engine FROM system.tables "
+                       f"WHERE database = '{DATABASE}' AND NOT is_temporary"))
+    if set(tables) != set(before["tables"]):
+        missing = sorted(set(before["tables"]) - set(tables))
+        extra = sorted(set(tables) - set(before["tables"]))
+        raise UpgradeError(f"{label}: tables differ (missing {missing[:5]}, new {extra[:5]})")
+    for name, engine in sorted(tables.items()):
+        if engine == "View":
+            query(f"DESCRIBE TABLE {DATABASE}.`{name}`")  # resolves without scanning
+        else:
+            query(f"SELECT * FROM {DATABASE}.`{name}` LIMIT 1 FORMAT Null")
+        if "MergeTree" in engine:
+            try:  # counts below must include parts still loading in the background
+                query(f"SYSTEM WAIT LOADING PARTS {DATABASE}.`{name}`")
+            except UpgradeError:
+                pass
+    after = snapshot()
+    for table, count in before["rows"].items():
+        floor = count - int(count * ROW_ALLOWANCE)
+        if after["rows"].get(table, 0) < floor:
+            raise UpgradeError(f"{label}: {table} has {after['rows'].get(table, 0)} rows, "
+                               f"had {count} before")
+    if after["detached"] > before["detached"]:
+        raise UpgradeError(f"{label}: {after['detached'] - before['detached']} data parts were detached")
+    log(f"{label}: {len(tables)} tables and views readable, row counts kept")
+
+
+# ── backup and restore ───────────────────────────────────────────────────────
+
+def wait_operation(op_id: str, done: str, budget_s: int, what: str) -> None:
+    deadline = time.monotonic() + budget_s
+    while time.monotonic() < deadline:
+        found = rows(f"SELECT status, error FROM system.backups WHERE id = '{op_id}'")
+        status, error = (found[0] + [""])[:2] if found else ("", "")
+        if status == done:
+            return
+        if status.endswith(("_FAILED", "_CANCELLED")):
+            raise UpgradeError(f"{what} {status.lower()}: {error[:300]}")
+        time.sleep(3)
+    try:
+        query(f"KILL QUERY WHERE query_id = '{op_id}' ASYNC")
+    except UpgradeError:
+        pass
+    raise UpgradeError(f"{what} did not finish within {budget_s} s")
+
+
+def backup(name: str) -> None:
+    found = rows(f"BACKUP DATABASE {DATABASE} TO Disk('backups', '{name}') ASYNC")
+    if not found:
+        raise UpgradeError("ClickHouse did not start the backup")
+    wait_operation(found[0][0], "BACKUP_CREATED", BACKUP_BUDGET_S, "backup")
+
+
+def remove_backup(backups_dir: Path, name: str) -> None:
+    path = backups_dir / name
+    if path.resolve().is_relative_to((backups_dir / BACKUP_PREFIX).resolve()):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def prune_backups(backups_dir: Path, keep: str) -> None:
+    root = backups_dir / BACKUP_PREFIX
+    if not root.is_dir():
+        return
+    for entry in root.iterdir():
+        if f"{BACKUP_PREFIX}/{entry.name}" != keep:
+            shutil.rmtree(entry, ignore_errors=True)
+            log(f"removed the earlier pre-upgrade backup {entry.name}")
+
+
+def restore_backup(state: dict) -> dict:
+    """Previous image on an empty data directory, then RESTORE the backup."""
+    name = state.get("backup")
+    if not name:
+        raise UpgradeError("no pre-upgrade backup is recorded")
+    backups_dir = Path(state["backups_dir"])
+    if not (backups_dir / name).is_dir():
+        raise UpgradeError(f"the pre-upgrade backup {name} is missing")
+    data = mount_source("/var/lib/clickhouse")
+    if os.path.ismount(data):
+        raise UpgradeError(f"{data} is a mount point; restore the backup by hand "
+                           "(docs/clickhouse-upgrade-plan.md)")
+    needed = sum(f.stat().st_size for f in (backups_dir / name).rglob("*") if f.is_file())
+    free = shutil.disk_usage(data.parent).free
+    if free < needed + GIB:
+        raise UpgradeError(f"not enough free space to restore ({free // GIB} GiB free, "
+                           f"{needed // GIB + 1} GiB needed)")
+    restore_override(state.get("previous_override"))
+    run(["docker", "stop", "-t", "120", CONTAINER], timeout=180)
+    aside = data.with_name(f"{data.name}.before-restore-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}")
+    info = data.stat()
+    os.rename(data, aside)
+    data.mkdir(mode=info.st_mode & 0o7777)
+    os.chown(data, info.st_uid, info.st_gid)
+    log(f"data directory set aside as {aside} (kept for review)")
+    state = save_state(state, status="restoring", set_aside=str(aside))
+    recreate()
+    wait_healthy(REVERT_WAIT_S)
+    query(f"DROP DATABASE IF EXISTS {DATABASE} SYNC")
+    found = rows(f"RESTORE DATABASE {DATABASE} FROM Disk('backups', '{name}') ASYNC")
+    if not found:
+        raise UpgradeError("ClickHouse did not start the restore")
+    wait_operation(found[0][0], "RESTORED", RESTORE_BUDGET_S, "restore")
+    verify(state["snapshot"], "restored backup")
+    return save_state(state, status="restored", version=server_version())
+
+
+def revert(state: dict, reason: str) -> dict:
+    """Put the previous image back; restore the backup if it cannot read the data."""
+    log(f"reverting to {state.get('from_version')}: {reason}")
+    restore_override(state.get("previous_override"))
+    try:
+        recreate()
+        version = wait_healthy(REVERT_WAIT_S)
+        if series_of(version) != series_of(state["from_version"]):
+            raise UpgradeError(f"running {version} after the revert")
+        verify(state["snapshot"], "previous version")
+        return save_state(state, status="reverted", reason=reason[:300], version=version)
+    except UpgradeError as exc:
+        log(f"the previous version cannot serve the data ({exc}); restoring the backup")
+    try:
+        return restore_backup({**state, "reason": reason[:300]})
+    except (UpgradeError, OSError, subprocess.SubprocessError) as exc:
+        # Last resort: keep a working server on the new image and say so.
+        log(f"restore failed: {exc}; starting the new version again")
+        if state.get("new_override"):
+            write_root_file(override_path(), state["new_override"])
+            try:
+                recreate()
+                wait_healthy(START_WAIT_S)
+            except UpgradeError as again:
+                log(f"the new version did not start either: {again}")
+        return save_state(state, status="revert_failed", reason=f"{reason[:150]}; {exc}"[:300])
+
+
+# ── the step ─────────────────────────────────────────────────────────────────
+
+def load_image(target: dict) -> str:
+    archive = TARGET_FILE.parent / target["archive"]
+    digest = hashlib.sha256()
+    with archive.open("rb") as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    if digest.hexdigest() != target["archive_sha256"]:
+        raise UpgradeError("the image archive does not match target.json")
+    run(["docker", "load", "-i", str(archive)], timeout=600)
+    image_id, layers = run(["docker", "image", "inspect", "--format",
+                            "{{.Id}}|{{json .RootFS.Layers}}", target["local_ref"]]).split("|", 1)
+    # The classic image store names an image by its config digest; the
+    # containerd store by a manifest it writes, so compare the content too.
+    if image_id != target["image_id"] and json.loads(layers) != target["diff_ids"]:
+        raise UpgradeError(f"Docker loaded {image_id}, not the signed image {target['image_id']}")
+    return image_id
+
+
+def upgrade() -> int:
+    if not TARGET_FILE.exists():
+        log("this release carries no ClickHouse image; nothing to do")
+        return 0
+    target = json.loads(TARGET_FILE.read_text())
+    series = target["series"]
+    if container_image_id() is None:
+        save_state(read_state(), status="no_container", target=series)
+        log(f"no {CONTAINER} container; ClickHouse not upgraded")
+        return 0
+    running = server_version()
+    if series_of(running) >= series_of(series + ".0"):
+        log(f"ClickHouse {running} is already at or above {series}; nothing to do")
+        if read_state().get("target") != series:
+            save_state(read_state(), status="current", target=series, version=running)
+        return 0
+    if not any(running.startswith(prefix) for prefix in target["accepts"]):
+        raise UpgradeError(f"ClickHouse {running} cannot be upgraded to {series} by this release "
+                           f"(accepts {', '.join(target['accepts'])}); install the earlier step first")
+
+    override = override_path()
+    previous = override.read_text() if override.is_file() and not override.is_symlink() else None
+    if override.exists() and (previous is None or not previous.startswith(MARKER)):
+        raise UpgradeError("docker-compose.override.yml is an appliance-local edit; review it before upgrading")
+
+    # Preflight: room for the backup and the image.
+    before = snapshot()
+    backups_dir = mount_source("/backups")
+    backup_free = shutil.disk_usage(backups_dir).free
+    backup_needed = int(before["bytes"] * 1.1) + GIB
+    if backup_free < backup_needed:
+        raise UpgradeError(f"not enough free space for the pre-upgrade backup "
+                           f"({backup_free // GIB} GiB free, {backup_needed // GIB + 1} GiB needed)")
+    docker_root = Path(run(["docker", "info", "--format", "{{.DockerRootDir}}"]))
+    image_needed = target["archive_size"] * 3 + GIB
+    if shutil.disk_usage(docker_root).free < image_needed:
+        raise UpgradeError(f"not enough free space in {docker_root} for the image "
+                           f"({image_needed // GIB + 1} GiB needed)")
+    log(f"upgrading ClickHouse {running} -> {series}: {len(before['tables'])} tables, "
+        f"{before['bytes'] / GIB:.1f} GiB")
+
+    name = f"{BACKUP_PREFIX}/{running}-to-{series}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    started = time.monotonic()
+    try:
+        backup(name)
+    except UpgradeError:
+        remove_backup(backups_dir, name)
+        raise
+    log(f"backup {name} created in {time.monotonic() - started:.0f} s")
+
+    image_id = load_image(target)
+    log(f"loaded {target['local_ref']} ({image_id[:19]})")
+
+    new_override = override_text(target["local_ref"])
+    state = save_state({}, status="upgrading", update_id=update_id(), target=series,
+                       from_version=running, from_image=container_image_id(),
+                       previous_override=previous, new_override=new_override,
+                       backup=name, backups_dir=str(backups_dir), snapshot=before,
+                       started_at=now())
+    write_root_file(override, new_override)
+    try:
+        recreate()
+        version = wait_healthy(START_WAIT_S)
+        if series_of(version) != series_of(series + ".0"):
+            raise UpgradeError(f"running {version}, expected {series}")
+        verify(before, f"ClickHouse {version}")
+    except (UpgradeError, subprocess.SubprocessError, OSError) as exc:
+        state = revert(state, str(exc))
+        raise UpgradeError(f"upgrade to {series} failed and was undone ({state['status']}): {exc}")
+
+    save_state(state, status="upgraded", version=version, upgraded_at=now())
+    prune_backups(backups_dir, keep=name)
+    pin = Path(__file__).with_name("pin-clickhouse-image.py")
+    if pin.exists():  # records the new pin for the check-in report
+        subprocess.run([sys.executable, "-I", str(pin)], capture_output=True, timeout=120)
+    log(f"ClickHouse {running} -> {version}; pre-upgrade backup kept as {name}")
+    return 0
+
+
+def rollback() -> int:
+    state = read_state()
+    if state.get("status") not in ("upgrading", "upgraded"):
+        log("no ClickHouse upgrade to undo")
+        return 0
+    if state.get("update_id") != update_id():
+        log("the ClickHouse upgrade belongs to another update; left as is")
+        return 0
+    started = datetime.strptime(state["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if (datetime.now(timezone.utc) - started).total_seconds() > ROLLBACK_WINDOW_S:
+        log("the ClickHouse upgrade is older than the rollback window; left as is")
+        return 0
+    state = revert(state, "the update was rolled back")
+    return 0 if state["status"] in ("reverted", "restored") else 1
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--rollback", action="store_true")
+    mode.add_argument("--restore-backup", action="store_true")
+    args = parser.parse_args()
+    if os.geteuid() != 0 and "ZENPLUS_CLICKHOUSE_UPGRADE_STATE" not in os.environ:
+        print("Run as root", file=sys.stderr)
+        return 1
+    try:
+        if args.rollback:
+            return rollback()
+        if args.restore_backup:
+            state = restore_backup(read_state())
+            log(f"restored {state.get('backup')} on ClickHouse {state.get('version')}")
+            return 0
+        return upgrade()
+    except (UpgradeError, OSError, subprocess.SubprocessError, KeyError, ValueError) as exc:
+        print(f"[clickhouse-upgrade] {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

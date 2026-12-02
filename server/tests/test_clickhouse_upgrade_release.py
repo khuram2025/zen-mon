@@ -1,0 +1,363 @@
+"""ClickHouse upgrade releases: the path file, the verified image fetch, the
+appliance hook's guards and where the builder puts the steps.
+
+The real upgrade (backup, docker load, recreate, verify, revert, restore) runs
+against real images in CI: scripts/dev/clickhouse-upgrade/hook_test.py.
+"""
+import gzip
+import hashlib
+import http.server
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import threading
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / "scripts"
+HOOK = SCRIPTS / "upgrade-clickhouse.py"
+ROLLBACK = SCRIPTS / "upgrade-clickhouse-rollback.py"
+PIN = SCRIPTS / "pin-clickhouse-image.py"
+PATH_FILE = SCRIPTS / "clickhouse-upgrade-path.json"
+SHA = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+clickhouse_image = load("clickhouse_image", SCRIPTS / "clickhouse_image.py")
+
+
+# ── path file ────────────────────────────────────────────────────────────────
+
+def test_path_steps_every_lts_in_order_and_each_accepts_only_the_previous_one():
+    path = json.loads(PATH_FILE.read_text())
+    assert path["image"] == "clickhouse/clickhouse-server"
+    series = [path["from"]["series"]] + [s["series"] for s in path["steps"]]
+    assert series == ["24.10", "25.3", "25.8", "26.3", "26.8"]
+    assert path["steps"][0]["accepts"] == ["24."]
+    releases = []
+    for previous, step in zip(series, path["steps"]):
+        assert step["tag"] == f"{step['series']}-alpine"
+        if step is not path["steps"][0]:
+            assert step["accepts"] == [previous + "."]
+        pinned = [step["digest"], step["image_id"]]
+        assert pinned == [None, None] or all(SHA.match(d) for d in pinned)
+        if step["release"] is not None:
+            assert all(pinned), "a step that ships must be pinned"
+            assert re.match(r"^\d+\.\d+\.\d+$", step["release"])
+            releases.append(tuple(int(p) for p in step["release"].split(".")))
+    assert releases == sorted(set(releases)), "each step ships in its own, later release"
+
+
+def test_build_for_release_is_a_no_op_for_a_version_that_ships_no_step(tmp_path):
+    assert clickhouse_image.build_for_release("0.0.1", tmp_path) is None
+    assert not (tmp_path / clickhouse_image.OUTPUT_DIR).exists()
+
+
+# ── verified fetch (fake registry) ───────────────────────────────────────────
+
+def sha(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def fake_image():
+    layers_plain = [b"layer-one" * 1000, b"layer-two" * 500]
+    layers = [gzip.compress(p, mtime=0) for p in layers_plain]
+    config = json.dumps({"os": "linux", "architecture": "amd64",
+                         "rootfs": {"type": "layers", "diff_ids": [sha(p) for p in layers_plain]}}).encode()
+    manifest = json.dumps({
+        "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "digest": sha(config), "size": len(config)},
+        "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": sha(l), "size": len(l)}
+                   for l in layers]}).encode()
+    blobs = {sha(config): config, **{sha(l): l for l in layers}}
+    return manifest, blobs, config, layers_plain
+
+
+class FakeRegistry:
+    def __init__(self, manifest, blobs, media="application/vnd.oci.image.manifest.v1+json"):
+        self.manifest_body, self.blobs, self.media = manifest, blobs, media
+
+    def __call__(self, repository):
+        return self
+
+    def manifest(self, ref):
+        return self.manifest_body, self.media
+
+    def open(self, kind, ref, accept=()):
+        assert kind == "blobs"
+        return io.BytesIO(self.blobs[ref])
+
+
+def step_for(manifest, config):
+    return {"series": "25.3", "tag": "25.3-alpine", "accepts": ["24."],
+            "digest": sha(manifest), "image_id": sha(config), "release": "9.9.9"}
+
+
+def test_fetch_writes_a_deterministic_docker_load_archive(tmp_path, monkeypatch):
+    manifest, blobs, config, plain = fake_image()
+    monkeypatch.setattr(clickhouse_image, "Registry", FakeRegistry(manifest, blobs))
+    step = step_for(manifest, config)
+    target = clickhouse_image.fetch(step, "clickhouse/clickhouse-server", tmp_path / "a", from_series="24.10")
+    again = clickhouse_image.fetch(step, "clickhouse/clickhouse-server", tmp_path / "b", from_series="24.10")
+    assert target["archive_sha256"] == again["archive_sha256"]
+    assert target["local_ref"] == f"zenplus-local/clickhouse-server:25.3-alpine-{sha(config)[7:19]}"
+    assert target["diff_ids"] == [sha(p) for p in plain]
+    assert json.loads((tmp_path / "a" / "target.json").read_text()) == target
+    assert not (tmp_path / "a" / ".blobs").exists()
+    with tarfile.open(tmp_path / "a" / "image.tar") as tar:
+        load_manifest = json.loads(tar.extractfile("manifest.json").read())
+        assert load_manifest == [{"Config": f"blobs/sha256/{sha(config)[7:]}",
+                                  "RepoTags": [target["local_ref"]],
+                                  "Layers": [f"blobs/sha256/{d[7:]}" for d in
+                                             [json.loads(manifest)["layers"][0]["digest"],
+                                              json.loads(manifest)["layers"][1]["digest"]]]}]
+        assert all(m.mtime == 0 and m.uid == 0 for m in tar.getmembers())
+
+
+@pytest.mark.parametrize("tamper", ["layer", "manifest", "config_pin", "diff_id", "platform", "index"])
+def test_fetch_refuses_anything_but_the_pinned_image(tmp_path, monkeypatch, tamper):
+    manifest, blobs, config, _ = fake_image()
+    step = step_for(manifest, config)
+    media = "application/vnd.oci.image.manifest.v1+json"
+    if tamper == "layer":
+        digest = json.loads(manifest)["layers"][0]["digest"]
+        blobs = {**blobs, digest: blobs[digest][:-4] + b"evil"}
+    elif tamper == "manifest":
+        manifest = manifest.replace(b'"schemaVersion": 2', b'"schemaVersion":  2')
+    elif tamper == "config_pin":
+        step["image_id"] = "sha256:" + "0" * 64
+    elif tamper in ("diff_id", "platform"):
+        doc = json.loads(config)
+        if tamper == "diff_id":
+            doc["rootfs"]["diff_ids"][1] = "sha256:" + "1" * 64
+        else:
+            doc["architecture"] = "arm64"
+        config = json.dumps(doc).encode()
+        doc_m = json.loads(manifest)
+        doc_m["config"]["digest"] = sha(config)
+        manifest = json.dumps(doc_m).encode()
+        blobs = {**blobs, sha(config): config}
+        step = step_for(manifest, config)
+    elif tamper == "index":
+        media = "application/vnd.oci.image.index.v1+json"
+    monkeypatch.setattr(clickhouse_image, "Registry", FakeRegistry(manifest, blobs, media))
+    with pytest.raises(clickhouse_image.ImageError):
+        clickhouse_image.fetch(step, "clickhouse/clickhouse-server", tmp_path / "out", from_series="24.10")
+    assert not (tmp_path / "out" / "target.json").exists()
+
+
+def test_the_registry_token_never_follows_a_redirect_and_transient_errors_retry(monkeypatch):
+    seen = []
+
+    def urlopen(request, timeout):
+        seen.append(request)
+        if len(seen) == 1:
+            raise clickhouse_image.urllib.error.HTTPError(request.full_url, 503, "busy", {}, None)
+        return io.BytesIO(b"blob")
+
+    registry = clickhouse_image.Registry("clickhouse/clickhouse-server")
+    registry._token = "t0ken"
+    monkeypatch.setattr(clickhouse_image.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(clickhouse_image.time, "sleep", lambda s: None)
+    assert registry.open("blobs", "sha256:" + "a" * 64).read() == b"blob"
+    assert len(seen) == 2
+    request = seen[-1]
+    assert request.unredirected_hdrs.get("Authorization") == "Bearer t0ken"
+    assert "Authorization" not in request.headers  # urllib copies only these to a redirect
+
+    def refuse(request, timeout):
+        raise clickhouse_image.urllib.error.HTTPError(request.full_url, 400, "bad", {}, None)
+
+    monkeypatch.setattr(clickhouse_image.urllib.request, "urlopen", refuse)
+    with pytest.raises(clickhouse_image.ImageError, match="HTTP 400"):
+        registry.open("blobs", "sha256:" + "a" * 64)
+
+
+def test_fetch_refuses_an_unpinned_step(tmp_path):
+    with pytest.raises(clickhouse_image.ImageError, match="not pinned"):
+        clickhouse_image.fetch({"series": "25.3", "digest": None, "image_id": None},
+                               "clickhouse/clickhouse-server", tmp_path, from_series="24.10")
+
+
+# ── appliance hook guards ────────────────────────────────────────────────────
+
+class Version(http.server.BaseHTTPRequestHandler):
+    version = "24.10.2.80"
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        body = (self.version + "\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def clickhouse_http():
+    server = http.server.HTTPServer(("127.0.0.1", 0), Version)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+
+
+def package(tmp_path, *, target=True, update_id="u-1"):
+    pkg = tmp_path / "pkg"
+    (pkg / "code" / "scripts").mkdir(parents=True)
+    for script in (HOOK, ROLLBACK):
+        shutil.copy2(script, pkg / "code" / "scripts" / script.name)
+    (pkg / "manifest.json").write_text(json.dumps({"update_id": update_id}))
+    if target:
+        (pkg / "clickhouse-image").mkdir()
+        (pkg / "clickhouse-image" / "target.json").write_text(json.dumps({
+            "series": "25.3", "accepts": ["24."], "archive": "image.tar", "archive_sha256": "0" * 64,
+            "archive_size": 1, "image_id": "sha256:" + "a" * 64, "diff_ids": [],
+            "local_ref": "zenplus-local/clickhouse-server:25.3-alpine-aaaaaaaaaaaa"}))
+    return pkg
+
+
+def run_hook(tmp_path, pkg, *args, container=True, http=None, script=HOOK.name):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    log = tmp_path / "docker.log"
+    inspect = "echo sha256:running" if container else "echo 'No such object' >&2; exit 1"
+    (bin_dir / "docker").write_text(f"""#!/bin/sh
+echo "$@" >> {log}
+case "$1" in
+  inspect) {inspect} ;;
+  *) echo "unexpected docker $1" >&2; exit 9 ;;
+esac
+""")
+    (bin_dir / "docker").chmod(0o755)
+    opt = tmp_path / "opt"
+    opt.mkdir(exist_ok=True)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "ZENPLUS_DIR": str(opt),
+           "ZENPLUS_CLICKHOUSE_UPGRADE_STATE": str(tmp_path / "state.json"),
+           "CLICKHOUSE_PASSWORD": "test",
+           "ZENPLUS_CLICKHOUSE_HTTP": f"http://127.0.0.1:{http.server_port}/" if http else "http://127.0.0.1:9/"}
+    result = subprocess.run([sys.executable, str(pkg / "code" / "scripts" / script), *args],
+                            env=env, capture_output=True, text=True, timeout=60)
+    calls = log.read_text() if log.exists() else ""
+    return result, calls
+
+
+def test_a_release_without_an_image_does_nothing(tmp_path):
+    result, calls = run_hook(tmp_path, package(tmp_path, target=False))
+    assert result.returncode == 0 and "nothing to do" in result.stdout and calls == ""
+
+
+def test_no_container_is_recorded_and_skipped(tmp_path):
+    result, _ = run_hook(tmp_path, package(tmp_path), container=False)
+    assert result.returncode == 0
+    assert json.loads((tmp_path / "state.json").read_text())["status"] == "no_container"
+
+
+@pytest.mark.parametrize("version,code,text", [
+    ("23.8.16.40", 1, "cannot be upgraded to 25.3"),
+    ("25.3.14.14", 0, "already at or above 25.3"),
+    ("25.8.1.1", 0, "already at or above 25.3"),
+])
+def test_only_an_accepted_version_is_upgraded(tmp_path, clickhouse_http, version, code, text):
+    Version.version = version
+    result, calls = run_hook(tmp_path, package(tmp_path), http=clickhouse_http)
+    assert result.returncode == code, result.stderr
+    assert text in result.stdout + result.stderr
+    assert "compose" not in calls and "load" not in calls
+    assert not (tmp_path / "opt" / "docker-compose.override.yml").exists()
+
+
+def test_an_appliance_local_override_stops_the_upgrade_before_any_change(tmp_path, clickhouse_http):
+    Version.version = "24.10.2.80"
+    (tmp_path / "opt").mkdir()
+    local = "services:\n  clickhouse:\n    mem_limit: 4g\n"
+    (tmp_path / "opt" / "docker-compose.override.yml").write_text(local)
+    result, calls = run_hook(tmp_path, package(tmp_path), http=clickhouse_http)
+    assert result.returncode == 1 and "appliance-local edit" in result.stderr
+    assert (tmp_path / "opt" / "docker-compose.override.yml").read_text() == local
+    assert "compose" not in calls and "load" not in calls
+
+
+@pytest.mark.parametrize("state,reason", [
+    ({}, "no ClickHouse upgrade to undo"),
+    ({"status": "reverted", "update_id": "u-1"}, "no ClickHouse upgrade to undo"),
+    ({"status": "upgraded", "update_id": "u-0", "started_at": "2026-12-02T10:00:00Z"}, "another update"),
+    ({"status": "upgraded", "update_id": "u-1", "started_at": "2020-01-01T00:00:00Z"}, "rollback window"),
+])
+def test_rollback_undoes_only_an_upgrade_of_this_update(tmp_path, state, reason):
+    if state:
+        (tmp_path / "state.json").write_text(json.dumps(state))
+    result, calls = run_hook(tmp_path, package(tmp_path), script=ROLLBACK.name)
+    assert result.returncode == 0 and reason in result.stdout
+    assert calls == ""
+
+
+def test_hook_and_pin_share_the_override_format():
+    hook = load("upgrade_clickhouse", HOOK)
+    pin = load("pin_clickhouse_image", PIN)
+    assert hook.MARKER == pin.MARKER
+    assert hook.override_text("x").startswith(pin.override_text("x"))
+    assert hook.override_text("x").endswith("    pull_policy: never\n")
+    assert pin.LOCAL_REPOSITORY == clickhouse_image.LOCAL_REPOSITORY
+    for script in (HOOK, ROLLBACK):
+        assert os.access(script, os.X_OK) and script.read_text().startswith("#!/usr/bin/python3\n")
+
+
+def test_pin_keeps_a_loaded_image_pinned_even_if_it_was_also_pulled(tmp_path):
+    ref = "zenplus-local/clickhouse-server:25.3-alpine-aaaaaaaaaaaa"
+    opt = tmp_path / "opt"
+    opt.mkdir()
+    pin = load("pin_clickhouse_image", PIN)
+    hook = load("upgrade_clickhouse", HOOK)
+    (opt / "docker-compose.override.yml").write_text(hook.override_text(ref))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(f"""#!/bin/sh
+case "$*" in
+  "inspect --format {{{{.Image}}}} zenplus-clickhouse") echo sha256:loaded ;;
+  "image inspect --format {{{{json .RepoDigests}}}} sha256:loaded") echo '["clickhouse/clickhouse-server@sha256:{"b" * 64}"]' ;;
+  "image inspect --format {{{{.Id}}}} {ref}") echo sha256:loaded ;;
+  *) echo "unexpected $*" >&2; exit 9 ;;
+esac
+""")
+    (bin_dir / "docker").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "ZENPLUS_DIR": str(opt),
+           "ZENPLUS_CLICKHOUSE_PIN_STATE": str(tmp_path / "pin.json")}
+    result = subprocess.run([sys.executable, str(PIN)], env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert json.loads((tmp_path / "pin.json").read_text())["status"] == "pinned"
+    assert json.loads((tmp_path / "pin.json").read_text())["image"] == ref
+    assert (opt / "docker-compose.override.yml").read_text() == hook.override_text(ref)
+    assert pin  # imported for the shared constants above
+
+
+# ── builder ──────────────────────────────────────────────────────────────────
+
+def test_builder_places_the_upgrade_after_storage_setup_and_before_the_schema_gate():
+    source = (SCRIPTS / "build-release.py").read_text()
+    upgrade = source.index('"script": "code/scripts/upgrade-clickhouse.py"')
+    assert source.index('"script": "code/scripts/setup-storage.sh"') < upgrade
+    assert upgrade < source.index('"script": "code/scripts/sync-schema.py"')
+    rollback = source.index('"script": "code/scripts/upgrade-clickhouse-rollback.py"')
+    assert source.index('"rollback_steps": [') < rollback
+    assert rollback < source.index('"script": "code/scripts/ota-restore-backup.py"',
+                                   source.index('"rollback_steps": ['))
+    assert rollback < source.index('"script": "code/scripts/ota-reconcile-storage-rollback.sh"')
+    assert "clickhouse_image.build_for_release(version, build_dir)" in source

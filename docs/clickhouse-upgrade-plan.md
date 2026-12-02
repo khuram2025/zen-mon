@@ -1,6 +1,7 @@
 # ClickHouse upgrade: 24.10 → 26.8 LTS
 
-Status: plan agreed with the owner on 2026-12-02; phase 1 in progress.
+Status: plan agreed with the owner on 2026-12-02; phase 1 done (PR #237);
+phase 2 (builder + appliance hook) built; no step released yet.
 
 ## Why
 
@@ -61,11 +62,102 @@ recorded when the release is prepared; the builder fetches exactly that digest.
    - rollback steps: pin the previous digest and recreate; if the older version
      cannot read the data, restore the backup.
    Monitoring stays a planned interruption while ClickHouse restarts.
+   Built as described in "How a step ships" below.
 3. **Releases.** One release per step (25.3, 25.8, 26.3, 26.8), each a required
    checkpoint in `scripts/release-policy.json` so no appliance skips a step.
    Each goes: canary on .221 → a lab/reference appliance → full rollout, with
    the auto-pause on failures. `docker-compose.yml`'s default tag moves to the
    new series only with the last step (fresh installs).
+
+## How a step ships (phase 2)
+
+**Path file.** Each step in `scripts/clickhouse-upgrade-path.json` has
+`series`, `tag`, `accepts` (version prefixes it upgrades from: `24.` for the
+first step, then only the previous series), `digest` (linux/amd64 manifest),
+`image_id` (config digest) and `release` (the ZenPlus version that ships it,
+`null` until prepared). To prepare a step, in its marker PR:
+
+```bash
+python3 scripts/clickhouse_image.py resolve 25.3-alpine
+```
+
+and record `digest`, `image_id` and `release` for that step. Add the release
+as a required checkpoint in `scripts/release-policy.json` (reason: ClickHouse
+step) so no appliance skips it.
+
+**Builder.** `build-release.py` calls `clickhouse_image.build_for_release`:
+for the step whose `release` is the version being built it downloads the
+image from the registry (no Docker on the build host), checks the manifest
+against `digest`, the config against `image_id`, every layer against the
+manifest and every layer's uncompressed content against the config's
+`diff_ids`, and writes `clickhouse-image/image.tar` (a deterministic
+`docker load` archive, layers kept compressed) and `target.json`. Both are in
+the signed per-file inventory. The manifest gains `clickhouse_upgrade` and two
+steps: `upgrade-clickhouse.py` after `setup-storage.sh` and before the schema
+gate, and `upgrade-clickhouse-rollback.py` first in `rollback_steps` (before
+anything that may recreate the container).
+
+**Hook** (`scripts/upgrade-clickhouse.py`, root, services already stopped):
+
+1. Nothing to do when the release carries no image, there is no
+   `zenplus-clickhouse` container (recorded `no_container`), or ClickHouse is
+   already at or above the step (re-runs are safe).
+2. Refuses, before any change, a version the step does not `accept`, an
+   appliance-local compose override, or too little room: the `backups` disk
+   needs the database size + 10 % + 1 GiB, Docker's root 3 x the archive.
+3. `BACKUP DATABASE zenplus` to `Disk('backups', 'clickhouse-upgrade/<from>-to-<series>-<time>')`
+   (budget 600 s, else cancelled, removed, refused).
+4. Checks the archive against `target.json`, `docker load`s it and checks that
+   Docker holds the signed image (config digest, or the layer list on the
+   containerd image store).
+5. Writes the override (`image: zenplus-local/clickhouse-server:<tag>-<id12>`,
+   `pull_policy: never`) and recreates only ClickHouse (wait up to 420 s).
+6. Checks `version()` is the step's series, the same tables exist, every table
+   is readable (views: `DESCRIBE`), no table lost more than 1 % of its rows
+   (TTL may expire rows meanwhile), nothing newly detached.
+7. Success: state `upgraded`, earlier pre-upgrade backups removed (this one is
+   kept), the pin hook records the new pin.
+
+A failed check **reverts**: the previous override and image on the same data,
+with the same checks against the pre-upgrade snapshot. If the previous version
+cannot read the data, the data directory is renamed to
+`/data/clickhouse.before-restore-<time>` (kept for review, never deleted), the
+previous version starts on an empty directory and the backup is `RESTORE`d
+(budget 900 s). If even that fails, the new version is started again so
+ClickHouse keeps running, and the state says `revert_failed`. The hook then
+exits non-zero, so the update rolls back.
+
+When a *later* step of the same update fails, the rollback step undoes the
+upgrade the same way, only for this update (`update_id`) and within 6 h; an
+upgrade an earlier update completed is never touched.
+
+Operators can restore the pre-upgrade backup on the previous version by hand:
+
+```bash
+sudo /opt/zenplus/scripts/upgrade-clickhouse.py --restore-backup
+```
+
+(installed with the release; any copy of the script works, since it reads
+`/var/lib/zenplus-updater/clickhouse-upgrade.json`).
+A `/data/clickhouse` that is itself a mount point is never renamed; the
+restore then stops and says so.
+
+**State and report.** `/var/lib/zenplus-updater/clickhouse-upgrade.json`
+(root, 0600) holds the status (`upgrading`, `upgraded`, `reverted`,
+`restored`, `revert_failed`, `current`, `no_container`), versions, backup
+name and the snapshot used by the checks. Check-ins report status, target,
+versions, backup and reason as `components.clickhouse.upgrade`.
+
+**Time.** The updater unit allows 1800 s for a whole update; the hook step
+has 1500 s. Backup 600 s + start 420 s + a revert 300 s leaves room for the
+rest of the update. An appliance whose backup cannot finish in 600 s is
+refused (nothing changes) and needs a separate plan.
+
+**CI.** The `clickhouse-upgrade` job runs, after the phase 1 harness,
+`scripts/dev/clickhouse-upgrade/hook_test.py` as root on an appliance-like
+layout: upgrade from the archive (no registry pull), rollback, upgrade again,
+operator backup restore, final upgrade and a no-op re-run, comparing every
+table's content hash with the original after each phase.
 
 ## Risks and open points
 
@@ -80,3 +172,11 @@ recorded when the release is prepared; the builder fetches exactly that digest.
 - **Settings and queries.** Obsolete settings in our config files, changed SQL
   behaviour (analyzer) and client compatibility are what phase 1 is for.
 - **.221** is the canary but not the last word: its storage repair is deferred.
+- **Package size and time.** A step's package grows from ~50 MB to ~230-300 MB
+  (the image is already compressed). The download runs inside the updater
+  unit's 1800 s limit together with the update: at 2 Mbit/s 230 MB takes about
+  15 minutes. Before the first step, check the portal's upload limit and decide
+  whether a normal release first raises the updater units' `TimeoutStartSec`.
+- **Backup time.** The backup budget (600 s) is a guess until the canary shows
+  real throughput; the size of each appliance's ClickHouse data is not in the
+  component report yet.

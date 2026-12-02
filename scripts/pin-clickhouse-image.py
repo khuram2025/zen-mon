@@ -8,7 +8,8 @@ hook records the running container's registry digest in a root-owned
 ``docker-compose.override.yml`` next to the release's compose file (Compose
 merges it automatically). It never pulls, recreates or restarts anything and
 never changes which image runs: it only freezes the current one. ClickHouse
-version changes are made by dedicated, reviewed upgrade releases.
+version changes are made by dedicated, reviewed upgrade releases
+(``upgrade-clickhouse.py`` pins the image they load, which has no registry digest).
 
 The override is outside the signed code tree, so OTA updates and rollbacks keep
 it. An override that this tool did not write is an appliance-local edit and is
@@ -36,6 +37,7 @@ STATE = Path(os.environ.get("ZENPLUS_CLICKHOUSE_PIN_STATE",
 CONTAINER = "zenplus-clickhouse"
 SERVICE = "clickhouse"
 REPOSITORY = "clickhouse/clickhouse-server"
+LOCAL_REPOSITORY = "zenplus-local/clickhouse-server"  # scripts/clickhouse_image.py
 MARKER = "# Managed by scripts/pin-clickhouse-image.py"
 DIGEST = re.compile(r"^(?:docker\.io/)?(?:library/)?clickhouse/clickhouse-server@sha256:[0-9a-f]{64}$")
 
@@ -59,6 +61,22 @@ def registry_digest(image):
     for ref in digests or []:
         if DIGEST.match(ref):
             return REPOSITORY + ref[ref.index("@"):]
+    return None
+
+
+def pinned_local_ref(override, image):
+    """The image a ClickHouse upgrade release loaded (no registry digest: it was
+    shipped inside the signed package), when our override pins it and it runs."""
+    if not override or not override.startswith(MARKER):
+        return None
+    for line in override.splitlines():
+        key, _, value = line.strip().partition(":")
+        if key == "image" and value.strip().startswith(LOCAL_REPOSITORY + ":"):
+            ref = value.strip()
+            try:
+                return ref if docker("image", "inspect", "--format", "{{.Id}}", ref) == image else None
+            except RuntimeError:
+                return None
     return None
 
 
@@ -118,6 +136,12 @@ def pin(from_image=None):
     image = from_image or running_image_id()
     if not image:
         return record("no_container", reason="ClickHouse container not found; nothing to pin")
+    # An image a ClickHouse upgrade release loaded from its signed package stays
+    # pinned by that local name (with pull_policy: never), even when the same
+    # image was also pulled from a registry at some point.
+    local = pinned_local_ref(previous, image)
+    if local:
+        return record("pinned", local)
     ref = registry_digest(image)
     if not ref:
         return record("unpinnable", reason="running image has no registry digest")
