@@ -12,7 +12,9 @@ CI only, as root (sudo -E): it writes /data, /etc/zenplus and /var/lib/zenplus-u
   2. the rollback step puts 24.10 back (on the same data, or from the backup);
   3. the hook upgrades again, then the operator restore (--restore-backup)
      brings back 24.10 from the pre-upgrade backup;
-  4. a final upgrade, and a re-run that changes nothing.
+  4. large data: a FREEZE snapshot instead of a backup, rollback keeps it,
+     the operator restore refuses it;
+  5. a final upgrade, and a re-run that changes nothing.
 
 After every phase the content hash of every table must equal the original.
 
@@ -52,8 +54,8 @@ def version() -> str:
     return harness.query("SELECT version()").strip()
 
 
-def hook(*args: str, expect: int = 0) -> str:
-    env = {**os.environ, "ZENPLUS_DIR": str(ZENPLUS)}
+def hook(*args: str, expect: int = 0, env_extra: dict | None = None) -> str:
+    env = {**os.environ, "ZENPLUS_DIR": str(ZENPLUS), **(env_extra or {})}
     env.pop("CLICKHOUSE_PASSWORD", None)  # the hook reads .env like on an appliance
     script = PACKAGE / "code" / "scripts" / ("upgrade-clickhouse-rollback.py" if args == ("rollback",)
                                              else "upgrade-clickhouse.py")
@@ -178,13 +180,31 @@ def main() -> int:
     assert Path(state()["set_aside"]).is_dir(), "the replaced data directory is kept"
     same_data(original, f"restored backup on {from_series}")
 
-    # 4. upgrade once more; a re-run changes nothing
-    hook()
-    assert version().startswith(first + ".")
-    out = hook()
+    # 4. large data: a FREEZE snapshot instead of a backup (threshold forced to 0)
+    large = {"ZENPLUS_CLICKHOUSE_SNAPSHOT_ABOVE_BYTES": "0"}
+    shadow = Path("/data/clickhouse/shadow")
+    out = hook(env_extra=large)
+    assert "safety copy: freeze" in out and version().startswith(first + "."), out
+    assert state()["status"] == "upgraded" and state()["backup_kind"] == "freeze" and state()["backup"] is None
+    snap = state()["snapshot_name"]
+    assert (shadow / snap).is_dir() and any((shadow / snap).rglob("checksums.txt")), "frozen parts exist"
+    assert not list((Path("/data/backups/clickhouse") / "clickhouse-upgrade").iterdir()), "earlier backups pruned"
+    same_data(original, f"upgraded to {first} with a snapshot")
+    hook("rollback")  # undo on the same data; a snapshot is never restored automatically
+    assert state()["status"] == "reverted" and version().startswith(from_series + "."), state()["status"]
+    same_data(original, f"rolled back to {from_series} (snapshot kept)")
+    assert (shadow / snap).is_dir()
+    hook("--restore-backup", expect=1)  # refused: a snapshot is restored by hand
+
+    # 5. upgrade once more (snapshot); a re-run changes nothing
+    hook(env_extra=large)
+    assert version().startswith(first + ".") and state()["status"] == "upgraded"
+    newer = state()["snapshot_name"]
+    assert [p.name for p in shadow.iterdir() if p.name.startswith("chup_")] == [newer], "earlier snapshot pruned"
+    out = hook(env_extra=large)
     assert "already at or above" in out
     same_data(original, f"final {first}")
-    print(f"PASSED: hook upgrade {from_series} -> {first}, rollback, backup restore, re-run")
+    print(f"PASSED: hook upgrade {from_series} -> {first}, rollback, backup restore, snapshot path, re-run")
     return 0
 
 
