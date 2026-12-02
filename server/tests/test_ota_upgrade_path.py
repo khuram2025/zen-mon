@@ -160,13 +160,14 @@ def test_future_releases_cannot_bypass_windows_catalog_bridge(target):
 
 
 @pytest.mark.parametrize("target", ["1.25.42", "2.0.0"])
-def test_releases_after_the_clickhouse_step_must_pass_through_it(target):
+def test_the_failed_clickhouse_release_can_never_be_a_prerequisite(target):
+    # 1.25.41 (first ClickHouse step) failed its canary and is paused; it is
+    # not a checkpoint and nothing may require it.
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
-    assert validate_policy(ROOT, target, None) == "1.25.41"
-    for minimum in ("1.24.36", "1.24.37", "1.25.40"):
-        with pytest.raises(ValueError, match="bridge floor"):
-            validate_policy(ROOT, target, minimum)
+    assert validate_policy(ROOT, target, None) == "1.24.36"
+    with pytest.raises(ValueError, match="cannot be used as a required bridge"):
+        validate_policy(ROOT, target, "1.25.41")
 
 
 def test_higher_minimum_can_require_a_catalog_dependent_release():

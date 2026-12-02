@@ -1,7 +1,10 @@
 # ClickHouse upgrade: 24.10 → 26.8 LTS
 
 Status: plan agreed with the owner on 2026-12-02; phase 1 done (PR #237);
-phase 2 (builder + appliance hook) built; no step released yet.
+phase 2 (builder + appliance hook) built (PR #240). Phase 3: 1.25.41 (25.3)
+failed its .221 canary safely on damaged data and is retired (paused, blocked
+as a prerequisite); the 25.3 step ships again as 1.25.42 with the damaged-data
+preflight, canary on a clean appliance.
 
 ## Why
 
@@ -103,7 +106,8 @@ anything that may recreate the container).
    `zenplus-clickhouse` container (recorded `no_container`), or ClickHouse is
    already at or above the step (re-runs are safe).
 2. Refuses, before any change, a version the step does not `accept`, an
-   appliance-local compose override, or too little room: the `backups` disk
+   appliance-local compose override, damaged data (see "Damaged data"), or
+   too little room: the `backups` disk
    needs the database size + 10 % + 1 GiB, Docker's root 3 x the archive.
 3. `BACKUP DATABASE zenplus` to `Disk('backups', 'clickhouse-upgrade/<from>-to-<series>-<time>')`
    (budget 600 s, else cancelled, removed, refused).
@@ -142,9 +146,20 @@ sudo /opt/zenplus/scripts/upgrade-clickhouse.py --restore-backup
 A `/data/clickhouse` that is itself a mount point is never renamed; the
 restore then stops and says so.
 
+**Damaged data.** A data part is a directory named
+`<partition>_<min>_<max>_<level>[_<mutation>]`. A table directory that holds
+a *file* (or symlink) with such a name is damaged: ClickHouse 24.x ignores it,
+25.3 refuses to load the table ("Cannot set modification time to file"). This
+is what stopped the 1.25.41 canary on .221 on 2026-12-02 (33 such entries in
+10 tables, left by .221's deferred storage damage); the hook reverted safely,
+but it now checks every MergeTree table of every database first and refuses
+with state `refused_damaged_parts` and the tables named, before the backup or
+any other change. Repairing such data is a separate, reviewed task per
+appliance; the upgrade never moves or deletes it.
+
 **State and report.** `/var/lib/zenplus-updater/clickhouse-upgrade.json`
 (root, 0600) holds the status (`upgrading`, `upgraded`, `reverted`,
-`restored`, `revert_failed`, `current`, `no_container`), versions, backup
+`restored`, `revert_failed`, `current`, `no_container`, `refused_damaged_parts`), versions, backup
 name and the snapshot used by the checks. Check-ins report status, target,
 versions, backup and reason as `components.clickhouse.upgrade`.
 
