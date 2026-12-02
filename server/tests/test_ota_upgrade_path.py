@@ -147,7 +147,7 @@ def test_release_policy_preserves_bridge_floor():
         validate_policy(ROOT, "1.24.38", "1.24.35")
 
 
-@pytest.mark.parametrize("target", ["1.24.38", "1.24.99", "1.25.0", "2.0.0"])
+@pytest.mark.parametrize("target", ["1.24.38", "1.24.99", "1.25.0", "1.25.41"])
 def test_future_releases_cannot_bypass_windows_catalog_bridge(target):
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
@@ -155,6 +155,16 @@ def test_future_releases_cannot_bypass_windows_catalog_bridge(target):
     with pytest.raises(ValueError, match="cannot be used as a required bridge"):
         validate_policy(ROOT, target, "1.24.37")
     for minimum in ("1.23.9", "1.24.29", "1.24.35"):
+        with pytest.raises(ValueError, match="bridge floor"):
+            validate_policy(ROOT, target, minimum)
+
+
+@pytest.mark.parametrize("target", ["1.25.42", "2.0.0"])
+def test_releases_after_the_clickhouse_step_must_pass_through_it(target):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from release_policy import validate_policy
+    assert validate_policy(ROOT, target, None) == "1.25.41"
+    for minimum in ("1.24.36", "1.24.37", "1.25.40"):
         with pytest.raises(ValueError, match="bridge floor"):
             validate_policy(ROOT, target, minimum)
 
