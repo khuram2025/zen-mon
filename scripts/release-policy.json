@@ -1,10 +1,14 @@
 {
   "schema_version": 1,
-  "minimum_supported_upgrade_base": "1.24.36",
+  "minimum_supported_upgrade_base": "1.25.42",
   "required_checkpoints": [
     {
       "version": "1.24.36",
       "reason": "Provisions the signed Windows agent 1.14.4 core/full EXE and MSI installer catalog that later appliance-only packages preserve."
+    },
+    {
+      "version": "1.25.42",
+      "reason": "ClickHouse 24.x -> 25.3 LTS (first step of docs/clickhouse-upgrade-plan.md; replaces the retired 1.25.41): the 25.8 step accepts only 25.3, so every appliance must install this release before anything newer."
     }
   ],
   "blocked_prerequisite_versions": [
