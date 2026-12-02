@@ -42,12 +42,17 @@ func run() error {
 	case "install-service":
 		fs := flag.NewFlagSet("install-service", flag.ExitOnError)
 		configPath := fs.String("config", installedConfigPath(), "agent config path")
+		controllerURL := fs.String("controller-url", "", "ZenPlus appliance address, for example https://zenplus.example.com")
+		controllerCA := fs.String("controller-ca-file", "", "PEM CA bundle that signed the appliance certificate (private or self-signed CA)")
 		_ = fs.Parse(os.Args[2:])
 		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		return installService(exe, *configPath)
+		return installService(exe, *configPath, installOptions{
+			ControllerURL:    *controllerURL,
+			ControllerCAFile: *controllerCA,
+		})
 	case "uninstall-service":
 		return uninstallService()
 	case "collect-now":
@@ -80,6 +85,13 @@ func run() error {
 		}
 		return fmt.Errorf("unknown command %q\nusage: %s [run|service|install-service|uninstall-service|status|collect-now|print-config|service-status|reset-enrollment|register|version]", cmd, filepath.Base(os.Args[0]))
 	}
+}
+
+// installOptions are the settings an unattended installation may pass to
+// install-service. The Windows setup program writes them itself.
+type installOptions struct {
+	ControllerURL    string
+	ControllerCAFile string
 }
 
 func installedConfigPath() string {

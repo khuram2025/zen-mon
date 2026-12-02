@@ -37,6 +37,7 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import migration_order  # noqa: E402
+import linux_agent_package  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from updater.code_inventory import write_payload_manifest  # noqa: E402
@@ -876,6 +877,7 @@ def build_package(version: str, changelog: str, severity: str,
             )
 
     # 3. Build Go binaries
+    linux_agent: dict | None = None
     if not skip_go:
         print("[3/7] Building Go poller and remote sensor ...")
         go_dir = build_dir / "go-binaries"
@@ -964,6 +966,21 @@ def build_package(version: str, changelog: str, severity: str,
         else:
             print("  ERROR: No Go sensor source found")
             sys.exit(1)
+
+        # Linux server agent: the same Go source as the Windows agent,
+        # cross-built here and carried inside the signed release like the
+        # sensor (the Windows installer is built and signed on Windows).
+        agent_version = _agent_source_version()
+        if agent_version:
+            try:
+                linux_agent = linux_agent_package.build_package(
+                    ZENPLUS_DIR / "ZenPlus_Agent", agent_version, build_dir, GO_BIN)
+            except RuntimeError as exc:
+                print(f"  ERROR: {exc}")
+                sys.exit(1)
+            print(f"  Built: {linux_agent['file_name']} ({linux_agent['file_size'] / 1024 / 1024:.1f} MB)")
+        else:
+            print("  No vendored agent source; Linux agent package not built")
     else:
         print("[3/7] Skipping Go build (--skip-go)")
 
@@ -1217,6 +1234,12 @@ def build_package(version: str, changelog: str, severity: str,
                       "source": "sensor-artifacts/bin/linux-amd64/manifest.json.sig",
                       "dest": "/opt/zenplus/artifacts/sensors/bin/linux-amd64/manifest.json.sig"})
 
+    # Published by a hook, not install_config: a version's published bytes
+    # are immutable on the appliance, so an existing file is never replaced.
+    if (build_dir / linux_agent_package.OUTPUT_DIR).is_dir():
+        steps.append({"type": "run_hook", "script": "code/scripts/ota-publish-linux-agent.py",
+                      "timeout": 60})
+
     # Restart services
     steps.append({"type": "start_services",
                    "enabled_services": ["zenplus-syslog", *ncm_enabled_units()],
@@ -1245,6 +1268,7 @@ def build_package(version: str, changelog: str, severity: str,
         "os_min": "ubuntu-22.04",
         "agent_artifacts_included": not skip_agent_artifacts,
         "agent_packages": agent_staged,
+        "linux_agent_package": linux_agent,
         "steps": steps,
         "rollback_steps": [
             # Old updater processes retain their imported restore handler.

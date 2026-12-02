@@ -310,6 +310,29 @@ def main() -> None:
                         f"Windows agent packages missing from release: {sorted(required - declared)}"
                     )
 
+        # The Linux agent is built from the appliance source and ships in
+        # appliance-only releases too, published by a hook (never replaced).
+        linux_agent = manifest.get("linux_agent_package")
+        linux_members = [name for name in members if name.startswith("linux-agent/")]
+        if linux_agent:
+            path = f"linux-agent/{linux_agent.get('file_name')}"
+            member = members.get(path)
+            if member is None:
+                raise RuntimeError(f"declared Linux agent package missing from archive: {path}")
+            if linux_members != [path]:
+                raise RuntimeError(f"unexpected Linux agent members: {linux_members}")
+            digest = hashlib.sha256(read_member(tar, path)).hexdigest()
+            if digest != linux_agent.get("sha256") or member.size != linux_agent.get("file_size"):
+                raise RuntimeError("Linux agent package metadata does not match its bytes")
+            if not any(
+                step.get("type") == "run_hook"
+                and step.get("script") == "code/scripts/ota-publish-linux-agent.py"
+                for step in manifest.get("steps", [])
+            ):
+                raise RuntimeError("Linux agent publish step is missing")
+        elif linux_members:
+            raise RuntimeError("release carries an undeclared Linux agent package")
+
         required_sources = 0
         if args.required_source_archive:
             with tarfile.open(args.required_source_archive, "r:gz") as source_tar:
@@ -338,6 +361,7 @@ def main() -> None:
         "signature": "valid",
         "signed_inventory_files": len(inventory) if inventory is not None else None,
         "sensor_signatures_verified": sensors_verified,
+        "linux_agent_package": (linux_agent or {}).get("file_name"),
         "source_commit": (manifest.get("source") or {}).get("commit"),
         "checksums_verified": verified,
         "archive_members": len(members),

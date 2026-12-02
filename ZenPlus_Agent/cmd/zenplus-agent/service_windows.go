@@ -73,7 +73,12 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 	}
 }
 
-func installService(exePath string, configPath string) error {
+func installService(exePath string, configPath string, opts installOptions) error {
+	if opts.ControllerURL != "" || opts.ControllerCAFile != "" {
+		// The setup program owns these on Windows (CONTROLLER_URL,
+		// CONTROLLER_CA_FILE); a second writer would drift from it.
+		return fmt.Errorf("use the ZenPlus Agent setup program to set the controller address on Windows")
+	}
 	if err := ensureInstallConfig(configPath); err != nil {
 		return err
 	}

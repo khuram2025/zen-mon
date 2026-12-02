@@ -3634,6 +3634,21 @@ async def fleet_bulk_action(
                     "Copy its packages to the artifact store first.",
                 )
             data.target_version = data.target_version.strip().lstrip("vV")
+        # Only the Windows agent updates itself. A Linux agent is upgraded by
+        # re-running the install command; queueing it would only fail there.
+        manual = (await db.execute(
+            text("""SELECT id, hostname FROM agents
+                    WHERE id = ANY(:ids) AND COALESCE(platform, 'windows') <> 'windows'"""),
+            {"ids": ids},
+        )).mappings().all()
+        for agent in manual:
+            skipped.append({
+                "agent_id": str(agent["id"]), "hostname": agent["hostname"],
+                "reason": "Linux agents are upgraded by re-running the install command",
+            })
+        manual_ids = {agent["id"] for agent in manual}
+        ids = [aid for aid in ids if aid not in manual_ids]
+        affected = len(ids)
         await db.execute(
             text("""UPDATE agents SET desired_version = COALESCE(:v, desired_version), updated_at = NOW()
                     WHERE id = ANY(:ids)"""),
