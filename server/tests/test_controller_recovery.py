@@ -268,3 +268,17 @@ async def test_expired_controller_deadline_pages_one_controller_incident_not_the
     async with session(w.db) as db:
         await cr.sync_incident(db, recovered, T0 + 1000)
     assert len(w.sent) == 2 and w.sent[-1]["is_recovery"]
+
+
+@pytest.mark.asyncio
+async def test_a_planned_restart_is_held_and_named_as_such(pg_db):
+    async with session(pg_db) as db:
+        planned = await cr.transition(db, token="appliance-restart", now=T0, planned=True,
+                                      planned_reason="planned restart")
+    async with session(pg_db) as db:
+        assert (await cr.load(db)).reason == "planned restart"
+        assert planned.hold_missing(None, T0 + 20, 180)
+        assert cr._reason(planned) == "planned restart"
+        # The API's start after the restart continues the same epoch (same deadline).
+        boot = await cr.transition(db, token="api-after-restart", now=T0 + 120, ready=False)
+        assert boot.deadline == planned.deadline

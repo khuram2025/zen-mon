@@ -12,6 +12,7 @@ from app.api.v1 import auth, devices, alerts, alert_rules, alert_engine, service
 from app.api.v1 import settings as settings_api
 from app.api.v1 import storage_management as storage_api
 from app.api.v1 import system_status as system_status_api
+from app.api.v1 import appliance_restart as appliance_restart_api
 from app.api.v1 import security_settings as security_api
 from app.api.v1.probe_trust import router as probe_trust_router
 from app.api.v1.host_overrides import router as host_overrides_router
@@ -166,6 +167,7 @@ def create_app() -> FastAPI:
     app.include_router(system_updates.router, prefix="/api/v1")
     app.include_router(storage_api.router, prefix="/api/v1")
     app.include_router(system_status_api.router, prefix="/api/v1")
+    app.include_router(appliance_restart_api.router, prefix="/api/v1")
     app.include_router(security_api.router, prefix="/api/v1")
     app.include_router(probe_trust_router, prefix="/api/v1")
     app.include_router(host_overrides_router, prefix="/api/v1")

@@ -17,6 +17,8 @@
 #   vacuum-journal <max-size-mb>      Shrink systemd journal on the root disk
 #   apt-clean                         Clear the apt package cache
 #   restart-app-services              Restart zenplus app services (no-block)
+#   reboot                            Restart the appliance in 5 s (refused while
+#                                     an update or the package manager is running)
 set -euo pipefail
 
 BACKUP_ROOTS=("/data/backups" "/opt/zenplus/backups")
@@ -141,6 +143,32 @@ case "${1:-}" in
         systemctl --no-block restart zenplus-poller.service zenplus-netflow-collector.service
         systemctl --no-block restart zenplus-api.service
         echo "restart requested"
+        ;;
+
+    reboot)
+        # Settings > System status > Restart appliance. Re-checked here as root:
+        # never while an update, a check-in or the package manager is running
+        # (a reboot mid-install can leave the system half-upgraded). The 5 s
+        # delay lets the API answer and its audit record commit first.
+        [[ $# -eq 1 ]] || err "reboot takes no arguments"
+        if systemctl is-active --quiet zenplus-appliance-reboot.timer; then
+            echo "busy: already-scheduled"; exit 3
+        fi
+        for unit in zenplus-updater.service zenplus-updater-checkin.service apt-daily.service apt-daily-upgrade.service unattended-upgrades-run.service; do
+            if systemctl is-active --quiet "$unit" 2>/dev/null; then
+                case "$unit" in zenplus-*) echo "busy: update" ;; *) echo "busy: package-manager" ;; esac
+                exit 3
+            fi
+        done
+        if [[ -n "$(systemctl list-units --no-legend --plain --state=activating,active 'zenplus-updater-install@*.service' 2>/dev/null)" ]]; then
+            echo "busy: update"; exit 3
+        fi
+        if command -v fuser >/dev/null 2>&1 && fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1; then
+            echo "busy: package-manager"; exit 3
+        fi
+        systemd-run --quiet --unit=zenplus-appliance-reboot --on-active=5 \
+            --description="ZenPlus: appliance restart requested from the dashboard" /bin/systemctl reboot
+        echo "reboot scheduled"
         ;;
 
     *)

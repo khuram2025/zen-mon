@@ -26,6 +26,7 @@ import {
   type ServiceRow, type SystemHistory, type SystemStatus, type Tone,
 } from './healthMath'
 import { useSystemHistory, useSystemStatus } from './useSystemStatus'
+import { RestartCard } from './RestartCard'
 
 const HealthHistoryChart = lazy(() => import('./HealthHistoryChart'))
 
@@ -79,6 +80,7 @@ export function HealthSection({ onNavigate }: { onNavigate: (section: StorageTar
             <DataStores status={status} onNavigate={onNavigate} />
             <Software status={status} />
           </div>
+          <RestartCard />
         </>
       )}
     </div>
