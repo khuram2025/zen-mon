@@ -182,9 +182,11 @@ def test_future_promotion_cannot_bypass_catalog_floor(guard, minimum, version):
         guard.module.validate_rollout_path(target, {})
 
 
-@pytest.mark.parametrize("problem", ["missing", "unpublished", "expired", "tampered", "paused", "partial", "wrong_group"])
-def test_catalog_bridge_must_be_available_valid_and_cover_the_audience(guard, problem):
-    target = guard.build(chain=CATALOG_CHAIN, old_age_days=31 if problem == "expired" else 0)
+@pytest.mark.parametrize("bridge_age", [0, 31])
+@pytest.mark.parametrize("problem", ["missing", "unpublished", "tampered", "paused", "partial", "wrong_group"])
+def test_catalog_bridge_must_be_available_valid_and_cover_the_audience(guard, problem, bridge_age):
+    # An expired bridge is still verified in full; only its age stops counting on promotion.
+    target = guard.build(chain=CATALOG_CHAIN, old_age_days=bridge_age)
     bridge = guard.releases[0]
     if problem == "missing":
         guard.releases.remove(bridge)
@@ -209,4 +211,46 @@ def test_higher_minimum_cannot_route_through_legacy_37_and_skip_catalog_bridge(g
     target = guard.build(chain=[("1.24.36", "1.23.9"), ("1.24.37", "1.23.9"),
                                ("1.24.39", "1.24.37")])
     with pytest.raises(ValueError, match="path bypasses catalog bridge 1.24.36"):
+        guard.module.validate_rollout_path(target, {})
+
+
+def test_an_expired_catalog_bridge_no_longer_blocks_promoting_a_fresh_release(guard):
+    # 2026-12-02: 1.24.36 (signed 2026-11-01) left the 30-day window and the portal refused every rollout.
+    target = guard.build(chain=CATALOG_CHAIN, old_age_days=31)
+    assert guard.module.validate_rollout_path(target, {}) == ["1.24.36", "1.24.38"]
+    target = guard.build(chain=[*CATALOG_CHAIN, ("1.25.0", "1.24.38")], old_age_days=45)
+    assert guard.module.validate_rollout_path(target, {}) == ["1.24.36", "1.24.38", "1.25.0"]
+
+
+def test_the_promoted_release_itself_still_has_to_be_fresh_with_an_expired_bridge(guard):
+    target = guard.build(chain=CATALOG_CHAIN, old_age_days=31, target_age_days=31)
+    with pytest.raises(ValueError, match="1.24.38 is outside the default manifest age window"):
+        guard.module.validate_rollout_path(target, {})
+
+
+def test_the_daily_route_check_from_an_old_install_still_reports_the_expired_bridge(guard):
+    # check_required_bridges judges the route a returning 1.24.29 appliance installs: the bridge is on it.
+    target = guard.build(chain=CATALOG_CHAIN, old_age_days=31)
+    with pytest.raises(ValueError, match="1.24.36 is outside the default manifest age window"):
+        guard.module.validate_rollout_path(target, {}, installed="1.24.29", valid_for_days=7)
+    target = guard.build(chain=CATALOG_CHAIN, old_age_days=25)
+    with pytest.raises(ValueError, match="Signed release 1.24.36 expires on"):
+        guard.module.validate_rollout_path(target, {}, installed="1.24.29", valid_for_days=7)
+    # Promotion of the same release is not held by the bridge's coming expiry.
+    assert guard.module.validate_rollout_path(target, {}, valid_for_days=7) == ["1.24.36", "1.24.38"]
+
+
+def test_full_chain_mode_still_refuses_an_expired_catalog_bridge(guard):
+    target = guard.build(chain=[*CHAIN[:3], *CATALOG_CHAIN], old_age_days=31)
+    guard.settings.ZENPLUS_OTA_VALIDATE_FULL_CHAIN = True
+    try:
+        with pytest.raises(ValueError, match="age window"):
+            guard.module.validate_rollout_path(target, {})
+    finally:
+        del guard.settings.ZENPLUS_OTA_VALIDATE_FULL_CHAIN
+
+
+def test_a_future_dated_bridge_is_still_refused(guard):
+    target = guard.build(chain=CATALOG_CHAIN, old_age_days=-3)
+    with pytest.raises(ValueError, match="1.24.36 is outside the default manifest age window"):
         guard.module.validate_rollout_path(target, {})

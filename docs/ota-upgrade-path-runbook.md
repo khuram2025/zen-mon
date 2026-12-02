@@ -152,6 +152,23 @@ blocks promotion as well as appliance selection. Keep the deployed portal guard
 synchronized with this source; increasing a future bridge floor requires review
 of both the builder policy and portal guard.
 
+**Bridge age on promotion (changed 2026-12-02).** The 30-day manifest age
+window, which appliances enforce on every manifest they install, is applied
+only to the steps the judged appliances install: on promotion, the steps above
+the release's signed minimum and the release itself; for a route from an
+installed version (`installed=`, as `check_required_bridges` checks from
+1.24.29), the steps above that version. The 1.24.36 catalog bridge is still
+planned and verified in full on promotion (hash, signature, signed fields,
+publication, active 100 % rollout, audience coverage, and the rule that no
+release may require less than 1.24.36 or route around it); its age alone no
+longer refuses the rollout. Before this change every rollout failed from
+2026-12-01 17:52 UTC, 30 days after 1.24.36 was signed. An appliance below
+1.24.36 cannot install the expired bridge (its updater refuses manifests older
+than 30 days), so `check_required_bridges` keeps failing for the 1.24.29 route
+until a freshly signed replacement bridge is published; that is expected and
+is the signal to publish one if such appliances must return.
+`ZENPLUS_OTA_VALIDATE_FULL_CHAIN = True` still applies the window to every step.
+
 - Appliances below the floor are unsupported for direct updates. Take them to the floor first. The owner confirmed on 2026-10-10 that no appliance is below 1.23.9.
 - Every step the guard does plan is still fully verified, including the bridge checks (active rollout, 100%, group coverage) if a release ever names a minimum above the planning start.
 - Setting `ZENPLUS_OTA_VALIDATE_FULL_CHAIN = True` in the Django settings restores the previous behaviour (whole chain from `0.0.0`).
