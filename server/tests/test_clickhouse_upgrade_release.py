@@ -387,3 +387,48 @@ def test_damaged_data_is_refused_before_the_backup():
     source = HOOK.read_text()
     upgrade = source[source.index("def upgrade()"):]
     assert upgrade.index("damaged_parts()") < upgrade.index("before = snapshot()") < upgrade.index("backup(name)")
+
+
+def test_backup_and_restore_run_without_the_server_side_time_limit(monkeypatch):
+    # 1.25.42 sent max_execution_time=120 with BACKUP ... ASYNC; the backup
+    # inherited it and ClickHouse cancelled it after 120 s on oly-scan-app-ub.
+    hook = load("upgrade_clickhouse", HOOK)
+    urls = []
+
+    def urlopen(request, timeout):
+        urls.append(request.full_url)
+        return io.BytesIO(b"op-1\tCREATING_BACKUP\n")
+
+    monkeypatch.setattr(hook.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(hook, "wait_operation", lambda *a: None)
+    hook.query("SELECT 1")
+    hook.backup("clickhouse-upgrade/x")
+    assert urls[0].endswith("?max_execution_time=120")
+    assert urls[1].endswith("?max_execution_time=0")
+    source = HOOK.read_text()
+    assert "RESTORE DATABASE {DATABASE} FROM Disk('backups', '{name}') ASYNC\", max_execution_time=0" in source
+
+
+def test_freeze_snapshots_every_mergetree_table_without_a_time_limit(monkeypatch):
+    hook = load("upgrade_clickhouse", HOOK)
+    sent = []
+    monkeypatch.setattr(hook, "rows", lambda sql, **kw: [["ping_metrics"], [".inner_id.1234"]])
+    monkeypatch.setattr(hook, "query", lambda sql, **kw: sent.append((sql, kw)) or "")
+    assert hook.freeze("chup_x") == 2
+    assert sent == [("ALTER TABLE zenplus.`ping_metrics` FREEZE WITH NAME 'chup_x'", {"timeout": 900, "max_execution_time": 0}),
+                    ("ALTER TABLE zenplus.`.inner_id.1234` FREEZE WITH NAME 'chup_x'", {"timeout": 900, "max_execution_time": 0})]
+
+
+def test_a_freeze_snapshot_is_never_restored_automatically():
+    hook = load("upgrade_clickhouse", HOOK)
+    with pytest.raises(hook.UpgradeError, match="FREEZE snapshot .shadow/chup_x., not a backup"):
+        hook.restore_backup({"backup_kind": "freeze", "snapshot_name": "chup_x"})
+
+
+def test_large_data_gets_a_snapshot_small_data_a_backup():
+    hook = load("upgrade_clickhouse", HOOK)
+    assert hook.SNAPSHOT_ABOVE_BYTES == 20 * (1 << 30)
+    source = HOOK.read_text()
+    assert 'kind = "freeze" if before["bytes"] > SNAPSHOT_ABOVE_BYTES else "backup"' in source
+    upgrade = source[source.index("def upgrade()"):]
+    assert upgrade.index("damaged_parts()") < upgrade.index("freeze(snapshot_name)") < upgrade.index("load_image(target)")

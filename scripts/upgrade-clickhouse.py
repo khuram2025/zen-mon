@@ -63,6 +63,10 @@ RESTORE_BUDGET_S = int(os.environ.get("ZENPLUS_CLICKHOUSE_RESTORE_BUDGET_S", "90
 START_WAIT_S = 420
 REVERT_WAIT_S = 300
 ROLLBACK_WINDOW_S = 6 * 3600
+# Above this much data a full copy cannot finish inside the update window, so the
+# safety copy is a FREEZE snapshot (hard links: instant, no extra space at first).
+SNAPSHOT_ABOVE_BYTES = int(os.environ.get("ZENPLUS_CLICKHOUSE_SNAPSHOT_ABOVE_BYTES", str(20 * (1 << 30))))
+SNAPSHOT_PREFIX = "chup_"
 ROW_ALLOWANCE = 0.01  # TTL may drop expired rows while the server restarts
 GIB = 1 << 30
 
@@ -90,9 +94,13 @@ def _password() -> str:
     return ""
 
 
-def query(sql: str, *, timeout: int = 120) -> str:
+def query(sql: str, *, timeout: int = 120, max_execution_time: int | None = None) -> str:
+    """``max_execution_time`` is the server-side limit (default: ``timeout``).
+    An ASYNC BACKUP/RESTORE inherits it, so those pass 0 (no limit) and are
+    bounded by wait_operation's own budget instead."""
+    limit = timeout if max_execution_time is None else max_execution_time
     request = urllib.request.Request(
-        HTTP + f"?max_execution_time={timeout}", data=sql.encode(), method="POST",
+        HTTP + f"?max_execution_time={limit}", data=sql.encode(), method="POST",
         headers={"X-ClickHouse-User": os.environ.get("CLICKHOUSE_USER", "default"),
                  "X-ClickHouse-Key": _password(), "X-ClickHouse-Format": "TSVRaw"})
     try:
@@ -105,8 +113,8 @@ def query(sql: str, *, timeout: int = 120) -> str:
         raise UpgradeError(f"ClickHouse is not reachable: {exc}") from None
 
 
-def rows(sql: str) -> list[list[str]]:
-    return [line.split("\t") for line in query(sql).splitlines() if line]
+def rows(sql: str, **kwargs) -> list[list[str]]:
+    return [line.split("\t") for line in query(sql, **kwargs).splitlines() if line]
 
 
 def server_version() -> str:
@@ -328,7 +336,9 @@ def wait_operation(op_id: str, done: str, budget_s: int, what: str) -> None:
 
 
 def backup(name: str) -> None:
-    found = rows(f"BACKUP DATABASE {DATABASE} TO Disk('backups', '{name}') ASYNC")
+    # No server-side limit: the 1.25.42 hook passed 120 s, which the async
+    # backup inherited and which cancelled it on a large appliance.
+    found = rows(f"BACKUP DATABASE {DATABASE} TO Disk('backups', '{name}') ASYNC", max_execution_time=0)
     if not found:
         raise UpgradeError("ClickHouse did not start the backup")
     wait_operation(found[0][0], "BACKUP_CREATED", BACKUP_BUDGET_S, "backup")
@@ -350,8 +360,40 @@ def prune_backups(backups_dir: Path, keep: str) -> None:
             log(f"removed the earlier pre-upgrade backup {entry.name}")
 
 
+def shadow_dir() -> Path:
+    return mount_source(CONTAINER_ROOT.rstrip("/")) / "shadow"
+
+
+def freeze(name: str) -> int:
+    """FREEZE every MergeTree table of the database under shadow/<name>: hard
+    links to the current (immutable) parts, kept while the new version merges."""
+    tables = rows(f"SELECT name FROM system.tables WHERE database = '{DATABASE}' "
+                  "AND engine LIKE '%MergeTree%' AND NOT is_temporary")
+    for (table,) in tables:
+        query(f"ALTER TABLE {DATABASE}.`{table}` FREEZE WITH NAME '{name}'", timeout=900, max_execution_time=0)
+    return len(tables)
+
+
+def remove_snapshot(name: str) -> None:
+    if name.startswith(SNAPSHOT_PREFIX) and "/" not in name:
+        shutil.rmtree(shadow_dir() / name, ignore_errors=True)
+
+
+def prune_snapshots(keep: str | None) -> None:
+    root = shadow_dir()
+    if not root.is_dir():
+        return
+    for entry in root.iterdir():
+        if entry.name.startswith(SNAPSHOT_PREFIX) and entry.name != keep:
+            shutil.rmtree(entry, ignore_errors=True)
+            log(f"removed the earlier pre-upgrade snapshot {entry.name}")
+
+
 def restore_backup(state: dict) -> dict:
     """Previous image on an empty data directory, then RESTORE the backup."""
+    if state.get("backup_kind") == "freeze":
+        raise UpgradeError(f"this upgrade kept a FREEZE snapshot (shadow/{state.get('snapshot_name')}), "
+                           "not a backup; restore it by hand (docs/clickhouse-upgrade-plan.md, 'Large data')")
     name = state.get("backup")
     if not name:
         raise UpgradeError("no pre-upgrade backup is recorded")
@@ -379,7 +421,7 @@ def restore_backup(state: dict) -> dict:
     recreate()
     wait_healthy(REVERT_WAIT_S)
     query(f"DROP DATABASE IF EXISTS {DATABASE} SYNC")
-    found = rows(f"RESTORE DATABASE {DATABASE} FROM Disk('backups', '{name}') ASYNC")
+    found = rows(f"RESTORE DATABASE {DATABASE} FROM Disk('backups', '{name}') ASYNC", max_execution_time=0)
     if not found:
         raise UpgradeError("ClickHouse did not start the restore")
     wait_operation(found[0][0], "RESTORED", RESTORE_BUDGET_S, "restore")
@@ -400,6 +442,8 @@ def revert(state: dict, reason: str) -> dict:
         return save_state(state, status="reverted", reason=reason[:300], version=version)
     except UpgradeError as exc:
         log(f"the previous version cannot serve the data ({exc}); restoring the backup")
+        if state.get("backup_kind") == "freeze":
+            log(f"no automatic restore for a FREEZE snapshot; shadow/{state.get('snapshot_name')} is kept")
     try:
         return restore_backup({**state, "reason": reason[:300]})
     except (UpgradeError, OSError, subprocess.SubprocessError) as exc:
@@ -472,30 +516,50 @@ def upgrade() -> int:
             "load such tables. Nothing was changed; repair the data directory first "
             "(docs/clickhouse-upgrade-plan.md, 'Damaged data').")
 
-    # Preflight: room for the backup and the image.
+    # Preflight: room for the safety copy and the image. Small data gets a full
+    # BACKUP (restorable automatically); large data a FREEZE snapshot, because
+    # copying it cannot finish inside the update window.
     before = snapshot()
     backups_dir = mount_source("/backups")
-    backup_free = shutil.disk_usage(backups_dir).free
-    backup_needed = int(before["bytes"] * 1.1) + GIB
-    if backup_free < backup_needed:
-        raise UpgradeError(f"not enough free space for the pre-upgrade backup "
-                           f"({backup_free // GIB} GiB free, {backup_needed // GIB + 1} GiB needed)")
+    kind = "freeze" if before["bytes"] > SNAPSHOT_ABOVE_BYTES else "backup"
+    if kind == "backup":
+        copy_dir, copy_needed = backups_dir, int(before["bytes"] * 1.1) + GIB
+    else:
+        # Frozen parts stay on disk while the new version merges and expires
+        # data, so keep headroom on the data disk.
+        copy_dir, copy_needed = mount_source(CONTAINER_ROOT.rstrip("/")), int(before["bytes"] * 0.2) + 2 * GIB
+    copy_free = shutil.disk_usage(copy_dir).free
+    if copy_free < copy_needed:
+        raise UpgradeError(f"not enough free space for the pre-upgrade {kind} "
+                           f"({copy_free // GIB} GiB free, {copy_needed // GIB + 1} GiB needed)")
     docker_root = Path(run(["docker", "info", "--format", "{{.DockerRootDir}}"]))
     image_needed = target["archive_size"] * 3 + GIB
     if shutil.disk_usage(docker_root).free < image_needed:
         raise UpgradeError(f"not enough free space in {docker_root} for the image "
                            f"({image_needed // GIB + 1} GiB needed)")
     log(f"upgrading ClickHouse {running} -> {series}: {len(before['tables'])} tables, "
-        f"{before['bytes'] / GIB:.1f} GiB")
+        f"{before['bytes'] / GIB:.1f} GiB; safety copy: {kind}")
 
-    name = f"{BACKUP_PREFIX}/{running}-to-{series}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    stamp = f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     started = time.monotonic()
-    try:
-        backup(name)
-    except UpgradeError:
-        remove_backup(backups_dir, name)
-        raise
-    log(f"backup {name} created in {time.monotonic() - started:.0f} s")
+    name, snapshot_name = None, None
+    if kind == "backup":
+        name = f"{BACKUP_PREFIX}/{running}-to-{series}-{stamp}"
+        try:
+            backup(name)
+        except UpgradeError:
+            remove_backup(backups_dir, name)
+            raise
+        log(f"backup {name} created in {time.monotonic() - started:.0f} s")
+    else:
+        snapshot_name = f"{SNAPSHOT_PREFIX}{running.replace('.', '_')}_to_{series.replace('.', '_')}_{stamp}"
+        try:
+            frozen = freeze(snapshot_name)
+        except UpgradeError:
+            remove_snapshot(snapshot_name)
+            raise
+        log(f"snapshot shadow/{snapshot_name}: {frozen} tables frozen in {time.monotonic() - started:.0f} s "
+            f"({before['bytes'] / GIB:.1f} GiB, hard links)")
 
     image_id = load_image(target)
     log(f"loaded {target['local_ref']} ({image_id[:19]})")
@@ -504,8 +568,8 @@ def upgrade() -> int:
     state = save_state({}, status="upgrading", update_id=update_id(), target=series,
                        from_version=running, from_image=container_image_id(),
                        previous_override=previous, new_override=new_override,
-                       backup=name, backups_dir=str(backups_dir), snapshot=before,
-                       started_at=now())
+                       backup_kind=kind, backup=name, snapshot_name=snapshot_name,
+                       backups_dir=str(backups_dir), snapshot=before, started_at=now())
     write_root_file(override, new_override)
     try:
         recreate()
@@ -519,10 +583,12 @@ def upgrade() -> int:
 
     save_state(state, status="upgraded", version=version, upgraded_at=now())
     prune_backups(backups_dir, keep=name)
+    prune_snapshots(keep=snapshot_name)
     pin = Path(__file__).with_name("pin-clickhouse-image.py")
     if pin.exists():  # records the new pin for the check-in report
         subprocess.run([sys.executable, "-I", str(pin)], capture_output=True, timeout=120)
-    log(f"ClickHouse {running} -> {version}; pre-upgrade backup kept as {name}")
+    kept = f"backup {name}" if name else f"snapshot shadow/{snapshot_name}"
+    log(f"ClickHouse {running} -> {version}; pre-upgrade {kept} kept")
     return 0
 
 

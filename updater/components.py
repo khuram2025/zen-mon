@@ -168,7 +168,8 @@ def clickhouse_upgrade() -> dict | None:
     except FileNotFoundError:
         return None
     return {key: record.get(key) for key in
-            ("status", "target", "from_version", "version", "backup", "updated_at", "reason")}
+            ("status", "target", "from_version", "version", "backup_kind", "backup", "snapshot_name",
+             "updated_at", "reason")}
 
 
 def docker_engine() -> str | None:
