@@ -1,0 +1,53 @@
+# Linux server agent
+
+Servers › All Servers › **Download agent** has a Windows and a Linux tab. The
+Linux tab gives one command that installs the agent from this appliance:
+
+```bash
+curl -fsSL 'https://<appliance>/api/v1/agents/install.sh' | sudo env ZENPLUS_CONTROLLER_URL='https://<appliance>' bash
+```
+
+Like Windows, only the appliance address goes to the host: no enrollment
+token, site or key. The host registers as **Pending authorization** in Agent
+Fleet and receives its credential when an operator authorizes it.
+
+## What it monitors
+
+CPU, memory, disks, disk I/O, network, processes and systemd services (shown
+in Inventory › Services). Event logs and APM are Windows only. Packages are
+built for 64-bit x86 (amd64) hosts with systemd.
+
+## Build and delivery
+
+- The package is `zenplus-agent-<AgentVersion>.tar.gz` (the `zenplus-agent`
+  binary and a README). `scripts/linux_agent_package.py` cross-builds it
+  statically (`CGO_ENABLED=0`) from `ZenPlus_Agent` with fixed archive metadata,
+  so the same source and Go version give the same bytes.
+- `scripts/build-release.py` builds it with the Go binaries of every appliance
+  release (including appliance-only releases) and records it as
+  `linux_agent_package` in the signed manifest; `scripts/verify-ota-release.py`
+  checks it against its bytes.
+- On the appliance the hook `scripts/ota-publish-linux-agent.py` copies it to
+  `/opt/zenplus/artifacts/agents/linux/`. A file already published under that
+  name is **never replaced**: the appliance quarantines a package whose bytes
+  change under a published version. Bump `AgentVersion` in
+  `ZenPlus_Agent/internal/model/model.go` to ship changed agent code.
+
+## Installation on the host
+
+`/api/v1/agents/install.sh` reads the manifest, downloads that exact version,
+checks its SHA-256, puts the binary in `/opt/zenplus-agent` (by rename, so a
+running agent keeps its file until restart) and runs
+`zenplus-agent install-service --controller-url …`, which writes
+`/etc/zenplus-agent/agent.yaml` (0600), creates `/var/lib/zenplus-agent`,
+installs the `zenplus-agent` systemd unit and restarts it.
+
+- **Private or self-signed appliance certificate**: copy the CA (for a
+  self-signed appliance, its own certificate) to the host in PEM form and add
+  `ZENPLUS_CONTROLLER_CA_FILE=<path>` (the dialog's switch adds it and
+  `curl --cacert`). The CA is copied to `/etc/zenplus-agent/controller-ca.pem`.
+  TLS verification is never turned off.
+- **Upgrade**: run the same command again. The configuration and the agent's
+  identity are kept. Agent Fleet's *Upgrade* skips Linux agents (they do not
+  update themselves yet) and says so.
+- **Remove**: `sudo /opt/zenplus-agent/zenplus-agent uninstall-service`.

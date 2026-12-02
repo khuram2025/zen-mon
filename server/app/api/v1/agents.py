@@ -1758,71 +1758,91 @@ async def install_ps1():
 
 
 _INSTALL_SH = r'''#!/usr/bin/env bash
-# ZenPlus agent installer (Linux).
-# Required env: ZENPLUS_CONTROLLER_URL, ZENPLUS_ENROLLMENT_TOKEN
-# Optional env: ZENPLUS_AGENT_TAGS (comma-separated), ZENPLUS_ARCH (default amd64)
+# ZenPlus agent installer (Linux, systemd).
+# Downloads the newest published Linux agent from this appliance, checks it
+# against the appliance manifest, installs it under /opt/zenplus-agent and
+# registers the zenplus-agent service. No enrollment token or key is placed
+# on the host: it registers as Pending authorization in Agent Fleet and gets
+# its credential only after an operator approves it. Re-running upgrades in
+# place and keeps the agent's identity.
+#
+# Required env: ZENPLUS_CONTROLLER_URL   e.g. https://zenplus.example.com
+# Optional env: ZENPLUS_CONTROLLER_CA_FILE  PEM CA that signed the appliance
+#               certificate (private or self-signed); TLS stays verified
+#               ZENPLUS_ARCH  (default amd64)
 set -euo pipefail
 
 CTRL="${ZENPLUS_CONTROLLER_URL:?ZENPLUS_CONTROLLER_URL is required}"
-TOKEN="${ZENPLUS_ENROLLMENT_TOKEN:?ZENPLUS_ENROLLMENT_TOKEN is required}"
-ARCH="${ZENPLUS_ARCH:-amd64}"
 CTRL="${CTRL%/}"
+CA="${ZENPLUS_CONTROLLER_CA_FILE:-}"
+ARCH="${ZENPLUS_ARCH:-amd64}"
+PREFIX="${ZENPLUS_AGENT_PREFIX:-/opt/zenplus-agent}"
+CONFIG="${ZENPLUS_AGENT_CONFIG:-/etc/zenplus-agent/agent.yaml}"
 
-if [ "$(id -u)" -ne 0 ]; then
-    echo "[zenplus] must run as root (use sudo)" >&2; exit 1
+say() { echo "[zenplus] $*"; }
+die() { echo "[zenplus] $*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "must run as root (use sudo)"
+command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] \
+    || die "systemd is required"
+for tool in curl sha256sum tar; do
+    command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+done
+if [ "$ARCH" = amd64 ] && [ "$(uname -m)" != x86_64 ]; then
+    die "this host is $(uname -m); only x86_64 (amd64) packages are published"
+fi
+if [ -n "${ZENPLUS_ENROLLMENT_TOKEN:-}" ]; then
+    say "enrollment tokens are no longer used; the host registers as Pending authorization"
 fi
 
-echo "[zenplus] fetching package manifest ..."
-MANIFEST=$(curl -fsSL "$CTRL/api/v1/agents/packages/manifest?platform=linux&channel=stable&arch=$ARCH")
-VERSION=$(printf '%s' "$MANIFEST" | python3 -c 'import sys,json;print(json.load(sys.stdin)["latest_version"])')
-SHA=$(printf '%s' "$MANIFEST" | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha256"].lower())')
-echo "[zenplus] latest agent version: $VERSION"
+CURL=(curl -fsSL --proto '=https,http' --retry 3)
+if [ -n "$CA" ]; then
+    [ -r "$CA" ] || die "controller CA file $CA is not readable"
+    CURL+=(--cacert "$CA")
+fi
+
+say "fetching package manifest from $CTRL ..."
+MANIFEST=$("${CURL[@]}" "$CTRL/api/v1/agents/packages/manifest?platform=linux&channel=stable&arch=$ARCH") \
+    || die "no Linux agent package is published on $CTRL"
+field() { printf '%s' "$MANIFEST" | sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p"; }
+VERSION=$(field latest_version)
+SHA=$(field sha256 | tr 'A-F' 'a-f')
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "unexpected package version in manifest"
+[[ "$SHA" =~ ^[0-9a-f]{64}$ ]] || die "unexpected package checksum in manifest"
+say "agent version $VERSION"
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 PKG="$TMP/zenplus-agent.tar.gz"
-curl -fsSL "$CTRL/api/v1/agents/packages/linux/latest?arch=$ARCH" -o "$PKG"
-echo "$SHA  $PKG" | sha256sum -c - >/dev/null || {
-    echo "[zenplus] SHA-256 mismatch - aborting" >&2; exit 1; }
-echo "[zenplus] checksum OK"
+"${CURL[@]}" "$CTRL/api/v1/agents/packages/linux/versions/$VERSION?arch=$ARCH" -o "$PKG"
+echo "$SHA  $PKG" | sha256sum -c --status - || die "SHA-256 mismatch - aborting"
+say "checksum OK"
 
-install -d /opt/zenplus-agent /etc/zenplus-agent
-tar -xzf "$PKG" -C /opt/zenplus-agent
-chmod 0755 /opt/zenplus-agent/zenplus-agent
+mkdir -p "$TMP/x"
+tar -xzf "$PKG" -C "$TMP/x" --no-same-owner zenplus-agent README.txt
+[ -f "$TMP/x/zenplus-agent" ] || die "package has no zenplus-agent binary"
+install -d -m 0755 "$PREFIX"
+# Replace the binary by rename: a running agent keeps its old inode until
+# install-service restarts it.
+install -m 0755 "$TMP/x/zenplus-agent" "$PREFIX/zenplus-agent.new"
+install -m 0644 "$TMP/x/README.txt" "$PREFIX/README.txt"
+mv -f "$PREFIX/zenplus-agent.new" "$PREFIX/zenplus-agent"
 
-cat > /etc/zenplus-agent/agent.env <<EOF
-ZENPLUS_CONTROLLER_URL=$CTRL
-ZENPLUS_ENROLLMENT_TOKEN=$TOKEN
-ZENPLUS_AGENT_TAGS=${ZENPLUS_AGENT_TAGS:-}
-EOF
-chmod 0600 /etc/zenplus-agent/agent.env
+# Earlier versions of this script wrote an environment file, holding an
+# enrollment token, that the agent never read.
+rm -f "$(dirname "$CONFIG")/agent.env"
 
-cat > /etc/systemd/system/zenplus-agent.service <<'EOF'
-[Unit]
-Description=ZenPlus Server Monitoring Agent
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-EnvironmentFile=/etc/zenplus-agent/agent.env
-ExecStart=/opt/zenplus-agent/zenplus-agent
-Restart=always
-RestartSec=10
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl daemon-reload
-systemctl enable --now zenplus-agent.service
-echo "[zenplus] installed and started. The agent enrolls itself and appears in the dashboard within a minute."
+ARGS=(install-service --config "$CONFIG" --controller-url "$CTRL")
+[ -n "$CA" ] && ARGS+=(--controller-ca-file "$CA")
+"$PREFIX/zenplus-agent" "${ARGS[@]}"
+say "installed $VERSION. The host appears in Agent Fleet as Pending authorization;"
+say "authorize it there to start monitoring. Service: systemctl status zenplus-agent"
 '''
 
 
 @router.get("/install.sh")
 async def install_sh():
-    """Linux installer script (download + verify + systemd service)."""
+    """Linux installer script (download + verify + systemd service, no token)."""
     return PlainTextResponse(_INSTALL_SH, media_type="text/plain; charset=utf-8")
 
 

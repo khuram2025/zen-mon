@@ -94,6 +94,7 @@ jobs:
       - run: node scripts/test-rule-overrides-ui.mjs
       - run: node scripts/test-discovery-rules.mjs
       - run: node scripts/test-service-check-connections.mjs
+      - run: node scripts/test-download-agent-dialog.mjs
       - run: npm run test:alert-wizard
       - run: npm run test:list-ordering
       - run: npm run test:baseline-details
@@ -154,5 +155,8 @@ jobs:
       # shutdown evidence); the tray app and installer are Windows-only.
       - if: runner.os == 'Linux'
         run: go vet ./cmd/zenplus-agent ./internal/... && go build ./cmd/zenplus-agent
+      # install-service on Linux (controller address, private CA, upgrades).
+      - if: runner.os == 'Linux'
+        run: go test ./cmd/zenplus-agent
       # Installer creation/publication remains exclusively in the signing-gated
       # Windows agent release workflow. This job publishes no agent artifacts.
