@@ -1524,6 +1524,57 @@ def verify_release_package(
     subprocess.run(verify_args, check=True)
 
 
+# Cloudflare in front of the portal refuses request bodies over 100 MB (413),
+# so bigger packages (a ClickHouse image release is ~220 MB) go through the
+# portal's chunked upload (integrations/zentryc_ota/release_upload.py).
+CHUNKED_UPLOAD_THRESHOLD = 90 * 1024 * 1024
+CHUNK_ATTEMPTS = 4
+COMPLETE_FIELDS = ("version", "changelog", "severity", "min_version")
+
+
+def _upload_chunked(client, headers: dict, zup_path: Path, pkg_hash: str, release_fields: dict):
+    """Start an upload session, send every chunk (retrying transient failures)
+    and complete it; returns the complete response (create_release's shape)."""
+    import time
+    base = f"{SERVER_URL}/api/v1/admin/releases/uploads"
+    size = zup_path.stat().st_size
+    resp = client.post(base, headers=headers,
+                       json={"file_name": zup_path.name, "size": size, "sha256": pkg_hash})
+    if resp.status_code != 201:
+        print(f"  ERROR: Could not start the chunked upload: {resp.status_code} {resp.text[:300]}")
+        sys.exit(1)
+    session = resp.json()
+    upload_id, chunk_size, chunks = session["upload_id"], int(session["chunk_size"]), int(session["chunks"])
+    if chunks != -(-size // chunk_size):
+        print("  ERROR: The portal's chunk plan does not match the package size.")
+        sys.exit(1)
+    print(f"  Uploading package in {chunks} chunks of {chunk_size // 1024 // 1024} MB ...")
+    with open(zup_path, "rb") as stream:
+        for index in range(chunks):
+            stream.seek(index * chunk_size)
+            data = stream.read(chunk_size)
+            chunk_headers = {**headers, "Content-Type": "application/octet-stream",
+                             "X-Chunk-SHA256": hashlib.sha256(data).hexdigest()}
+            for attempt in range(1, CHUNK_ATTEMPTS + 1):
+                try:
+                    resp = client.put(f"{base}/{upload_id}/chunks/{index}", headers=chunk_headers, content=data)
+                except Exception as exc:  # network error: retryable
+                    resp, error, retryable = None, str(exc), True
+                else:
+                    if resp.status_code == 200:
+                        break
+                    error = f"{resp.status_code} {resp.text[:300]}"
+                    retryable = resp.status_code >= 500 or resp.status_code in (408, 429)
+                if not retryable or attempt == CHUNK_ATTEMPTS:
+                    print(f"  ERROR: Chunk {index + 1}/{chunks} failed: {error}")
+                    sys.exit(1)
+                time.sleep(5 * attempt)
+            print(f"    chunk {index + 1}/{chunks} ({len(data) / 1024 / 1024:.1f} MB) accepted")
+    print("  Completing the upload (the portal checks size, SHA-256 and the package) ...")
+    return client.post(f"{base}/{upload_id}/complete", headers=headers,
+                       json={key: release_fields[key] for key in COMPLETE_FIELDS if key in release_fields})
+
+
 def publish_package(zup_path: Path, version: str, changelog: str,
                     severity: str, min_version: str | None,
                     appliance_only: bool = False) -> None:
@@ -1594,15 +1645,18 @@ def publish_package(zup_path: Path, version: str, changelog: str,
         release_fields["min_version"] = min_version
 
     with httpx.Client(timeout=httpx.Timeout(300, connect=30)) as client:
-        # Upload release
-        print("  Uploading package ...")
-        with open(zup_path, "rb") as f:
-            resp = client.post(
-                f"{SERVER_URL}/api/v1/admin/releases/create",
-                headers={"Authorization": f"Bearer {token}"},
-                files={"file": (zup_path.name, f, "application/octet-stream")},
-                data=release_fields,
-            )
+        # Upload release: one request, or in pieces above Cloudflare's body limit.
+        if zup_path.stat().st_size > CHUNKED_UPLOAD_THRESHOLD:
+            resp = _upload_chunked(client, headers, zup_path, pkg_hash, release_fields)
+        else:
+            print("  Uploading package ...")
+            with open(zup_path, "rb") as f:
+                resp = client.post(
+                    f"{SERVER_URL}/api/v1/admin/releases/create",
+                    headers={"Authorization": f"Bearer {token}"},
+                    files={"file": (zup_path.name, f, "application/octet-stream")},
+                    data=release_fields,
+                )
 
         if resp.status_code not in (200, 201):
             print(f"  ERROR: Upload failed: {resp.status_code}")

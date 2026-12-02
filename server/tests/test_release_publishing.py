@@ -279,3 +279,84 @@ def test_publish_never_reports_success_without_confirmed_publication(
         builder.publish_package(package, "1.21.0", "features", "normal", None)
 
     assert "is live" not in capsys.readouterr().out
+
+
+class _ChunkClient(_Client):
+    """The portal's chunked upload (integrations/zentryc_ota/release_upload.py)."""
+
+    def __init__(self, *, chunk_size=64, failures=None, **kwargs):
+        super().__init__(**kwargs)
+        self.chunk_size = chunk_size
+        self.failures = dict(failures or {})  # chunk index -> status codes to answer first
+        self.chunks = {}
+        self.session = None
+        self.puts = []
+
+    def post(self, url, **kwargs):
+        if url.endswith("/releases/uploads"):
+            self.session = kwargs["json"]
+            chunks = -(-self.session["size"] // self.chunk_size)
+            return _Response(201, {"upload_id": "u-1", "chunk_size": self.chunk_size, "chunks": chunks})
+        if url.endswith("/releases/uploads/u-1/complete"):
+            import hashlib
+            self.upload_fields = {**kwargs["json"], "package_sha256": self.session["sha256"]}
+            whole = b"".join(self.chunks[n] for n in sorted(self.chunks))
+            assert hashlib.sha256(whole).hexdigest() == self.session["sha256"]
+            return _Response(200, {"id": "release-1"})
+        if url.endswith("/releases/create"):
+            raise AssertionError("a large package must not use the single upload")
+        return super().post(url, **kwargs)
+
+    def put(self, url, *, headers, content):
+        import hashlib
+        index = int(url.rsplit("/", 1)[1])
+        self.puts.append(index)
+        assert headers["X-Chunk-SHA256"] == hashlib.sha256(content).hexdigest()
+        assert headers["Authorization"] == "Bearer token"
+        pending = self.failures.get(index) or []
+        if pending:
+            return _Response(pending.pop(0), {}, "refused")
+        self.chunks[index] = content
+        return _Response(200, {"chunk": index})
+
+
+def _publish_large(tmp_path, monkeypatch, client):
+    builder = _load_builder()
+    package = tmp_path / "signed.zup"
+    _package(package, min_version="1.20.2")
+    _install_httpx(monkeypatch, client)
+    monkeypatch.setattr(builder, "get_admin_token", lambda: "token")
+    monkeypatch.setattr(builder, "verify_release_package", lambda *_args: None)
+    monkeypatch.setattr(builder, "CHUNKED_UPLOAD_THRESHOLD", 10)
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    builder.publish_package(package, "1.21.0", "features", "normal", "1.20.2")
+    return package
+
+
+def test_large_packages_upload_in_verified_chunks(tmp_path, monkeypatch):
+    client = _ChunkClient()
+    package = _publish_large(tmp_path, monkeypatch, client)
+    assert b"".join(client.chunks[n] for n in sorted(client.chunks)) == package.read_bytes()
+    assert client.session["size"] == package.stat().st_size and len(client.chunks) > 1
+    assert client.upload_fields == {"version": "1.21.0", "changelog": "features", "severity": "normal",
+                                    "min_version": "1.20.2", "package_sha256": client.session["sha256"]}
+
+
+def test_a_transient_chunk_failure_is_retried_and_a_refusal_stops(tmp_path, monkeypatch):
+    client = _ChunkClient(failures={1: [502, 429]})
+    _publish_large(tmp_path, monkeypatch, client)
+    assert client.puts.count(1) == 3 and 1 in client.chunks
+
+    refused = _ChunkClient(failures={0: [400]})
+    (tmp_path / "again").mkdir()
+    with pytest.raises(SystemExit):
+        _publish_large(tmp_path / "again", monkeypatch, refused)
+    assert refused.puts == [0], "a 400 is not retried and nothing is completed"
+    assert refused.upload_fields is None
+
+
+def test_chunked_upload_stays_under_the_cloudflare_limit():
+    builder = _load_builder()
+    portal = (Path(__file__).resolve().parents[2] / "integrations" / "zentryc_ota" / "release_upload.py").read_text()
+    assert "CHUNK_SIZE = 64 * 1024 * 1024" in portal
+    assert builder.CHUNKED_UPLOAD_THRESHOLD < 100 * 1000 * 1000

@@ -208,3 +208,34 @@ queued during OTA waits until the updater finishes. The updater's apt client
 also waits briefly for the dpkg lock, and needrestart leaves the running
 update transaction to finish. Use the verified **1.25.24 or newer** scheduler
 for a legacy appliance.
+
+## Large packages: chunked upload
+
+Cloudflare in front of zentryc.com refuses request bodies over 100 MB with
+413 (seen 2026-12-02 for the 216.5 MB 1.25.41 ClickHouse step). Packages above
+90 MB (`CHUNKED_UPLOAD_THRESHOLD` in `scripts/build-release.py`) are therefore
+uploaded through the portal's chunked upload
+(`integrations/zentryc_ota/release_upload.py`):
+
+1. `POST /api/v1/admin/releases/uploads` with file name, size and SHA-256;
+2. `PUT .../uploads/<id>/chunks/<n>`: 64 MB pieces, each with
+   `X-Chunk-SHA256`, streamed to disk; transient failures (5xx, 408, 429,
+   network) are retried up to 4 times, a refusal stops the publish;
+3. `POST .../uploads/<id>/complete` with version, changelog, severity and
+   min_version: the portal checks the whole file's size and SHA-256 and runs
+   the same package checks as `releases/create`, stores
+   `update-<version>.zup` and creates the unpublished release (audit
+   `release_created`, details `upload: chunked`).
+
+Publishing, the catalog check and rollouts are unchanged; `publish` re-hashes
+the stored file as before. Viewers cannot upload; sessions expire after 24 h.
+Smaller packages keep the single `releases/create` upload.
+
+Portal deployment (Codex, per the portal handoff): on a staged copy run
+`python integrations/zentryc_ota/install_release_upload.py <portal>/ota
+--expected-urls-sha256 <reviewed sha256 of ota/urls.py>` (it copies
+`release_upload.py` and `test_release_upload.py`, adds the three routes and
+keeps `urls.py.pre-chunked-upload`), run `python -m django test
+ota.test_release_upload` with the portal tests, then deploy and restart
+`zentryc.service`. `views_admin.py` is not changed.
+

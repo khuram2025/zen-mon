@@ -175,8 +175,10 @@ table's content hash with the original after each phase.
 - **Package size and time.** A step's package grows from ~50 MB to ~230-300 MB
   (the image is already compressed). The download runs inside the updater
   unit's 1800 s limit together with the update: at 2 Mbit/s 230 MB takes about
-  15 minutes. Before the first step, check the portal's upload limit and decide
-  whether a normal release first raises the updater units' `TimeoutStartSec`.
+  15 minutes. The portal upload hit Cloudflare's 100 MB limit (413) on 2026-12-02;
+  large packages now use the portal's chunked upload
+  (docs/ota-upgrade-path-runbook.md, "Large packages"). Decide whether a
+  normal release first raises the updater units' `TimeoutStartSec`.
 - **Backup time.** The backup budget (600 s) is a guess until the canary shows
   real throughput; the size of each appliance's ClickHouse data is not in the
   component report yet.
