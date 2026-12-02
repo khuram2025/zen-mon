@@ -24,6 +24,7 @@ import json
 import re
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 import zlib
@@ -47,6 +48,8 @@ GZIP_LAYERS = ("application/vnd.oci.image.layer.v1.tar+gzip",
 PLAIN_LAYERS = ("application/vnd.oci.image.layer.v1.tar",
                 "application/vnd.docker.image.rootfs.diff.tar")
 CHUNK = 1 << 20
+ATTEMPTS = 4
+RETRY_CODES = {408, 429, 500, 502, 503, 504}
 
 
 class ImageError(RuntimeError):
@@ -82,14 +85,22 @@ class Registry:
         return self._token
 
     def open(self, kind: str, ref: str, accept: tuple[str, ...] = ()):
-        request = urllib.request.Request(f"{REGISTRY}/v2/{self.repository}/{kind}/{ref}")
-        request.add_header("Authorization", f"Bearer {self._auth()}")
-        if accept:
-            request.add_header("Accept", ", ".join(accept))
-        try:
-            return urllib.request.urlopen(request, timeout=120)
-        except urllib.error.HTTPError as exc:
-            raise ImageError(f"registry refused {kind}/{ref}: HTTP {exc.code}") from None
+        for attempt in range(1, ATTEMPTS + 1):
+            request = urllib.request.Request(f"{REGISTRY}/v2/{self.repository}/{kind}/{ref}")
+            # Blobs redirect to a storage host: the registry token must not follow
+            # (signed storage URLs refuse a second credential with HTTP 400).
+            request.add_unredirected_header("Authorization", f"Bearer {self._auth()}")
+            if accept:
+                request.add_header("Accept", ", ".join(accept))
+            try:
+                return urllib.request.urlopen(request, timeout=120)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in RETRY_CODES or attempt == ATTEMPTS:
+                    raise ImageError(f"registry refused {kind}/{ref}: HTTP {exc.code}") from None
+            except (urllib.error.URLError, TimeoutError) as exc:
+                if attempt == ATTEMPTS:
+                    raise ImageError(f"registry unreachable for {kind}/{ref}: {exc}") from None
+            time.sleep(5 * attempt)
 
     def manifest(self, ref: str) -> tuple[bytes, str]:
         with self.open("manifests", ref, INDEX_TYPES + MANIFEST_TYPES) as response:

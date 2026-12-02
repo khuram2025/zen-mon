@@ -160,6 +160,33 @@ def test_fetch_refuses_anything_but_the_pinned_image(tmp_path, monkeypatch, tamp
     assert not (tmp_path / "out" / "target.json").exists()
 
 
+def test_the_registry_token_never_follows_a_redirect_and_transient_errors_retry(monkeypatch):
+    seen = []
+
+    def urlopen(request, timeout):
+        seen.append(request)
+        if len(seen) == 1:
+            raise clickhouse_image.urllib.error.HTTPError(request.full_url, 503, "busy", {}, None)
+        return io.BytesIO(b"blob")
+
+    registry = clickhouse_image.Registry("clickhouse/clickhouse-server")
+    registry._token = "t0ken"
+    monkeypatch.setattr(clickhouse_image.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(clickhouse_image.time, "sleep", lambda s: None)
+    assert registry.open("blobs", "sha256:" + "a" * 64).read() == b"blob"
+    assert len(seen) == 2
+    request = seen[-1]
+    assert request.unredirected_hdrs.get("Authorization") == "Bearer t0ken"
+    assert "Authorization" not in request.headers  # urllib copies only these to a redirect
+
+    def refuse(request, timeout):
+        raise clickhouse_image.urllib.error.HTTPError(request.full_url, 400, "bad", {}, None)
+
+    monkeypatch.setattr(clickhouse_image.urllib.request, "urlopen", refuse)
+    with pytest.raises(clickhouse_image.ImageError, match="HTTP 400"):
+        registry.open("blobs", "sha256:" + "a" * 64)
+
+
 def test_fetch_refuses_an_unpinned_step(tmp_path):
     with pytest.raises(clickhouse_image.ImageError, match="not pinned"):
         clickhouse_image.fetch({"series": "25.3", "digest": None, "image_id": None},
