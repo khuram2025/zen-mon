@@ -39,7 +39,8 @@ SEED_ROWS = 300
 
 
 def sh(cmd, *, input=None, check=True, timeout=600):
-    result = subprocess.run(cmd, input=input, capture_output=True, text=True, timeout=timeout)
+    # Seeded strings are random bytes: never let them break decoding.
+    result = subprocess.run(cmd, input=input, capture_output=True, text=True, errors="replace", timeout=timeout)
     if check and result.returncode != 0:
         raise SystemExit(f"FAILED: {' '.join(cmd)}\n{result.stdout[-2000:]}\n{result.stderr[-4000:]}")
     return result
@@ -107,8 +108,8 @@ def seed() -> list[str]:
         if result.returncode == 0:
             seeded.append(name)
         else:
-            print(f"  not seeded {name}: {result.stderr.strip().splitlines()[0][:300] if result.stderr.strip() else '?'}",
-                  flush=True)
+            lines = [l for l in result.stderr.splitlines() if "Exception" in l and "Received" not in l]
+            print(f"  not seeded {name}: {(lines[0] if lines else result.stderr.strip())[:300]}", flush=True)
     return seeded
 
 
@@ -149,7 +150,8 @@ def check_step(series: str, before: dict) -> None:
     assert set(after) == set(before), f"tables changed: {set(before) ^ set(after)}"
     for name, old in before.items():
         assert after[name] == old, f"{name} changed on {series}: {old} -> {after[name]}"
-        query(f"SELECT * FROM zenplus.`{name}` LIMIT 1 FORMAT Null")
+        # Read every column of a row (works for views too); output is discarded.
+        query(f"SELECT * FROM zenplus.`{name}` LIMIT 1 FORMAT Null SETTINGS output_format_parallel_formatting = 0")
     assert query("SELECT count() FROM system.detached_parts WHERE database = 'zenplus'").strip() == "0"
     assert query("SELECT count() FROM system.mutations WHERE database = 'zenplus' AND NOT is_done").strip() == "0"
     import clickhouse_connect
