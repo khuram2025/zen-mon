@@ -19,6 +19,7 @@ import { Skeleton } from '@/components/ui/Skeleton'
 import { SortableTh } from '@/components/ui/SortableTh'
 import { Switch } from '@/components/ui/Switch'
 import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table'
+import { serviceStateHint, serviceStateLabel } from '@/lib/serviceState'
 import { cn, relativeTime } from '@/lib/utils'
 import { useCan } from '@/stores/auth'
 import {
@@ -365,7 +366,7 @@ function ServiceServersSheet({ service, onClose, onAlert }: { service: ServiceCa
                     </span>
                   </div>
                   <div className="shrink-0 text-right">
-                    <Badge variant={STATE_TONE[s.state_class]}>{s.state || 'Unknown'}</Badge>
+                    <Badge variant={STATE_TONE[s.state_class]} title={serviceStateHint(s.state)}>{serviceStateLabel(s.state)}</Badge>
                     <span className="mt-0.5 block text-2xs text-muted">{s.start_mode || 'start mode unknown'}{s.updated_at ? ` · ${relativeTime(s.updated_at)}` : ''}</span>
                   </div>
                 </li>

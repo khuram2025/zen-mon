@@ -206,7 +206,9 @@ def classify(name: str, display_name: Optional[str] = None) -> str:
 
 # ── States ───────────────────────────────────────────────────────────────────
 
-# The states host_alert_service reads as stopped (host_service_down).
+# The states counted as stopped. A Linux oneshot job that finished ("exited") or a unit whose start
+# conditions were not met ("skipped") is "other": not running, but never an automatic service that stopped.
+# A "Service stopped" rule that names one explicitly still fires on them (host_alert_service).
 STOPPED_STATES = ("stopped", "stop_pending", "dead", "failed")
 
 

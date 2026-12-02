@@ -41,6 +41,8 @@ func execRunner(ctx context.Context, name string, args ...string) ([]byte, error
 var systemdServiceProperties = []string{
 	"Id", "Description", "LoadState", "ActiveState", "SubState",
 	"UnitFileState", "MainPID", "ExecMainStatus",
+	"Type", "Result", "RemainAfterExit", "ConditionResult",
+	"ConditionTimestampMonotonic", "InactiveExitTimestampMonotonic",
 }
 
 // maxSystemdUnitsPerShow bounds one `systemctl show` command line.
@@ -129,7 +131,11 @@ func systemdService(props map[string]string) (serviceInfo, bool) {
 	pid, _ := strconv.Atoi(props["MainPID"])
 	exitCode, _ := strconv.Atoi(props["ExecMainStatus"])
 	state := systemdServiceState(props["ActiveState"])
-	if state == "stopped" || state == "failed" {
+	if state == "stopped" {
+		state = systemdIdleState(props)
+	}
+	switch state {
+	case "stopped", "failed", "skipped", "exited":
 		pid = 0
 	}
 	return serviceInfo{
@@ -162,6 +168,43 @@ func systemdServiceState(active string) string {
 	default:
 		return "unknown"
 	}
+}
+
+// systemdIdleState tells apart the inactive units that are not services
+// someone stopped. An enabled unit is started at boot, but two kinds end up
+// inactive by design and must not read as "automatic service stopped":
+//
+//   - "skipped": systemd checked the unit's start conditions this boot and
+//     they were not met (ConditionVirtualization=no on a VM, a missing
+//     directory), so it never ran.
+//   - "exited": a oneshot job (Type=oneshot) without RemainAfterExit that
+//     ended successfully, or has not been asked to run this boot. A job is
+//     not a daemon; it is not expected to keep running.
+//
+// Everything else inactive stays "stopped": a daemon an operator stopped, a
+// unit whose start was refused, and a RemainAfterExit oneshot that ran and
+// was stopped afterwards (stopping ufw.service turns the firewall off).
+// A unit whose last run failed is "failed", never one of these.
+func systemdIdleState(props map[string]string) string {
+	if props["Result"] != "success" {
+		return "stopped"
+	}
+	if props["ConditionResult"] == "no" && monotonicSet(props["ConditionTimestampMonotonic"]) {
+		return "skipped"
+	}
+	if props["Type"] == "oneshot" {
+		if props["RemainAfterExit"] != "yes" || !monotonicSet(props["InactiveExitTimestampMonotonic"]) {
+			return "exited"
+		}
+	}
+	return "stopped"
+}
+
+// monotonicSet reports whether a systemd *TimestampMonotonic property holds
+// a time, i.e. the event happened during this boot (0 or empty: never).
+func monotonicSet(v string) bool {
+	n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
+	return err == nil && n > 0
 }
 
 // systemdStartMode maps UnitFileState to the Windows start modes: enabled

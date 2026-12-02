@@ -33,8 +33,9 @@ counts toward a hold).
 
 Automatic services. The agent reports a start mode of ``auto`` for every
 automatic service: Windows delayed-start and trigger-start services are not
-told apart (QueryServiceConfig reports both as SERVICE_AUTO_START), and an
-enabled systemd oneshot unit that finished is ``stopped`` too. Such services
+told apart (QueryServiceConfig reports both as SERVICE_AUTO_START). Linux
+agents report an enabled oneshot job that ended as ``exited`` and a unit whose
+start conditions were not met as ``skipped`` (older agents: ``stopped``). Such services
 end cleanly, so a stop counts only when it was not clean: the last recorded
 exit code (``host_service_state`` in ClickHouse) is not 0 and not 1077
 (Windows "never started since boot"), or systemd reports the unit ``failed``.
@@ -234,6 +235,9 @@ def fs_days_left_readings(rows: list[tuple], freshness: dict[str, int], default_
 # Automatic services
 CLEAN_EXIT_CODES = frozenset({0, 1077})
 STOPPED_STATES = frozenset({"stopped", "failed"})
+# Linux agents (1.14.5+): an enabled oneshot job that ended and a unit systemd skipped because its start
+# conditions were not met. Neither is a stopped service.
+IDLE_STATES = frozenset({"exited", "skipped"})
 # The agent resends an unchanged service list every 10 minutes.
 SERVICE_SNAPSHOT_MAX_AGE_S = 900
 
@@ -265,6 +269,8 @@ def excluded(name: str, display: Optional[str], patterns: list[str]) -> bool:
 def service_reading(state: str, exit_code: Optional[int], last_state: Optional[str]) -> Snap:
     """The reading for one automatic service in the newest snapshot."""
     state = (state or "").lower()
+    if state in IDLE_STATES:
+        return Snap(0.0, "a one-time job that finished" if state == "exited" else "skipped: start conditions not met")
     if state not in STOPPED_STATES:
         return Snap(0.0, f"running ({state or 'unknown state'})" if state != "running" else "running")
     if state == "failed":

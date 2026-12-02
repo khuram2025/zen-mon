@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const AgentVersion = "1.14.4"
+const AgentVersion = "1.14.5"
 
 var AgentCapabilities = []string{
 	"event_details_v1",

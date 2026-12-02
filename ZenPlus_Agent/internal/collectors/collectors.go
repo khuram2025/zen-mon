@@ -383,7 +383,7 @@ func collectFilesystem(ctx context.Context, ignore []string, add func(string, ma
 			continue
 		}
 		usage, err := disk.UsageWithContext(ctx, p.Mountpoint)
-		if err != nil {
+		if err != nil || skipFilesystem(p.Fstype, p.Mountpoint, usage.Total) {
 			continue
 		}
 		data := map[string]any{

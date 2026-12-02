@@ -589,7 +589,10 @@ WITH cur AS (
     LEFT JOIN cur ON cur.server_id = i.server_id
     WHERE s.status <> 'disabled'
 ), down AS (
-    SELECT * FROM svc WHERE (start_mode = 'auto' OR watched) AND state <> 'running'
+    -- A Linux oneshot job that finished ("exited") or a unit whose start conditions were not met
+    -- ("skipped") is not down just because it starts automatically; a watched one still is.
+    SELECT * FROM svc WHERE state <> 'running'
+       AND (watched OR (start_mode = 'auto' AND state NOT IN ('skipped', 'exited')))
 )
 """
 

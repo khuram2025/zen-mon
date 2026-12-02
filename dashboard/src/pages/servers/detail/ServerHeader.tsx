@@ -12,6 +12,7 @@ import {
   MoreHorizontal, Network as NetworkIcon, Pencil, Power, RefreshCw, Trash2, Wrench,
 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
+import { isIdleServiceState } from '@/lib/serviceState'
 import { cn, formatBps, formatBytes, relativeTime } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
 import {
@@ -120,7 +121,7 @@ export function ServerHeader({
   const svcRunning = svc.filter((s) => (s.state || '').toLowerCase() === 'running').length
   const svcAutoStopped = svc.filter((s) => {
     const st = (s.state || '').toLowerCase()
-    return /auto|enabled/i.test(s.start_mode || '') && st !== '' && st !== 'running' && st !== 'not_found'
+    return /auto|enabled/i.test(s.start_mode || '') && st !== '' && st !== 'running' && st !== 'not_found' && !isIdleServiceState(st)
   }).length
   const soonestFull = detail?.filesystems
     .map((f) => f.days_until_full)

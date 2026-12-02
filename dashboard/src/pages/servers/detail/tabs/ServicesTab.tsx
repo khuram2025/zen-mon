@@ -8,6 +8,7 @@ import {
   AlertTriangle, ArrowDownWideNarrow, Ban, Bell, BellOff, CirclePause, CirclePlay, Search, Wrench, X,
 } from 'lucide-react'
 import { api } from '@/lib/api'
+import { isIdleServiceState, serviceStateHint, serviceStateLabel } from '@/lib/serviceState'
 import { apiErrorMessage, cn, relativeTime } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
@@ -78,10 +79,14 @@ function telemetryEmptyMessage(server: ServerItem): string {
 
 const stateOf = (s: ServerService) => (s.state || '').toLowerCase()
 const isRunning = (s: ServerService) => stateOf(s) === 'running'
-const isStopped = (s: ServerService) => {
+// Not running, as a "Service stopped" rule that names the service reads it.
+const isNotRunning = (s: ServerService) => {
   const st = stateOf(s)
   return st !== 'running' && st !== 'not_found' && !!st
 }
+// Stopped, as a service: a Linux one-time job that ended or a unit skipped
+// for unmet start conditions is not running by design (lib/serviceState).
+const isStopped = (s: ServerService) => isNotRunning(s) && !isIdleServiceState(s.state)
 // Windows reports "auto"/"manual"/"disabled"; systemd-style agents report
 // "enabled"/"disabled". Only an auto-start service that is not running is
 // a problem — a stopped manual service is the normal idle state.
@@ -97,15 +102,10 @@ function stateTone(s: ServerService): Tone {
   if (st === 'not_found') return 'danger'
   if (!st) return 'muted'
   // Colour only where it means something: a stopped auto-start service.
-  return isAutoStart(s) ? 'warning' : 'muted'
+  return isAutoStart(s) && isStopped(s) ? 'warning' : 'muted'
 }
 
-function stateLabel(s: ServerService): string {
-  const st = stateOf(s)
-  if (st === 'not_found') return 'Not installed'
-  if (!st) return 'Unknown'
-  return titleCase(s.state)
-}
+const stateLabel = (s: ServerService): string => serviceStateLabel(s.state)
 
 /* ── Tab ─────────────────────────────────────────────────────────── */
 
@@ -149,7 +149,7 @@ export function ServicesTab({ server }: { server: ServerItem }) {
 
   const hasRule = (s: ServerService) => ruleByService.has(s.service_name.toLowerCase())
   // 0 = alert rule breached, 1 = auto-start stopped, 2 = everything else.
-  const attention = (s: ServerService) => (isStopped(s) ? (hasRule(s) ? 0 : isAutoStart(s) ? 1 : 2) : 2)
+  const attention = (s: ServerService) => (hasRule(s) && isNotRunning(s) ? 0 : isStopped(s) && isAutoStart(s) ? 1 : 2)
 
   const filtered = useMemo(() => {
     const needle = q.trim().toLowerCase()
@@ -202,7 +202,7 @@ export function ServicesTab({ server }: { server: ServerItem }) {
   const running = items.filter(isRunning).length
   const autoStopped = items.filter((s) => isAutoStart(s) && isStopped(s)).length
   const disabled = items.filter(isDisabled).length
-  const alertBreaches = items.filter((s) => hasRule(s) && isStopped(s)).length
+  const alertBreaches = items.filter((s) => hasRule(s) && isNotRunning(s)).length
   const newest = items.reduce<string | null>((m, s) => (s.updated_at && (!m || s.updated_at > m) ? s.updated_at : m), null)
 
   if (isLoading) {
@@ -413,7 +413,7 @@ export function ServicesTab({ server }: { server: ServerItem }) {
                       <BodyCell>
                         <Pill
                           tone={stateTone(s)}
-                          title={isStopped(s) && isAutoStart(s) ? 'Auto-start service that is not running' : undefined}
+                          title={isStopped(s) && isAutoStart(s) ? 'Auto-start service that is not running' : serviceStateHint(s.state)}
                         >
                           {stateLabel(s)}
                         </Pill>
@@ -422,7 +422,7 @@ export function ServicesTab({ server }: { server: ServerItem }) {
                       <BodyCell>
                         {!rule ? (
                           <span className="text-xs text-muted">—</span>
-                        ) : isStopped(s) ? (
+                        ) : isNotRunning(s) ? (
                           <Pill tone="danger" pulse title={rule.name}>Firing</Pill>
                         ) : (
                           <Pill tone="info" title={rule.name}>Monitored</Pill>
