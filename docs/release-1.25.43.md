@@ -1,5 +1,10 @@
 # ZenPlus 1.25.43
 
+> **Retired 2026-12-03.** The oly-scan-app-ub canary failed its check on
+> service_metrics_5m and the undo restarted 25.3 (revert_failed); oly runs normally on
+> 25.3. Rollout paused; 1.25.43 is blocked as a prerequisite. The step ships as 1.25.44
+> with a rehearsal on real data and an undo that keeps the previous version.
+
 ClickHouse moves from 24.x to 25.3 LTS: the first of four steps to 26.8 LTS
 (docs/clickhouse-upgrade-plan.md). Replaces the retired 1.25.41 and 1.25.42.
 
