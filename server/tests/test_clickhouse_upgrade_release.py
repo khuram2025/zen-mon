@@ -431,4 +431,97 @@ def test_large_data_gets_a_snapshot_small_data_a_backup():
     source = HOOK.read_text()
     assert 'kind = "freeze" if before["bytes"] > SNAPSHOT_ABOVE_BYTES else "backup"' in source
     upgrade = source[source.index("def upgrade()"):]
-    assert upgrade.index("damaged_parts()") < upgrade.index("freeze(snapshot_name)") < upgrade.index("load_image(target)")
+    order = [upgrade.index(step) for step in ("damaged_parts()", "stuck_mutations()", "readability(before",
+                                               "load_image(target)", "rehearse(target, before)",
+                                               "backup(name)", "freeze(snapshot_name)", "recreate()")]
+    assert order == sorted(order), "checks and the rehearsal come before any safety copy or change"
+
+
+def test_tables_unreadable_before_the_upgrade_are_reported_not_blamed(monkeypatch):
+    hook = load("upgrade_clickhouse", HOOK)
+    tables = {"ping_metrics": "MergeTree", "service_metrics_5m": "MergeTree", "old_view": "View"}
+    broken_now = {"service_metrics_5m": "Column `ts` not found"}
+    sent = []
+
+    def query(sql, **kw):
+        sent.append(sql)
+        for name, error in broken_now.items():
+            if f"`{name}`" in sql and sql.startswith("SELECT"):
+                raise hook.UpgradeError("ClickHouse refused a query: " + error)
+        return ""
+
+    monkeypatch.setattr(hook, "query", query)
+    monkeypatch.setattr(hook, "rows", lambda sql, **kw: [[n, e] for n, e in tables.items()])
+    monkeypatch.setattr(hook, "snapshot", lambda: {"tables": tables, "rows": {"ping_metrics": 10}, "detached": 0})
+    assert hook.readability(tables) == {"service_metrics_5m": "Column `ts` not found"}
+    assert "SELECT * FROM zenplus.`old_view` LIMIT 0 FORMAT Null" in sent  # analysed, not scanned
+    before = {"tables": tables, "rows": {"ping_metrics": 10, "service_metrics_5m": 99}, "detached": 0,
+              "unreadable": {"service_metrics_5m": "Column `ts` not found"}}
+    hook.verify(before, "ClickHouse 25.3")  # the known failure and its row count are not held against it
+    broken_now["ping_metrics"] = "new failure"
+    with pytest.raises(hook.UpgradeError, match="no longer readable, e.g. ping_metrics: new failure"):
+        hook.verify(before, "ClickHouse 25.3")
+
+
+def test_revert_keeps_the_previous_version_whenever_it_starts(monkeypatch):
+    hook = load("upgrade_clickhouse", HOOK)
+    saved, overrides = [], []
+    monkeypatch.setattr(hook, "restore_override", lambda text: overrides.append(("restore", text)))
+    monkeypatch.setattr(hook, "write_root_file", lambda path, text, mode=0o644: overrides.append(("write", text)))
+    monkeypatch.setattr(hook, "recreate", lambda: None)
+    monkeypatch.setattr(hook, "wait_healthy", lambda limit: "24.10.2.80")
+    monkeypatch.setattr(hook, "verify", lambda before, label: (_ for _ in ()).throw(hook.UpgradeError("still unreadable")))
+    monkeypatch.setattr(hook, "save_state", lambda state, **changes: saved.append(changes) or {**state, **changes})
+    monkeypatch.setattr(hook, "restore_backup", lambda state: pytest.fail("no restore while the old version runs"))
+    state = {"from_version": "24.10.2.80", "previous_override": "old", "new_override": "new",
+             "snapshot": {}, "backup_kind": "freeze"}
+    result = hook.revert(state, "check failed on 25.3")
+    assert result["status"] == "reverted_with_warnings" and "still unreadable" in result["reason"]
+    assert ("write", "new") not in overrides, "never switches back to the version that just failed"
+
+
+def _upgrade_harness(monkeypatch, tmp_path, hook, **overrides):
+    """upgrade() with every outside call faked; records what it would change."""
+    target = tmp_path / "target.json"
+    target.write_text(json.dumps({"series": "25.3", "accepts": ["24."], "archive_size": 1,
+                                  "local_ref": "zenplus-local/clickhouse-server:25.3-alpine-x"}))
+    changed = []
+    fakes = {
+        "TARGET_FILE": target, "container_image_id": lambda: "sha256:old",
+        "server_version": lambda: "24.10.2.80", "override_path": lambda: tmp_path / "override.yml",
+        "damaged_parts": lambda: {}, "stuck_mutations": lambda: [],
+        "snapshot": lambda: {"tables": {"t": "MergeTree"}, "rows": {"t": 1}, "bytes": 1, "detached": 0},
+        "readability": lambda tables: {}, "mount_source": lambda dest: tmp_path,
+        "run": lambda cmd, **kw: str(tmp_path), "load_image": lambda target: "sha256:new",
+        "rehearse": lambda target, before: {"ok": True, "version": "25.3.14.14", "objects": 1, "parts": 2,
+                                            "bytes": 1, "skipped": [], "failed": {}},
+        "backup": lambda name: changed.append("backup"), "freeze": lambda name: changed.append("freeze") or 1,
+        "recreate": lambda: changed.append("recreate"), "write_root_file": lambda *a, **k: changed.append("override"),
+        "save_state": lambda state, **c: {**state, **c},
+    }
+    fakes.update(overrides)
+    for name, value in fakes.items():
+        monkeypatch.setattr(hook, name, value)
+    return changed
+
+
+def test_a_failed_rehearsal_refuses_before_any_change(monkeypatch, tmp_path):
+    hook = load("upgrade_clickhouse", HOOK)
+    states = []
+    changed = _upgrade_harness(monkeypatch, tmp_path, hook,
+        rehearse=lambda target, before: {"ok": False, "version": "25.3.14.14", "failed":
+                                         {"service_metrics_5m": "read: Column `ts` not found"}},
+        save_state=lambda state, **c: states.append(c) or {**state, **c})
+    with pytest.raises(hook.UpgradeError, match="could not use this appliance's data in the rehearsal .*ts.* Nothing was changed"):
+        hook.upgrade()
+    assert changed == [] and states[-1]["status"] == "refused_rehearsal"
+
+
+def test_stuck_mutations_refuse_before_any_change(monkeypatch, tmp_path):
+    hook = load("upgrade_clickhouse", HOOK)
+    changed = _upgrade_harness(monkeypatch, tmp_path, hook,
+        stuck_mutations=lambda: ["service_metrics_5m: RENAME COLUMN ts TO timestamp (not done)"],
+        rehearse=lambda *a: pytest.fail("no rehearsal after a refusal"))
+    with pytest.raises(hook.UpgradeError, match="mutation.*Nothing was changed"):
+        hook.upgrade()
+    assert changed == []

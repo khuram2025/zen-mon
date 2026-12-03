@@ -169,7 +169,7 @@ def clickhouse_upgrade() -> dict | None:
         return None
     return {key: record.get(key) for key in
             ("status", "target", "from_version", "version", "backup_kind", "backup", "snapshot_name",
-             "updated_at", "reason")}
+             "updated_at", "reason", "warnings")}
 
 
 def docker_engine() -> str | None:
