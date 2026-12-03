@@ -179,9 +179,18 @@ def summarize(pg: dict, ch: dict) -> dict:
             f"(missing: {missing})"
         )
 
+    # A data repair after a migration (ch_migrate.POST_APPLY_REPAIRS) is best
+    # effort: the schema is already fixed, so a failure is a warning, never drift.
+    warnings = [
+        f"clickhouse: {item['filename']} data repair failed: {item.get('error', '')[:200]}"
+        for item in ch.get("repairs", [])
+        if item.get("status") != "done"
+    ]
+
     return {
         "ok": not problems,
         "problems": problems,
+        "warnings": warnings,
         "postgres": pg,
         "clickhouse": ch,
     }
@@ -241,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{engine}: " + (", ".join(f"{k}={n}" for k, n in counts.items()) or "up to date"))
         for problem in status["problems"]:
             print(f"DRIFT {problem}", file=sys.stderr)
+        for warning in status["warnings"]:
+            print(f"WARNING {warning}", file=sys.stderr)
 
     if not status["ok"]:
         print(
