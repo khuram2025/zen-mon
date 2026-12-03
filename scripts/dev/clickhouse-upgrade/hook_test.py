@@ -6,7 +6,8 @@ backups disk, the ``docker load`` archive built by scripts/clickhouse_image.py.
 CI only, as root (sudo -E): it writes /data, /etc/zenplus and /var/lib/zenplus-updater.
 
   0. a file named like a data part (damaged data, as on .221) is refused before
-     anything changes;
+     anything changes; an object already unreadable on the running version (as
+     on oly) is reported and does not fail the upgrade or the revert;
   1. 24.10 with the real schema and seeded rows; the hook upgrades it to the
      first path step from the loaded archive (no registry pull);
   2. the rollback step puts 24.10 back (on the same data, or from the backup);
@@ -149,8 +150,25 @@ def main() -> int:
     stray.unlink()
     print("OK damaged data refused, nothing changed", flush=True)
 
-    # 1. upgrade from the archive
-    hook()
+    # 0b. an object already unreadable on the running version (as oly's
+    # service_metrics_5m) is reported, never blamed on the upgrade
+    harness.query("CREATE TABLE zenplus.chup_ci_t (a UInt8) ENGINE = MergeTree ORDER BY tuple(); "
+                  "CREATE VIEW zenplus.chup_ci_v AS SELECT a FROM zenplus.chup_ci_t; "
+                  "DROP TABLE zenplus.chup_ci_t SYNC SETTINGS check_table_dependencies = 0")
+    broken = harness.sh(["docker", "exec", "-i", harness.CONTAINER, "clickhouse-client", "--password",
+                         harness.PASSWORD, "-q", "SELECT * FROM zenplus.chup_ci_v LIMIT 0"], check=False)
+    assert broken.returncode != 0, "the view must already be unreadable on the running version"
+    out = hook()
+    assert "already unreadable" in out and "chup_ci_v" in out and "rehearsal on " + first in out, out
+    assert state()["status"] == "upgraded" and "chup_ci_v" in (state().get("warnings") or "")
+    hook("rollback")
+    assert state()["status"] == "reverted", state()
+    harness.query("DROP VIEW zenplus.chup_ci_v")
+    print("OK already-unreadable view reported, upgrade and revert unaffected", flush=True)
+
+    # 1. upgrade from the archive (the rehearsal runs first, on copies of real parts)
+    out = hook()
+    assert "rehearsal on " + first in out and "real data parts" in out, out
     assert version().startswith(first + "."), version()
     assert state()["status"] == "upgraded"
     override = (ZENPLUS / "docker-compose.override.yml").read_text()

@@ -100,15 +100,28 @@ steps: `upgrade-clickhouse.py` after `setup-storage.sh` and before the schema
 gate, and `upgrade-clickhouse-rollback.py` first in `rollback_steps` (before
 anything that may recreate the container).
 
-**Hook** (`scripts/upgrade-clickhouse.py`, root, services already stopped):
+**Hook** (`scripts/upgrade-clickhouse.py`, root, services already stopped). Every
+check that can refuse runs before anything changes; a refusal leaves the
+appliance exactly as it was:
 
 1. Nothing to do when the release carries no image, there is no
    `zenplus-clickhouse` container (recorded `no_container`), or ClickHouse is
-   already at or above the step (re-runs are safe).
-2. Refuses, before any change, a version the step does not `accept`, an
-   appliance-local compose override, damaged data (see "Damaged data"), or
-   too little room (below), Docker's root needing 3 x the archive.
-3. A safety copy, chosen by the database size (see "Large data"):
+   already at or above the step (re-runs are safe). Then it only records which
+   tables cannot be read (`warnings`), so the portal shows them.
+2. Refuses a version the step does not `accept`, an appliance-local compose
+   override, damaged data (see "Damaged data"), mutations unfinished for over
+   an hour (`refused_stuck_mutations`), or too little room (below).
+3. **Baseline:** reads every table (one row) and view (analysed, `LIMIT 0`) on
+   the running version. Objects that already fail are recorded as
+   `unreadable` and reported, never blamed on the upgrade.
+4. Checks the archive against `target.json`, `docker load`s it and checks that
+   Docker holds the signed image (config digest, or the layer list on the
+   containerd image store). Loading an image changes nothing that runs.
+5. **Rehearsal** (see "Rehearsal"): the new version, in a throw-away container
+   without network, must recreate this appliance's schema and read copies of
+   its real data parts. A failure refuses the step (`refused_rehearsal`, the
+   tables and reasons named).
+6. A safety copy, chosen by the database size (see "Large data"):
    - up to 20 GiB: `BACKUP DATABASE zenplus` to
      `Disk('backups', 'clickhouse-upgrade/<from>-to-<series>-<time>')`; the
      `backups` disk needs the size + 10 % + 1 GiB; budget 600 s, else
@@ -116,26 +129,34 @@ anything that may recreate the container).
      limit (1.25.42 passed 120 s, which the async backup inherited and which
      cancelled it on oly-scan-app-ub);
    - above 20 GiB: `ALTER TABLE ... FREEZE WITH NAME 'chup_<from>_to_<series>_<time>'`
-     for every MergeTree table; the data disk needs 20 % of the size + 2 GiB.
-4. Checks the archive against `target.json`, `docker load`s it and checks that
-   Docker holds the signed image (config digest, or the layer list on the
-   containerd image store).
-5. Writes the override (`image: zenplus-local/clickhouse-server:<tag>-<id12>`,
+     for every MergeTree table; the data disk needs 10 % of the size + 2 GiB.
+7. Writes the override (`image: zenplus-local/clickhouse-server:<tag>-<id12>`,
    `pull_policy: never`) and recreates only ClickHouse (wait up to 420 s).
-6. Checks `version()` is the step's series, the same tables exist, every table
-   is readable (views: `DESCRIBE`), no table lost more than 1 % of its rows
-   (TTL may expire rows meanwhile), nothing newly detached.
-7. Success: state `upgraded`, earlier pre-upgrade backups and snapshots
+8. Checks against the baseline: `version()` is the step's series, the same
+   tables exist, everything readable before is readable now, no table lost
+   more than 1 % of its rows (TTL may expire rows meanwhile), nothing newly
+   detached.
+9. Success: state `upgraded`, earlier pre-upgrade backups and snapshots
    removed (this one is kept), the pin hook records the new pin.
 
 A failed check **reverts**: the previous override and image on the same data,
-with the same checks against the pre-upgrade snapshot. If the previous version
-cannot read the data, the data directory is renamed to
+with the same checks against the pre-upgrade baseline. Whenever the previous
+version starts, it is **kept**, even if a check still complains (state
+`reverted_with_warnings`): it is the version the running code was built for,
+and switching back to the version that just failed is never right (1.25.43 on
+oly-scan-app-ub did exactly that). Only if the previous version cannot start the data directory is renamed to
 `/data/clickhouse.before-restore-<time>` (kept for review, never deleted), the
 previous version starts on an empty directory and the backup is `RESTORE`d
 (budget 900 s; never for a FREEZE snapshot, see "Large data"). If even that fails, the new version is started again so
 ClickHouse keeps running, and the state says `revert_failed`. The hook then
 exits non-zero, so the update rolls back.
+
+**Why this order.** Each failure so far would now be caught before any
+change: .221's damaged parts (preflight), oly's backup time limit (fixed;
+large data uses FREEZE), oly's legacy table (the baseline reports it if 24.x
+cannot read it either, the rehearsal refuses if only 25.3 cannot). What is
+left after the rehearsal is a failure on parts that were not sampled, which
+the revert handles on the same data.
 
 When a *later* step of the same update fails, the rollback step undoes the
 upgrade the same way, only for this update (`update_id`) and within 6 h; an
@@ -151,6 +172,19 @@ sudo /opt/zenplus/scripts/upgrade-clickhouse.py --restore-backup
 `/var/lib/zenplus-updater/clickhouse-upgrade.json`).
 A `/data/clickhouse` that is itself a mount point is never renamed; the
 restore then stops and says so.
+
+**Rehearsal.** CI proves the upgrade on our clean schema; the field failures
+came from what only real appliances hold (.221's damaged parts, oly's legacy
+`service_metrics_5m`). So before anything changes, the hook starts the new
+image as `zenplus-clickhouse-rehearsal` with `--network none`, the appliance's
+own server configuration (read-only) and a scratch data directory next to
+`/data/clickhouse`. In it, it recreates every MergeTree table, materialized
+view and view of the `zenplus` database from the appliance's own definitions
+(`system.tables.create_table_query`), copies (never hard-links) the oldest and
+the newest active part of every table up to 256 MiB each and 2 GiB in all,
+`ATTACH PART`s them and reads every object. Production files are only read;
+the container and the scratch directory are removed afterwards (needs 3 GiB
+free). Objects already unreadable in the baseline are not rehearsed.
 
 **Large data.** Copying a large database cannot finish inside the update
 window (oly-scan-app-ub: about 136 GB on disk; the whole update has 1800 s).
@@ -182,10 +216,12 @@ appliance; the upgrade never moves or deletes it.
 
 **State and report.** `/var/lib/zenplus-updater/clickhouse-upgrade.json`
 (root, 0600) holds the status (`upgrading`, `upgraded`, `reverted`,
-`restored`, `revert_failed`, `current`, `no_container`, `refused_damaged_parts`), versions, the
+`reverted_with_warnings`, `restored`, `revert_failed`, `current`, `no_container`,
+`refused_damaged_parts`, `refused_stuck_mutations`, `refused_rehearsal`), versions, the
 safety copy (`backup_kind` `backup` or `freeze`, `backup` or `snapshot_name`)
 and the row snapshot used by the checks. Check-ins report status, target,
-versions, safety copy and reason as `components.clickhouse.upgrade`.
+versions, safety copy, reason and `warnings` (objects unreadable before the
+upgrade) as `components.clickhouse.upgrade`.
 
 **Time.** The updater unit allows 1800 s for a whole update; the hook step
 has 1500 s. Backup 600 s (small data) or a FREEZE (seconds) + start 420 s +
