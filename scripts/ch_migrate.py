@@ -92,6 +92,61 @@ TABLE_SETTING_INVARIANTS: dict[str, dict[str, object]] = {
 }
 
 
+# A materialized view writes its SELECT columns into its TO table by name. A view
+# whose columns the table lacks (service_metrics_5m_mv aliasing the bucket `ts` on
+# appliances bootstrapped April–August 2026) exists, so object presence alone
+# baselined the fix (migrate-099) without running it. For these migrations every
+# column of the view must also be a column of its target: {view: target table}.
+VIEW_COLUMN_INVARIANTS: dict[str, dict[str, str]] = {
+    "migrate-216-service-metrics-5m-mv-columns-clickhouse.sql": {
+        "service_metrics_5m_mv": "service_metrics_5m",
+    },
+}
+
+# Rebuild 5-minute rollups the broken view never wrote, from the raw samples still
+# kept (30-day TTL), only for (check, bucket) pairs with no real rollup row and
+# only for buckets already closed. One row per bucket; readers weight by
+# sample_count, so it sits alongside the per-insert rows the view writes.
+SERVICE_METRICS_5M_BACKFILL = """
+INSERT INTO zenplus.service_metrics_5m
+    (service_check_id, device_id, timestamp, check_type, avg_response_ms,
+     min_response_ms, max_response_ms, uptime_pct, sample_count)
+SELECT
+    service_check_id,
+    any(device_id),
+    toStartOfFiveMinutes(timestamp) AS bucket,
+    any(check_type),
+    avg(response_ms),
+    min(response_ms),
+    max(response_ms),
+    avg(is_up),
+    count()
+FROM zenplus.service_metrics
+WHERE timestamp < toStartOfFiveMinutes(now())
+  AND (service_check_id, toDateTime(toStartOfFiveMinutes(timestamp))) NOT IN (
+      SELECT service_check_id, toDateTime(timestamp)
+      FROM zenplus.service_metrics_5m
+      WHERE timestamp >= toDateTime64('1971-01-01 00:00:00', 3, 'UTC')
+  )
+GROUP BY service_check_id, bucket
+SETTINGS max_execution_time = 900
+"""
+
+# Best-effort data repairs run once, right after the named migration is applied
+# or healed (never when it is baselined or in a dry run). A failure is reported
+# under "repairs" and never fails the schema gate: the schema itself is fixed.
+POST_APPLY_REPAIRS: dict[str, dict[str, object]] = {
+    "migrate-216-service-metrics-5m-mv-columns-clickhouse.sql": {
+        "sql": SERVICE_METRICS_5M_BACKFILL,
+        "count_sql": (
+            "SELECT count() FROM zenplus.service_metrics_5m "
+            "WHERE timestamp >= toDateTime64('1971-01-01 00:00:00', 3, 'UTC')"
+        ),
+        "timeout": 960,
+    },
+}
+
+
 class ClickHouseError(RuntimeError):
     """ClickHouse rejected a query or could not be reached."""
 
@@ -205,6 +260,38 @@ def missing_table_settings(filename: str, query=ch_query) -> list[str]:
     ]
 
 
+def view_column_drift(filename: str, present_columns: set[str]) -> list[str]:
+    """Columns a listed view writes that its target table does not have.
+
+    An absent view is not drift here: the object probe already reports it.
+    """
+    drift: list[str] = []
+    for view, target in VIEW_COLUMN_INVARIANTS.get(filename, {}).items():
+        view_cols = {c.split(".", 1)[1] for c in present_columns if c.startswith(view.lower() + ".")}
+        target_cols = {c.split(".", 1)[1] for c in present_columns if c.startswith(target.lower() + ".")}
+        drift += [
+            f"view:{DATABASE}.{view}.{column} (not a column of {target})"
+            for column in sorted(view_cols - target_cols)
+        ]
+    return drift
+
+
+def run_repair(filename: str, query=ch_query) -> dict:
+    """Run the data repair that follows a migration; report, never raise."""
+    spec = POST_APPLY_REPAIRS[filename]
+    count_sql = str(spec.get("count_sql") or "")
+    try:
+        before = int(query(count_sql).strip() or 0) if count_sql else None
+        query(str(spec["sql"]), timeout=int(spec.get("timeout", 300)))
+        after = int(query(count_sql).strip() or 0) if count_sql else None
+    except (ClickHouseError, ValueError) as e:
+        return {"filename": filename, "status": "failed", "error": str(e)[:500]}
+    result: dict = {"filename": filename, "status": "done"}
+    if before is not None and after is not None:
+        result["rows_added"] = after - before
+    return result
+
+
 def ledger_entries(query=ch_query) -> dict[str, str]:
     """Return {filename: checksum} from the ClickHouse migration ledger."""
     out = query(
@@ -250,7 +337,7 @@ def sync(
     """
     summary: dict[str, list] = {
         "applied": [], "baselined": [], "healed": [],
-        "pending": [], "failed": [], "unresolved": [],
+        "pending": [], "failed": [], "unresolved": [], "repairs": [],
     }
 
     migrations = migration_order.ordered_migrations(scripts_dir, engine="clickhouse")
@@ -281,12 +368,17 @@ def sync(
         found = _objects_present(objects, present)
         found_columns = sum(1 for col in columns if col.lower() in present_columns)
         setting_missing = missing_table_settings(name, query=query)
-        has_evidence = bool(objects or columns or name in TABLE_SETTING_INVARIANTS)
+        view_drift = view_column_drift(name, present_columns)
+        has_evidence = bool(
+            objects or columns or name in TABLE_SETTING_INVARIANTS
+            or name in VIEW_COLUMN_INVARIANTS
+        )
         satisfied = (
             has_evidence
             and found == len(objects)
             and found_columns == len(columns)
             and not setting_missing
+            and not view_drift
         )
 
         if recorded and (satisfied or not has_evidence):
@@ -317,6 +409,7 @@ def sync(
                     [o for o in objects if o.lower() not in present]
                     + [f"column:{col}" for col in columns if col.lower() not in present_columns]
                     + setting_missing
+                    + view_drift
                 ),
             })
             continue
@@ -328,7 +421,11 @@ def sync(
         try:
             query(sql)
             post_objects = existing_objects(query=query) if objects else present
-            post_columns = existing_columns(query=query) if columns else present_columns
+            # Created tables and views bring columns too; a later view-column
+            # check must see them.
+            post_columns = (
+                existing_columns(query=query) if columns or objects else present_columns
+            )
             postcondition_missing = (
                 [o for o in objects if o.lower() not in post_objects]
                 + [
@@ -337,6 +434,7 @@ def sync(
                     if col.lower() not in post_columns
                 ]
                 + missing_table_settings(name, query=query)
+                + view_column_drift(name, post_columns)
             )
             if postcondition_missing:
                 summary["failed"].append({
@@ -351,6 +449,8 @@ def sync(
                 summary["healed"].append(name)
             else:
                 summary["applied"].append(name)
+            if name in POST_APPLY_REPAIRS:
+                summary["repairs"].append(run_repair(name, query=query))
         except ClickHouseError as e:
             summary["failed"].append({"filename": name, "error": str(e)})
 
@@ -378,6 +478,9 @@ def main(argv: list[str] | None = None) -> int:
             for item in summary[key]:
                 label = item if isinstance(item, str) else item["filename"]
                 print(f"{key:11s} {label}")
+        for item in summary["repairs"]:
+            detail = item.get("error") or f"{item.get('rows_added', '?')} rows added"
+            print(f"repair      {item['filename']}: {item['status']} ({detail})")
 
     drifted = summary["failed"] or summary["unresolved"] or summary["pending"]
     return 2 if drifted else 0

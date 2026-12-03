@@ -73,6 +73,31 @@ Two cases refuse to guess and are reported instead:
 Both surface as `unresolved` and fail the gate, because a wrong guess either
 doubles seed data or leaves a silent gap.
 
+### When existing is not enough: definition checks (ClickHouse)
+
+"Objects present" proves an object exists, not that it is right. For a few
+migrations `ch_migrate.py` also checks what the object looks like, and the
+migration counts as present only when that check passes:
+
+- `TABLE_SETTING_INVARIANTS`: required table settings (insert deduplication,
+  migrate-094 and migrate-144).
+- `VIEW_COLUMN_INVARIANTS`: every column a materialized view writes must be a
+  column of its `TO` table. Appliances bootstrapped April–August 2026 had
+  `service_metrics_5m_mv` writing the 5-minute bucket as `ts`; the table has
+  `timestamp`, so rollups lost their time and reading the view failed. Because
+  the view existed, the sync had baselined the fix (migrate-099) without
+  running it. migrate-216 recreates the view and carries the column check, so
+  it runs only where the view is wrong; elsewhere it is baselined.
+
+`POST_APPLY_REPAIRS` holds a data repair that runs once, right after its
+migration is applied or healed (never when baselined or in `--check`).
+migrate-216's repair rebuilds the 5-minute rollups from the raw samples still
+kept (30 days), only for closed buckets that have no rollup row. A repair is
+best effort: its outcome is reported under `repairs`, and a failure is a
+sync-schema warning, never a failed gate, because the schema is already fixed.
+`scripts/dev/clickhouse-upgrade/view_repair_test.py` proves it on real
+ClickHouse (CI job `clickhouse-upgrade`).
+
 ### Why "probe" and not "assume"
 
 An appliance installed before tracking existed has a complete schema and an

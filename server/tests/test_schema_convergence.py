@@ -792,3 +792,121 @@ def test_host_metric_retry_deduplication_has_a_locked_clickhouse_migration():
     digest = hashlib.sha256(migration.read_bytes()).hexdigest()
     lock = (scripts / "migrations.lock").read_text(encoding="utf-8")
     assert f"{digest}  {migration.name}" in lock.splitlines()
+
+
+# ─── View columns: service_metrics_5m_mv (migrate-216) ────────────────────────
+
+VIEW_MIGRATION = "migrate-216-service-metrics-5m-mv-columns-clickhouse.sql"
+VIEW_SQL = (SCRIPTS_DIR / VIEW_MIGRATION).read_text(encoding="utf-8")
+ROLLUP_COLUMNS = (
+    "service_check_id", "device_id", "timestamp", "check_type", "avg_response_ms",
+    "min_response_ms", "max_response_ms", "uptime_pct", "sample_count",
+)
+TARGET = {f"service_metrics_5m.{c}" for c in ROLLUP_COLUMNS}
+CANONICAL_VIEW = {f"service_metrics_5m_mv.{c}" for c in ROLLUP_COLUMNS}
+# The April–August 2026 bootstrap aliased the bucket `ts`.
+LEGACY_VIEW = {c.replace(".timestamp", ".ts") for c in CANONICAL_VIEW}
+VIEW_OBJECTS = {"zenplus.service_metrics_5m", "zenplus.service_metrics_5m_mv",
+                "zenplus.service_metrics"}
+
+
+class ViewClickHouse(FakeClickHouse):
+    """Models the view's columns being replaced by CREATE, and the backfill."""
+
+    def __init__(self, view_columns, *, fix_view=True, backfill_error=None, **kwargs):
+        super().__init__(objects=set(VIEW_OBJECTS), columns=TARGET | set(view_columns), **kwargs)
+        self.fix_view = fix_view
+        self.backfill_error = backfill_error
+        self.rollup_rows = 10
+        self.backfills = 0
+
+    def __call__(self, sql: str, timeout: int = 300) -> str:
+        stripped = sql.strip()
+        if stripped.startswith("SELECT count() FROM zenplus.service_metrics_5m"):
+            return f"{self.rollup_rows}\n"
+        if stripped.startswith("INSERT INTO zenplus.service_metrics_5m"):
+            if self.backfill_error:
+                raise ch_migrate.ClickHouseError(self.backfill_error)
+            assert "NOT IN" in stripped and "toStartOfFiveMinutes(now())" in stripped
+            self.backfills += 1
+            self.rollup_rows += 7
+            return ""
+        out = super().__call__(sql, timeout)
+        if "CREATE MATERIALIZED VIEW" in stripped and self.fix_view:
+            self.columns = {c for c in self.columns if not c.startswith("service_metrics_5m_mv.")}
+            self.columns |= CANONICAL_VIEW
+        return out
+
+
+def test_view_migration_is_replay_safe_and_probes_the_view():
+    assert migration_order.is_replay_safe(VIEW_SQL)
+    assert migration_order.created_objects(VIEW_SQL) == ["zenplus.service_metrics_5m_mv"]
+    assert VIEW_MIGRATION in ch_migrate.VIEW_COLUMN_INVARIANTS
+    assert VIEW_MIGRATION in ch_migrate.POST_APPLY_REPAIRS
+
+
+def test_legacy_ts_view_is_recreated_and_rollups_backfilled(tmp_path):
+    """The oly/DJSPR field state: the view exists but writes `ts`."""
+    scripts = _scripts(tmp_path, {VIEW_MIGRATION: VIEW_SQL})
+    ch = ViewClickHouse(LEGACY_VIEW)
+
+    summary = ch_migrate.sync(scripts, query=ch)
+
+    assert summary["applied"] == [VIEW_MIGRATION]
+    assert ch.records == [VIEW_MIGRATION]
+    assert "service_metrics_5m_mv.ts" not in ch.columns
+    assert summary["repairs"] == [{"filename": VIEW_MIGRATION, "status": "done", "rows_added": 7}]
+    assert ch.backfills == 1
+
+    again = ch_migrate.sync(scripts, query=ch)
+    assert not any(again[k] for k in again), again
+    assert ch.backfills == 1
+
+
+def test_canonical_view_is_baselined_without_running_or_backfilling(tmp_path):
+    scripts = _scripts(tmp_path, {VIEW_MIGRATION: VIEW_SQL})
+    ch = ViewClickHouse(CANONICAL_VIEW)
+
+    summary = ch_migrate.sync(scripts, query=ch)
+
+    assert summary["baselined"] == [VIEW_MIGRATION]
+    assert ch.executed == [] and ch.backfills == 0 and summary["repairs"] == []
+
+
+def test_legacy_view_is_pending_in_a_read_only_check(tmp_path):
+    scripts = _scripts(tmp_path, {VIEW_MIGRATION: VIEW_SQL})
+    ch = ViewClickHouse(LEGACY_VIEW)
+
+    summary = ch_migrate.sync(scripts, query=ch, dry_run=True)
+
+    assert summary["pending"] == [VIEW_MIGRATION]
+    assert ch.executed == [] and ch.backfills == 0 and ch.records == []
+
+
+def test_a_view_still_writing_a_foreign_column_is_not_recorded(tmp_path):
+    scripts = _scripts(tmp_path, {VIEW_MIGRATION: VIEW_SQL})
+    ch = ViewClickHouse(LEGACY_VIEW, fix_view=False)
+
+    summary = ch_migrate.sync(scripts, query=ch)
+
+    assert summary["failed"][0]["filename"] == VIEW_MIGRATION
+    assert "service_metrics_5m_mv.ts" in summary["failed"][0]["error"]
+    assert ch.records == [] and ch.backfills == 0
+
+
+def test_a_failed_backfill_is_a_warning_not_a_failed_update(tmp_path):
+    scripts = _scripts(tmp_path, {VIEW_MIGRATION: VIEW_SQL})
+    ch = ViewClickHouse(LEGACY_VIEW, backfill_error="TIMEOUT_EXCEEDED")
+
+    summary = ch_migrate.sync(scripts, query=ch)
+
+    assert summary["applied"] == [VIEW_MIGRATION] and summary["failed"] == []
+    assert summary["repairs"][0]["status"] == "failed"
+    status = sync_schema.summarize({}, summary)
+    assert status["ok"] is True
+    assert status["warnings"] and "data repair failed" in status["warnings"][0]
+
+
+def test_view_column_drift_ignores_an_absent_view():
+    assert ch_migrate.view_column_drift(VIEW_MIGRATION, TARGET) == []
+    assert ch_migrate.view_column_drift("migrate-001-other-clickhouse.sql", LEGACY_VIEW) == []
