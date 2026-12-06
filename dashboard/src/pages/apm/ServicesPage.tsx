@@ -1,4 +1,4 @@
-import { ManageModuleTags } from '@/components/tags/ManageTagsDialog'
+import { ModuleTagsLink } from '@/components/tags/ModuleTagsLink'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -132,7 +132,7 @@ export function ServicesPage() {
         title="Service catalog"
         description="Rate, errors, duration and apdex for every instrumented service — worst first, with a one-click deep dive into traces and errors."
         article="services"
-        actions={<div className="flex items-center gap-2"><ManageModuleTags module="apm" /><ApmRangePicker value={range} onChange={setRange} /></div>}
+        actions={<div className="flex items-center gap-2"><ModuleTagsLink module="apm" /><ApmRangePicker value={range} onChange={setRange} /></div>}
       />
 
       {q.isError && (

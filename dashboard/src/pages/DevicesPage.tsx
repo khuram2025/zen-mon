@@ -85,7 +85,6 @@ import { LicenseCapacityNotice } from '@/components/license/LicenseCapacityNotic
 import { toast } from '@/components/ui/Toast'
 import { TagBadge } from '@/components/tags/TagBadge'
 import { TagPicker } from '@/components/tags/TagPicker'
-import { ManageTagsDialog } from '@/components/tags/ManageTagsDialog'
 import { tagColor, tagColorMap, useTags } from '@/hooks/useTags'
 
 // -------------------------------------------------------------------------
@@ -331,7 +330,6 @@ export function DevicesPage() {
   const [columnsOpen, setColumnsOpen] = useState(false)
   // Arriving with a vendor / OS version in the address (a bookmark or a link) shows the panel that holds them.
   const [filtersOpen, setFiltersOpen] = useState(() => !!(params.get('vendor') || params.get('os_version')))
-  const [manageTagsOpen, setManageTagsOpen] = useState(false)
   const [tagEditDevice, setTagEditDevice] = useState<Device | null>(null)
 
   // Everything the API applies exactly goes into the request, so the (at most 200) devices that come back are the right
@@ -843,7 +841,7 @@ export function DevicesPage() {
             onToggle={toggleTag}
             onMode={(m) => patchParams({ tagmode: m === 'all' ? 'all' : null })}
             onClear={() => patchParams({ tag: null, tagmode: null, page: '1' })}
-            onManage={() => setManageTagsOpen(true)}
+            onManage={() => navigate('/devices/tags')}
           />
           <Button variant="outline" size="default" className="h-10" onClick={exportCsv}>
             <Download className="h-4 w-4" />
@@ -1532,7 +1530,6 @@ export function DevicesPage() {
         deviceIds={Array.from(selected)}
         onDone={() => setSelected(new Set())}
       />
-      <ManageTagsDialog open={manageTagsOpen} onOpenChange={setManageTagsOpen} />
       {bulkTemplateOpen && (
         <TemplateAssignDialog
           presetIds={Array.from(selected)}

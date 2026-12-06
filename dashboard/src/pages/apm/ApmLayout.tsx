@@ -1,5 +1,5 @@
 import { Outlet, useLocation } from 'react-router-dom'
-import { Activity, AlertTriangle, Boxes, GitBranch, Globe2, LayoutDashboard, Network, Settings, Target, Users } from 'lucide-react'
+import { Activity, AlertTriangle, Boxes, GitBranch, Globe2, LayoutDashboard, Network, Settings, Target, Tags, Users } from 'lucide-react'
 import { ApmUnderlineNav } from '@/components/apm/explorer'
 
 const tabs = [
@@ -12,6 +12,7 @@ const tabs = [
   { key: 'synthetics', to: '/apm/synthetics', label: 'Synthetics', icon: Activity },
   { key: 'rum', to: '/apm/rum', label: 'RUM', icon: Globe2 },
   { key: 'usage', to: '/apm/usage', label: 'Usage', icon: Users },
+  { key: 'tags', to: '/apm/tags', label: 'Tags', icon: Tags },
   { key: 'settings', to: '/apm/settings', label: 'Settings', icon: Settings },
 ]
 

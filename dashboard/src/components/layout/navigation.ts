@@ -1,5 +1,6 @@
 import {
   Activity,
+  Tags,
   AlertTriangle,
   BarChart3,
   Bell,
@@ -181,6 +182,7 @@ export const NAV_GROUPS: NavGroup[] = [
     zone: 'monitor',
     items: [
       { to: '/devices', label: 'Devices', icon: Router, hint: 'Inventory, health and interfaces', permission: 'devices.view' },
+      { to: '/devices/tags', label: 'Device & Interface Tags', icon: Tags, permission: 'devices.view' },
       { to: '/link-utilization', label: 'Link Utilization', icon: Gauge, hint: 'Interface bandwidth and errors', permission: 'devices.view' },
       {
         to: '/netflow',
@@ -257,6 +259,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/virtualization', label: 'Virtualization', icon: Layers, hint: 'Nutanix, VMware and Hyper-V', permission: 'servers.view' },
       // `/servers/:id` detail pages have no row of their own — All Servers owns them. ("Inventory"
       // now means the Inventory & Compliance module below, so this row is not called that.)
+      { to: '/servers/tags', label: 'Server Tags', icon: Tags, permission: 'servers.view' },
       { to: '/servers/inventory', label: 'All Servers', icon: Server, hint: 'Every monitored host', extra: ['/servers/'], permission: 'servers.view' },
       { to: '/server-baselines', label: 'Baselines', icon: ClipboardCheck, hint: 'Config drift and compliance', permission: 'servers.view' },
       { to: '/server-agents', label: 'Agent Fleet', icon: Bot, section: 'Configuration', hint: 'Installed agents and versions', permission: 'servers.view' },
@@ -294,6 +297,7 @@ export const NAV_GROUPS: NavGroup[] = [
       },
       { to: '/apm/synthetics', label: 'Synthetics', icon: Workflow, hint: 'Scripted uptime journeys', permission: 'apm.view' },
       { to: '/apm/usage', label: 'Usage', icon: BarChart3, hint: 'Pages, users and span volume', permission: 'apm.view' },
+      { to: '/apm/tags', label: 'Application Tags', icon: Tags, permission: 'apm.view' },
       { to: '/apm/settings', label: 'APM Settings', icon: SlidersHorizontal, section: 'Configuration', permission: 'apm.manage' },
     ],
   },
@@ -313,6 +317,7 @@ export const NAV_GROUPS: NavGroup[] = [
         permission: 'service_checks.view',
         children: [
           { to: '/services', label: 'All Checks', icon: Activity, end: true },
+          { to: '/services/tags', label: 'Service & URL Tags', icon: Tags, permission: 'service_checks.view' },
           { to: '/services/groups', label: 'Check Groups', icon: Boxes },
           { to: '/services/maintenance', label: 'Maintenance', icon: Wrench },
           { to: '/services/templates', label: 'Check Templates', icon: LayoutTemplate },

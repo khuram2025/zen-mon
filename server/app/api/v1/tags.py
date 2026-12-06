@@ -19,11 +19,12 @@ just a cosmetic one.
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import scoping
 from app.core.database import get_db
 from app.core.security import get_current_user, user_has_permission
 from app.models.user import User
@@ -193,6 +194,88 @@ async def list_tags(
     await adopt_device_tags(db)
     rows = (await db.execute(text(_SELECT + (" WHERE t.module=:module" if module else "") + " ORDER BY LOWER(t.name), t.module"), {"module": module})).mappings().all()
     return [TagResponse(**r) for r in rows]
+
+
+class CatalogTag(BaseModel):
+    id: UUID
+    name: str
+    color: Optional[str]
+    description: Optional[str]
+
+
+class AssignedAsset(BaseModel):
+    kind: str
+    id: str
+    name: str
+    context: Optional[str]
+    parent_id: Optional[str]
+
+
+class AssetPage(BaseModel):
+    items: list[AssignedAsset]
+    more: bool
+
+
+async def _check_catalog_read(db, user, module):
+    manage = MODULE_PERMISSION[module]
+    if not (await user_has_permission(db, user, manage.replace(".manage", ".view"))
+            or await user_has_permission(db, user, manage)):
+        raise HTTPException(403, "Permission to view this module is required")
+
+
+@router.get("/catalog/{module}", response_model=list[CatalogTag])
+async def module_catalog(module: TagModule, db: AsyncSession = Depends(get_db),
+                         user: User = Depends(get_current_user)):
+    await _check_catalog_read(db, user, module)
+    await adopt_device_tags(db)
+    return (await db.execute(text(
+        "SELECT id, name, color, description FROM tags WHERE module=:module ORDER BY lower(name), id"
+    ), {"module": module})).mappings().all()
+
+
+# All expressions are server-owned. Interface visibility follows its parent device.
+# IDs are row identities; parent_id is used to open the device's interfaces.
+_ASSET_FIELDS = {
+    "devices": ("Device", "a.hostname", "host(a.ip_address)", "NULL", ""),
+    "device_interfaces": ("Interface", "coalesce(nullif(a.if_name,''), nullif(a.if_descr,''), 'Interface ' || a.if_index)",
+                          "d.hostname || ' · ifIndex ' || a.if_index", "d.id::text", " JOIN devices d ON d.id=a.device_id"),
+    "netpath_probes": ("NetPath probe", "a.name", "a.target_host", "NULL", ""),
+    "servers": ("Server", "a.display_name", "a.hostname", "NULL", ""),
+    "service_checks": ("Service check", "a.name", "a.check_type", "NULL", ""),
+    "service_check_templates": ("Check template", "a.name", "a.check_type", "NULL", ""),
+    "apm_services": ("APM service", "a.name", "a.team", "NULL", ""),
+}
+
+
+@router.get("/catalog/{module}/{tag_id}/assets", response_model=AssetPage)
+async def assigned_assets(module: TagModule, tag_id: UUID, offset: int = Query(0, ge=0),
+                          limit: int = Query(50, ge=1, le=100), db: AsyncSession = Depends(get_db),
+                          user: User = Depends(get_current_user)):
+    await _check_catalog_read(db, user, module)
+    name = (await db.execute(text("SELECT name FROM tags WHERE id=:id AND module=:module"),
+                             {"id": tag_id, "module": module})).scalar_one_or_none()
+    if name is None:
+        raise HTTPException(404, "Tag not found in this module")
+    scope = await scoping.visible_tags(db, user)
+    parts = []
+    for table, col, storage in TAG_ARRAY_SURFACES:
+        if MODULE_SURFACES[table] != module:
+            continue
+        if table == "netpath_probes" and not (await user_has_permission(db, user, "netpath.view")
+                                              or await user_has_permission(db, user, "netpath.manage")):
+            continue
+        kind, label, context, parent, join = _ASSET_FIELDS[table]
+        matches = scoping.jsonb_tags_visible if storage == "jsonb" else scoping.text_tags_visible
+        where = matches(f"a.{col}", "tag_names")
+        if scope is not None:
+            visible = scoping.jsonb_tags_visible("d.tags") if table == "device_interfaces" else matches(f"a.{col}")
+            where += f" AND {visible}"
+        parts.append(f"SELECT '{kind}' AS kind, a.id::text AS id, {label} AS name, "
+                     f"{context} AS context, {parent} AS parent_id FROM {table} a{join} WHERE {where}")
+    query = "SELECT * FROM (" + " UNION ALL ".join(parts) + ") assets ORDER BY lower(name), kind, id LIMIT :limit OFFSET :offset"
+    rows = (await db.execute(text(query), {"tag_names": [name.lower()], scoping.SCOPE_PARAM: scope,
+                                          "limit": limit + 1, "offset": offset})).mappings().all()
+    return AssetPage(items=[AssignedAsset(**row) for row in rows[:limit]], more=len(rows) > limit)
 
 
 @router.post("", response_model=TagResponse, status_code=201)
