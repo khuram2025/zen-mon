@@ -322,6 +322,8 @@ function ServiceTestResultPanel({ result }: { result: ServiceTestResult }) {
 }
 
 
+import { useTags } from '@/hooks/useTags'
+
 export function ServiceCheckFormDialog({
   open,
   onOpenChange,
@@ -499,6 +501,7 @@ export function ServiceCheckFormDialog({
     setSaveError(null)
   }, [s])
 
+  const { data: serviceTags = [] } = useTags(open, 'services')
   const [tagDraft, setTagDraft] = useState('')
   useEffect(() => { if (open) setTagDraft('') }, [open])
   function addTag(raw: string) {
@@ -1019,6 +1022,7 @@ export function ServiceCheckFormDialog({
             </Field>
             <Field id="svc-tags" label="Tags" hint="Press Enter or comma to add a tag.">
               <div className="flex min-h-[40px] flex-wrap items-center gap-1 rounded-md border border-border bg-surface2/40 px-2 py-1.5">
+                <datalist id="service-module-tags">{serviceTags.map(t => <option key={t.id} value={t.name} />)}</datalist>
                 {s.tags.map((t) => (
                   <span
                     key={t}
@@ -1037,6 +1041,7 @@ export function ServiceCheckFormDialog({
                 ))}
                 <input
                   {...described('svc-tags', { hint: true })}
+                  list="service-module-tags"
                   value={tagDraft}
                   onChange={(e) => setTagDraft(e.target.value)}
                   onKeyDown={(e) => {

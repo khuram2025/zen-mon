@@ -664,7 +664,7 @@ async def create_user(
     await _assert_unique_identity(db, username=data.username, email=email)
     role_scope = list(role.scope_tags or []) if role is not None else []
     scope_tags = await delegation.validate_assigned_scope(
-        db, current_user, await tag_service.canonicalize_tags(db, data.scope_tags), role_scope=role_scope)
+        db, current_user, await tag_service.canonicalize_tags(db, data.scope_tags, "access"), role_scope=role_scope)
     await delegation.assert_effective_scope_within(db, current_user, scope_tags, role_scope)
 
     directory_info = None
@@ -826,7 +826,7 @@ async def update_user(
         user.timezone = data.timezone
 
     if "scope_tags" in fields and data.scope_tags is not None:
-        canonical = await tag_service.canonicalize_tags(db, data.scope_tags)
+        canonical = await tag_service.canonicalize_tags(db, data.scope_tags, "access")
         if {t.lower() for t in canonical} != {t.lower() for t in (user.scope_tags or [])}:
             if is_self and not await delegation.is_full_admin(db, current_user):
                 raise HTTPException(status_code=400, detail="You cannot change your own visibility scope")

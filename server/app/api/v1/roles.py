@@ -373,7 +373,7 @@ async def create_role(
     perms = _validate_permissions(data.permissions)
     await delegation.assert_can_grant(db, current_user, perms)
     scope_tags = await delegation.validate_role_scope(
-        db, current_user, [], await tag_service.canonicalize_tags(db, data.scope_tags))
+        db, current_user, [], await tag_service.canonicalize_tags(db, data.scope_tags, "access"))
     access = await _clean_page_access(db, current_user, data.page_access, perms, creating=True)
 
     if (await db.execute(select(Role).where(Role.name == name))).scalar_one_or_none():
@@ -455,7 +455,7 @@ async def update_role(
             changes["permissions"] = _diff(before, perms)
 
     if data.scope_tags is not None:
-        canonical = await tag_service.canonicalize_tags(db, data.scope_tags)
+        canonical = await tag_service.canonicalize_tags(db, data.scope_tags, "access")
         current = list(role.scope_tags or [])
         if {t.lower() for t in canonical} != {t.lower() for t in current}:
             await delegation.validate_role_scope(db, current_user, current, canonical)

@@ -57,10 +57,10 @@ export function LinkBulkTagDialog({
         </DialogHeader>
         <div className="space-y-4">
           <FormField label="Add tags">
-            <TagPicker value={add} onChange={setAdd} placeholder="Tags to add…" />
+            <TagPicker module="network" value={add} onChange={setAdd} placeholder="Tags to add…" />
           </FormField>
           <FormField label="Remove tags">
-            <TagPicker value={remove} onChange={setRemove} placeholder="Tags to remove…" allowCreate={false} />
+            <TagPicker module="network" value={remove} onChange={setRemove} placeholder="Tags to remove…" allowCreate={false} />
           </FormField>
         </div>
         <DialogFooter>

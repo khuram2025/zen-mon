@@ -1,6 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 
+export type TagModule = 'network' | 'servers' | 'services' | 'apm'
+export const tagModuleNames: Record<TagModule, string> = {
+  network: 'Device and interface', servers: 'Server', services: 'Service and URL', apm: 'APM application',
+}
+
 export type TagDef = {
   id: string
   name: string
@@ -35,10 +40,10 @@ export function autoTagColor(name: string): string {
   return TAG_PALETTE[sum % TAG_PALETTE.length]
 }
 
-export function useTags(enabled = true) {
+export function useTags(enabled = true, module?: TagModule) {
   return useQuery<TagDef[]>({
-    queryKey: ['tags'],
-    queryFn: async () => (await api.get('/tags')).data,
+    queryKey: ['tags', module || 'all'],
+    queryFn: async () => (await api.get('/tags', { params: { module } })).data,
     enabled,
     staleTime: 30_000,
   })

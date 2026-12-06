@@ -1,3 +1,4 @@
+import { ManageModuleTags } from '@/components/tags/ManageTagsDialog'
 /** All Servers — searchable, filterable fleet list with live resource metrics. */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -244,8 +245,8 @@ export function ServerInventoryPage() {
   // Registry colours so a tag renders identically on Devices, Servers and
   // Link Utilization. Shared query key — one fetch between the three pages.
   const { data: tagRegistry } = useQuery<{ name: string; color: string | null }[]>({
-    queryKey: ['tags'],
-    queryFn: async () => (await api.get('/tags')).data,
+    queryKey: ['tags', 'servers'],
+    queryFn: async () => (await api.get('/tags', { params: { module: 'servers' } })).data,
     staleTime: 5 * 60_000,
   })
   const tagColors = useMemo(() => {
@@ -283,6 +284,7 @@ export function ServerInventoryPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <ManageModuleTags module="servers" />
           <Button variant="outline" size="sm" asChild>
             <Link to="/virtualization">Virtualization</Link>
           </Button>
@@ -402,7 +404,7 @@ export function ServerInventoryPage() {
           <span className="text-xs text-muted">Live refresh paused while servers are selected.</span>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <div className="w-56">
-              <TagPicker value={bulkTags} onChange={setBulkTags} placeholder="Pick tags…" />
+              <TagPicker module="servers" value={bulkTags} onChange={setBulkTags} placeholder="Pick tags…" />
             </div>
             <Button
               variant="outline" size="sm"

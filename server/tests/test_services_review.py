@@ -372,7 +372,7 @@ def test_create_derives_level_and_enforces_scope_tags(monkeypatch):
     from app.schemas.service_check import ServiceCheckCreate
     from app.services import tag_service
 
-    async def canon(db, tags):
+    async def canon(db, tags, module="services"):
         return list(tags or [])
     monkeypatch.setattr(tag_service, "canonicalize_tags", canon)
     db = CheckDB()

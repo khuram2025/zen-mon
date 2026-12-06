@@ -552,7 +552,7 @@ async def bulk_server_action(
         # Canonicalize on add so a server only ever carries registry spellings
         # and new labels auto-register — same contract as devices and links.
         # Both sides compare case-insensitively; "Prod" and "prod" are one tag.
-        add_names = await canonicalize_tags(db, data.tags) if data.action == "add_tags" else []
+        add_names = await canonicalize_tags(db, data.tags, "servers") if data.action == "add_tags" else []
         drop = {t.strip().lower() for t in data.tags}
         for sid, tags in rows:
             current = _json_list(tags)
@@ -706,7 +706,7 @@ async def update_server(
         sets.append("tags = CAST(:tags AS jsonb)")
         # Same contract as the bulk path: registry spellings only, unknown
         # labels auto-register. This PATCH used to bypass canonicalization.
-        params["tags"] = json.dumps(await canonicalize_tags(db, data.tags))
+        params["tags"] = json.dumps(await canonicalize_tags(db, data.tags, "servers"))
     if not sets:
         return await get_server(server_id, db, user)
     sql = f"UPDATE servers SET {', '.join(sets)}, updated_at = NOW() WHERE id = :id RETURNING *"
