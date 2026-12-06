@@ -391,6 +391,9 @@ async def test_interface_targets_intersect_and_follow_tag_membership(world, monk
         assert saved.status_code == 201, saved.text
         rule = saved.json()["id"]
         assert saved.json()["interface_scope"] == scope
+        for did, applies in [(a, True), (b, True), (c, False)]:
+            items = client.get("/api/v1/alert-rules/for-asset", params={"asset_kind": "device", "asset_id": did}).json()["items"]
+            assert (rule in {item["id"] for item in items}) == applies
         assert client.put(f"/api/v1/alert-rules/{rule}", json={"metric": "cpu"}).status_code == 422
     with manager(db, role="scoped-reader", role_scope_tags=("another-team",), username="limited") as client:
         options = client.post("/api/v1/link-utilization/target-options/interfaces",

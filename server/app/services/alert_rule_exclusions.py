@@ -314,8 +314,20 @@ _RULE_FIELDS = (
     "id, name, description, enabled, metric, operator, threshold, severity, trigger_on, "
     "device_id, group_id, device_type, location, scope_tag, server_id, target, trap_oid, "
     "service_check_id, service_check_group_id, conditions, priority, profile_id, if_role, "
-    "min_duration, clear_duration"
+    "min_duration, clear_duration, interface_scope"
 )
+
+
+async def _covers_inventory(db, rule, kind, asset):
+    if not covers(rule, kind, asset):
+        return False
+    scope = _get(rule, "interface_scope")
+    if not scope:
+        return True
+    from app.services.interface_alert_scope import inventory_query, inventory_params
+    query = inventory_query(scope) + " AND di.device_id = :asset_id"
+    return bool(await db.scalar(text("SELECT EXISTS (" + query + ")"),
+                                {**inventory_params(scope), "asset_id": asset["id"]}))
 
 
 async def rules_for_asset(db: AsyncSession, kind: str, asset: dict) -> list[dict]:
@@ -327,7 +339,7 @@ async def rules_for_asset(db: AsyncSession, kind: str, asset: dict) -> list[dict
     out = []
     for r in rows:
         rule = dict(r)
-        if not covers(rule, kind, asset):
+        if not await _covers_inventory(db, rule, kind, asset):
             continue
         rid = str(rule["id"])
         pinned = pinned_to(rule, kind, asset["id"])
@@ -376,7 +388,7 @@ async def exclude(db: AsyncSession, user, rule: dict, kind: str, asset_id,
     asset = await _check_asset(db, user, kind, asset_id)
     if pinned_to(rule, kind, asset["id"]):
         raise ExclusionError(422, f"This rule only watches this {kind}: disable or delete the rule instead.")
-    if not covers(rule, kind, asset):
+    if not await _covers_inventory(db, rule, kind, asset):
         raise ExclusionError(422, f"This rule does not apply to this {kind}.")
     reason = (reason or "").strip()[:REASON_MAX] or None
     col = "device_id" if kind == "device" else "server_id"
