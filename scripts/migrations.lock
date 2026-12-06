@@ -200,3 +200,4 @@ d0a45da7003b50a756fc4ecbde48174e6e3a5e960355e6eff0d49e44b7dcc0a6  migrate-211-co
 0a150b26d02a19988bbda2257b3d0e00c1e1c895a2159084d9f19a51a4fb28ae  migrate-214-session-timeouts.sql
 969bbf3f57a15c0c7d3c512f905a00550a63f115753597453adb728e1d8789d8  migrate-215-sensor-capabilities.sql
 44bacde414aa2df7e34b349c52d18e96a6558bfc53b838ee00bdc6e302b75fc5  migrate-216-service-metrics-5m-mv-columns-clickhouse.sql
+feda8d407b26b668bf13148ca293bfe5a9e6ba92a33422dba5dba23d7ea87f49  migrate-217-interface-alert-scope.sql

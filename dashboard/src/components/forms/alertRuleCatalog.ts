@@ -1,3 +1,4 @@
+import { interfaceCondition } from '../../lib/interfaceState'
 /**
  * Alert rule catalogue: every rule metric the server accepts, the family it belongs to, the inputs it
  * takes and which timers its evaluator honours, the server validators mirrored for the wizard, the
@@ -163,7 +164,7 @@ export const METRICS: ReadonlyArray<MetricSpec> = [
   { key: 'if_speed_changed', label: 'Interface speed changed', short: 'Interface speed change', source: 'device', kind: 'event',
     fixed: { operator: '==', threshold: 1 }, single: true,
     hint: 'Fires when the negotiated speed of an up interface changes (for example 1 Gb/s to 100 Mb/s). Speeds reported while the link is down never count.' },
-  { key: 'if_oper_status', label: 'Interface down (oper status)', short: 'Interface down', source: 'device', kind: 'level' },
+  { key: 'if_oper_status', label: 'Interface operational state', short: 'Interface state', source: 'device', kind: 'level', defaults: { operator: '==', threshold: 2 } },
   // SNMP device metrics.
   { key: 'cpu', label: 'Device CPU (%)', short: 'CPU', source: 'device', kind: 'level', ...pctLevel, defaults: { operator: '>', threshold: 90 } },
   { key: 'memory', label: 'Device memory (%)', short: 'Memory', source: 'device', kind: 'level', ...pctLevel, defaults: { operator: '>', threshold: 90 } },
@@ -563,7 +564,7 @@ export function conditionText(c: Cond, idx?: TemplateIndex): string {
     return `${name} ${OP_WORD[normalizeOperator(c.operator)] || c.operator} ${num(c.threshold)}${u}`
   }
   const spec = metricSpec(m)
-  if (m === 'if_oper_status') return 'Interface down'
+  if (m === 'if_oper_status') return interfaceCondition(c.operator, Number(c.threshold))
   if (m === 'ping_status') return Number(c.threshold) === 0 && normalizeOperator(c.operator) === '==' ? 'Device down' : `Ping status ${limitWords(m, c.operator, c.threshold)}`
   if (m === 'vm_alarm') return Number(c.threshold) >= 2 ? 'Red platform alarm' : 'Red or yellow platform alarm'
   if (spec?.fixed) return spec.short

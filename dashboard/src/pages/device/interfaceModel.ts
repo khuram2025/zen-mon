@@ -8,6 +8,7 @@
  * failures. */
 
 export type InterfaceRecord = {
+  tags?: string[]
   id: number
   if_index: number
   if_name: string | null

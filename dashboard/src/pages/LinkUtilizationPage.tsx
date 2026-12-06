@@ -39,9 +39,8 @@ import { Card, CardContent } from '@/components/ui/Card'
 import { Input } from '@/components/ui/Input'
 import { Label } from '@/components/ui/Label'
 import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/Dialog'
-import { FormField } from '@/components/ui/FormField'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/Select'
@@ -50,7 +49,8 @@ import { TimeRangePicker, useTimeRange, type TimeRange } from '@/components/Time
 import { netflowInterfaceLinks } from '@/lib/netflow/interfaceLinks'
 import { toast } from '@/components/ui/Toast'
 import { TagBadge } from '@/components/tags/TagBadge'
-import { TagPicker } from '@/components/tags/TagPicker'
+import { LinkBulkTagDialog } from '@/components/tags/LinkBulkTagDialog'
+import { useCan } from '@/stores/auth'
 import { chartFont } from '@/lib/chartTheme'
 
 type LinkRow = {
@@ -438,6 +438,8 @@ export function LinkUtilizationPage() {
   const [sort, setSort] = useState('util')
   /** Checkbox selection for bulk tagging, keyed `${device_id}:${if_index}`. */
   const [checked, setChecked] = useState<Set<string>>(new Set())
+  const canTag = useCan()('devices.manage')
+  const [singleTagLink, setSingleTagLink] = useState<LinkKey | null>(null)
   const [bulkTagOpen, setBulkTagOpen] = useState(false)
   const [selected, setSelected] = useState<LinkKey | null>(null)
   const [alertOpen, setAlertOpen] = useState(false)
@@ -743,9 +745,9 @@ export function LinkUtilizationPage() {
                       Clear
                     </button>
                   </div>
-                  <Button variant="outline" size="sm" onClick={() => setBulkTagOpen(true)}>
-                    <Tags className="h-3.5 w-3.5" /> Tags
-                  </Button>
+                  {canTag && <Button variant="outline" size="sm" onClick={() => setBulkTagOpen(true)}>
+                    <Tags className="h-3.5 w-3.5" /> Manage interface tags
+                  </Button>}
                 </div>
               )}
             </div>
@@ -857,7 +859,13 @@ export function LinkUtilizationPage() {
                             <FavoriteStar row={row} />
                             <ChevronRight className={cn('h-3.5 w-3.5 text-muted transition-transform', isSel && 'rotate-90 text-primary')} />
                             <div>
-                              <div className="text-sm font-medium">{label}</div>
+                              <div className="flex items-center gap-2 text-sm font-medium">{label}
+                                {canTag && <button type="button" title="Manage interface tags" aria-label={`Manage tags for ${row.hostname} ${label}`}
+                                  className="rounded p-1 text-muted hover:text-primary"
+                                  onClick={e => { e.stopPropagation(); setSingleTagLink({ device_id: row.device_id, if_index: row.if_index }); setBulkTagOpen(true) }}>
+                                  <Tags className="h-3.5 w-3.5" />
+                                </button>}
+                              </div>
                               <div className="text-xs text-muted">
                                 <Link
                                   to={`/devices/${row.device_id}`}
@@ -996,9 +1004,9 @@ export function LinkUtilizationPage() {
 
       <LinkBulkTagDialog
         open={bulkTagOpen}
-        onOpenChange={setBulkTagOpen}
-        links={Array.from(checked).map(parseLinkKey)}
-        onDone={() => setChecked(new Set())}
+        onOpenChange={open => { setBulkTagOpen(open); if (!open) setSingleTagLink(null) }}
+        links={singleTagLink ? [singleTagLink] : Array.from(checked).map(parseLinkKey)}
+        onDone={() => { if (!singleTagLink) setChecked(new Set()) }}
       />
     </div>
   )
@@ -1797,78 +1805,6 @@ function LinkAlertDialog({
             {create.isPending
               ? <Loader2 className="h-4 w-4 animate-spin" />
               : isEdit ? 'Save changes' : 'Create rule'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-// =========================================================================
-// Bulk tagging — same shape as the devices page dialog, so the two surfaces
-// behave identically: add is a union, remove is a difference, everything else
-// on the link is left alone.
-// =========================================================================
-
-function LinkBulkTagDialog({
-  open, onOpenChange, links, onDone,
-}: {
-  open: boolean
-  onOpenChange: (o: boolean) => void
-  links: LinkKey[]
-  onDone: () => void
-}) {
-  const qc = useQueryClient()
-  const [add, setAdd] = useState<string[]>([])
-  const [remove, setRemove] = useState<string[]>([])
-  useEffect(() => {
-    if (!open) { setAdd([]); setRemove([]) }
-  }, [open])
-
-  const run = useMutation({
-    mutationFn: async () =>
-      (await api.post('/link-utilization/bulk-tag', { links, add, remove }))
-        .data as { updated: number },
-    onSuccess: (res) => {
-      toast.success(`Tags updated on ${res.updated} link${res.updated === 1 ? '' : 's'}`)
-      qc.invalidateQueries({ queryKey: ['link-utilization'] })
-      qc.invalidateQueries({ queryKey: ['tags'] })
-      onOpenChange(false)
-      onDone()
-    },
-    onError: (e: any) => toast.error('Bulk tag failed', apiErrorMessage(e)),
-  })
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Tags className="h-5 w-5 text-primary" />
-            Tag {links.length} link{links.length === 1 ? '' : 's'}
-          </DialogTitle>
-          <DialogDescription>
-            Added tags are appended; removed tags are taken off. Other tags on each
-            link stay untouched.
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4">
-          <FormField label="Add tags">
-            <TagPicker value={add} onChange={setAdd} placeholder="Tags to add…" />
-          </FormField>
-          <FormField label="Remove tags">
-            <TagPicker value={remove} onChange={setRemove} placeholder="Tags to remove…" allowCreate={false} />
-          </FormField>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={run.isPending}>
-            Cancel
-          </Button>
-          <Button
-            onClick={() => run.mutate()}
-            disabled={run.isPending || (add.length === 0 && remove.length === 0)}
-          >
-            {run.isPending ? 'Applying…' : `Apply to ${links.length}`}
           </Button>
         </DialogFooter>
       </DialogContent>

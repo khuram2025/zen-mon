@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ChevronRight, CircleDashed, CircleSlash,
-  Gauge, HelpCircle, Info, Loader2, MinusCircle, Pencil, Search, XCircle,
+  Gauge, HelpCircle, Info, Loader2, MinusCircle, Pencil, Search, Tags, XCircle,
 } from 'lucide-react'
 import { DeviceWidgetGrid } from '@/components/devices/DeviceWidgetGrid'
 import { api } from '@/lib/api'
@@ -19,6 +19,7 @@ import { Table, TBody, THead, Td, Th, Tr } from '@/components/ui/Table'
 import { toast } from '@/components/ui/Toast'
 import { INTERFACE_ROLES, roleLabel } from '@/components/alerts/thresholdModel'
 import { useCan } from '@/stores/auth'
+import { LinkBulkTagDialog } from '@/components/tags/LinkBulkTagDialog'
 import { Legend, Panel, SERIES_COLORS, Sparkline, TimeSeriesPanel } from './charts'
 import { formatAbsolute, formatBitRate, formatBitRateAxis, formatLinkSpeed, formatRelative, formatUsagePct, MISSING } from './format'
 import { UsageBar } from './KpiTile'
@@ -88,6 +89,7 @@ export function InterfacesTab({ device, range }: { device: DeviceRecord; range: 
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [expandedIdx, setExpandedIdx] = useState<number | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [tagLinks, setTagLinks] = useState<{device_id: string; if_index: number}[]>([])
   const [speedDialog, setSpeedDialog] = useState<{ mode: 'single' | 'bulk'; rows: Row[] } | null>(null)
 
   const qc = useQueryClient()
@@ -311,6 +313,11 @@ export function InterfacesTab({ device, range }: { device: DeviceRecord; range: 
           <FilterHelp />
         </div>
         <div className="flex items-center gap-2">
+          {canSetRole && selectedRows.length > 0 && (
+            <Button size="sm" variant="outline" onClick={() => setTagLinks(selectedRows.map(r => ({ device_id: deviceId, if_index: r.if_index })))}>
+              Manage interface tags ({selectedRows.length})
+            </Button>
+          )}
           {selected.size > 0 && (
             <Button size="sm" variant="outline" className="h-8 text-xs" onClick={() => setSpeedDialog({ mode: 'bulk', rows: selectedRows })}>
               <Gauge className="h-3.5 w-3.5" />
@@ -386,8 +393,16 @@ export function InterfacesTab({ device, range }: { device: DeviceRecord; range: 
                       </Td>
                       <Td><StatusCell row={r} /></Td>
                       <Td>
-                        <div className="font-medium text-text">{r.name}</div>
+                        <div className="flex items-center gap-2 font-medium text-text">{r.name}
+                          {canSetRole && <button type="button" title="Manage interface tags" aria-label={`Manage tags for ${r.name}`}
+                            className="rounded p-1 text-muted hover:text-primary"
+                            onClick={e => { e.stopPropagation(); setTagLinks([{ device_id: deviceId, if_index: r.if_index }]) }}>
+                            <Tags className="h-3.5 w-3.5" />
+                          </button>}
+                        </div>
                         <div className="text-xs text-muted">{typeGroupLabel(r.group)}</div>
+                        {!!r.tags?.length && <div className="flex flex-wrap gap-1">{r.tags.map(tag =>
+                          <span className="rounded bg-surface2 px-1.5 text-xs" key={tag}>{tag}</span>)}</div>}
                       </Td>
                       <Td className="max-w-[220px] truncate text-muted">{r.description ?? MISSING}</Td>
                       <Td onClick={(e) => e.stopPropagation()}>
@@ -512,6 +527,7 @@ export function InterfacesTab({ device, range }: { device: DeviceRecord; range: 
         ) },
       ]} />
 
+      <LinkBulkTagDialog open={tagLinks.length > 0} links={tagLinks} onOpenChange={open => { if (!open) setTagLinks([]) }} onDone={() => setSelected(new Set())} />
       <SpeedDialog
         open={!!speedDialog}
         rows={speedDialog?.rows ?? []}

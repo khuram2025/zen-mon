@@ -122,12 +122,19 @@ def describe_scope(rule, names: dict | None = None) -> dict:
                     "label": f"Service checks in group {n.get('service_group') or ''}".strip(),
                     "target": target}
         return {"kind": "global", "label": "All service checks", "target": target}
+    # Additional port selectors intersect the ordinary device scope.
+    selectors = _get(rule, "interface_scope") or {}
+    selection = ", ".join(f"{len(selectors[k])} {label}" for k, label in (
+        ("device_ids", "devices"), ("group_ids", "device groups"),
+        ("interface_ids", "interfaces"), ("tag_ids", "interface tags")) if selectors.get(k))
     # Device family: device, or a filter combination (ANDed by the engine).
     if _get(rule, "device_id"):
         label = f"Device {n.get('device') or ''}".strip()
         if target:
             label += f", interface {target}"
-        return {"kind": "interface" if target else "device", "label": label, "target": target}
+        if selection:
+            label += f" · Selected {selection}"
+        return {"kind": "interface" if target or selection else "device", "label": label, "target": target}
     parts = []
     kind = "global"
     if _get(rule, "profile_id"):
@@ -151,6 +158,9 @@ def describe_scope(rule, names: dict | None = None) -> dict:
     from app.services.server_availability import is_down_rule
     noun = "All devices and servers" if is_down_rule(rule) else "All devices"
     label = noun + ((" " + ", ".join(parts)) if parts else "")
+    if selection:
+        label += f" · Selected {selection}"
+        kind = "interface"
     if _get(rule, "if_role"):
         from app.services.interface_roles import ROLE_LABELS
         label += f" — {ROLE_LABELS.get(_get(rule, 'if_role'), _get(rule, 'if_role')).lower()} interfaces"
@@ -294,9 +304,17 @@ async def affected(db: AsyncSession, rule) -> dict:
             return {"count": None, "noun": "APM services" if fam == "apm" else "tracked endpoints",
                     "shared": not bool(_get(rule, "target"))}
         # device family
-        if _get(rule, "device_id"):
+        selectors = _get(rule, "interface_scope")
+        if not selectors and _get(rule, "device_id"):
             return {"count": 1, "noun": "device", "shared": False}
         where, params = [], {}
+        if selectors:
+            from app.services.interface_alert_scope import inventory_params, inventory_query
+            where.append("d.id IN (SELECT device_id FROM (" + inventory_query(selectors) + ") ports)")
+            params.update(inventory_params(selectors))
+            if _get(rule, "device_id"):
+                where.append("d.id = :explicit_device")
+                params["explicit_device"] = _get(rule, "device_id")
         if _get(rule, "profile_id"):
             # The template and every template customised from it (migrate-193).
             from app.services.device_templates.family import descendants

@@ -363,6 +363,52 @@ async def test_uplink_rule_covers_uplinks_only_and_roles_never_change_monitored(
     assert hit == ["2", "4"]
 
 
+@pytest.mark.asyncio
+async def test_interface_targets_intersect_and_follow_tag_membership(world, monkeypatch):
+    from app.services import network_alert_service as worker, network_history
+
+    db = world.db
+    group = add_group(db, "WAN sites")
+    a = add_device(db, "branch-a", "192.0.2.71", group=group)
+    b = add_device(db, "branch-b", "192.0.2.72", group=group)
+    c = add_device(db, "outside", "192.0.2.73")
+    ports = {(did, idx): str(db.scalar(
+        "INSERT INTO device_interfaces (device_id, if_index, if_name, admin_status, monitored, last_up_at) "
+        "VALUES ($1,$2,$3,'up',true,now()) RETURNING id", did, idx, f"port{idx}"))
+        for did in (a, b, c) for idx in (1, 2)}
+    with manager(db) as client:
+        tagged = [{"device_id": d, "if_index": i} for d, i in [(a, 1), (a, 2), (b, 1), (c, 1)]]
+        response = client.post("/api/v1/link-utilization/bulk-tag", json={"links": tagged, "add": ["WAN-edge"]})
+        assert response.status_code == 200, response.text
+        tid = str(db.scalar("SELECT id FROM tags WHERE name='WAN-edge'"))
+        choices = client.post("/api/v1/link-utilization/target-options/interfaces", json={"search": "branch-a"})
+        assert {r["id"] for r in choices.json()} == {ports[(a, 1)], ports[(a, 2)]}
+        scope = {"tag_ids": [tid], "group_ids": [group], "device_ids": [a, b, c],
+                 "interface_ids": [ports[(a, 1)], ports[(b, 1)], ports[(b, 2)], ports[(c, 1)]]}
+        body = {"name": "WAN down", "metric": "if_oper_status", "operator": "==", "threshold": 2,
+                "interface_scope": scope, "severity": "warning", "min_duration": 0}
+        saved = client.post("/api/v1/alert-rules", json=body)
+        assert saved.status_code == 201, saved.text
+        rule = saved.json()["id"]
+        assert saved.json()["interface_scope"] == scope
+        assert client.put(f"/api/v1/alert-rules/{rule}", json={"metric": "cpu"}).status_code == 422
+    with manager(db, role="scoped-reader", role_scope_tags=("another-team",), username="limited") as client:
+        options = client.post("/api/v1/link-utilization/target-options/interfaces",
+                              json={"search": "", "selected": [ports[(a, 1)]]})
+        assert options.status_code == 200 and options.json() == []
+    history = {k: {"if_oper_status": [(T0+i*60, 2.0) for i in range(5)]} for k in ports}
+    monkeypatch.setattr(network_history, "fetch_history", lambda *args: ({}, history))
+    monkeypatch.setattr(worker, "dispatch_to_channels", _no_dispatch)
+    async with session(db) as sess:
+        await worker.evaluate_network_rules(sess, now=T0 + 245)
+    active = "SELECT device_id::text, metadata->>'if_index' FROM alerts WHERE rule_id=$1 AND status='active'"
+    assert set(map(tuple, db.query(active, rule))) == {(a, "1"), (b, "1")}
+    db.execute("UPDATE device_interfaces SET tags='[]' WHERE id=$1", int(ports[(a, 1)]))
+    async with session(db) as sess:
+        await worker.evaluate_network_rules(sess, now=T0 + 250)
+    assert set(map(tuple, db.query(active, rule))) == {(b, "1")}
+
+
 # ── Permissions and validation ──────────────────────────────────────────────
 
 def test_override_permissions_and_validation(world):

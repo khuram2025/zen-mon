@@ -25,6 +25,9 @@ async function load(contents) {
 }
 
 const C = await load(`export * from './src/components/forms/alertRuleCatalog'`)
+assert.equal(C.conditionText({metric:'if_oper_status', operator:'eq', threshold:2}), 'Interface down')
+assert.equal(C.conditionText({metric:'if_oper_status', operator:'==', threshold:1}), 'Interface up')
+assert.equal(C.newCondition('if_oper_status').threshold, 2)
 
 // ── Families and operators ──────────────────────────────────────────────────
 const fam = (metric, extra = {}) => C.ruleSource({ metric, ...extra })

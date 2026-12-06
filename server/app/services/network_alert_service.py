@@ -757,7 +757,7 @@ async def _load_rules(db: AsyncSession) -> list:
         return text(
             f"SELECT id, name, metric, operator, threshold, severity, min_duration, {clear}, "
             f"notify_channels, cooldown, device_id, group_id, device_type, location, scope_tag, target, "
-            f"recovery_alert, conditions, condition_logic, {{tpl}}, "
+            f"recovery_alert, conditions, condition_logic, to_jsonb(alert_rules)->'interface_scope' AS interface_scope, {{tpl}}, "
             f"email_subject, email_body, sms_template, recovery_email_subject, recovery_email_body, recovery_sms_template, "
             f"schedule_start, schedule_end, schedule_days, {prio} "
             f"FROM alert_rules WHERE enabled = true "
@@ -826,7 +826,24 @@ async def evaluate_network_rules(db: AsyncSession, *, now: float | None = None) 
     maintenance_cache = {}
     history_cache = {}
     speed_changes = None    # loaded once, by the first speed-change rule
+    from app.services.interface_alert_scope import inventory_params, inventory_query
     for rule in rules:
+        scope = getattr(rule, "interface_scope", None)
+        ports = None
+        if scope:
+            rows = await db.execute(text(inventory_query(scope)), inventory_params(scope))
+            ports = {(str(did), idx) for did, idx in rows.all()}
+            # End incidents silently when a port leaves the selected inventory.
+            open_rows = (await db.execute(text(
+                "SELECT id, device_id, metadata->>'if_index' FROM alerts WHERE rule_id = :id "
+                "AND status IN ('active','acknowledged') AND metadata ? 'if_index'"
+            ), {"id": rule.id})).all()
+            expired = [aid for aid, did, idx in open_rows if str(idx).isdigit()
+                       and (str(did), int(idx)) not in ports]
+            if expired:
+                await db.execute(text("UPDATE alerts SET status='resolved', resolved_at=now() "
+                                      "WHERE id = ANY(CAST(:ids AS uuid[])) AND status IN ('active','acknowledged')"),
+                                 {"ids": expired})
         conditions = rule.conditions
         if isinstance(conditions, str):
             conditions = json.loads(conditions)
@@ -907,7 +924,8 @@ async def evaluate_network_rules(db: AsyncSession, *, now: float | None = None) 
             role_rules = family.roles(dev.get('profile_id')) if role else None
             bound_entities = list(entities(
                     conditions, scalar.get(did, {}), device_ifs, interfaces.get(did, []),
-                    lambda iface: _iface_matches_target(iface, rule.target)
+                    lambda iface: (ports is None or (did, iface["if_index"]) in ports)
+                    and _iface_matches_target(iface, rule.target)
                     and _iface_matches_role(iface, role, role_rules)))
             # Keep pre-upgrade aggregate template incidents on their original
             # identity until observed recovery; new incidents are per component.

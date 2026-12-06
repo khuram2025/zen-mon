@@ -769,6 +769,45 @@ class LinkRef(BaseModel):
     if_index: int
 
 
+class TargetOptions(BaseModel):
+    search: str = Field(default="", max_length=160)
+    selected: list[str] = Field(default_factory=list, max_length=250)
+
+
+@router.post("/target-options/{kind}")
+async def target_options(kind: str, payload: TargetOptions, db: AsyncSession = Depends(get_db),
+                         user: User = Depends(require_permission("devices.view"))):
+    """Search inventory, including monitored links without recent traffic samples."""
+    if kind not in ("devices", "interfaces"):
+        raise HTTPException(404, "Unknown target type")
+    scope = await scoping.visible_tags(db, user)
+    visible = scoping.jsonb_tags_visible("d.tags") if scope is not None else "true"
+    source = "devices d"
+    key, label = "d.id", "concat(d.hostname, ' · ', host(d.ip_address))"
+    if kind == "interfaces":
+        source += " JOIN device_interfaces di ON di.device_id = d.id AND di.monitored"
+        key = "di.id"
+        label = """concat(d.hostname, ' · ', coalesce(nullif(di.if_name,''), nullif(di.if_descr,''), 'Interface'),
+                          ' (#', di.if_index, ')', CASE WHEN nullif(di.if_alias,'') IS NOT NULL
+                          THEN ' · ' || di.if_alias ELSE '' END)"""
+    try:
+        selected = [UUID(k) for k in payload.selected] if kind == "devices" else [int(k) for k in payload.selected]
+        if kind == "interfaces" and any(i <= 0 or i > 9223372036854775807 for i in selected):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(422, "Invalid inventory selection")
+    id_type = "uuid" if kind == "devices" else "bigint"
+    sql = f"""WITH inventory AS (SELECT {key} AS id, {label} AS label FROM {source} WHERE {visible}),
+            hits AS (SELECT * FROM inventory WHERE strpos(lower(label),lower(:search)) > 0
+                     ORDER BY label,id LIMIT 60)
+            SELECT id::text, label FROM hits UNION SELECT id::text, label FROM inventory WHERE id = ANY(CAST(:selected AS {id_type}[]))
+            ORDER BY label,id"""
+    params = {"search": payload.search.strip(), "selected": selected}
+    if scope is not None:
+        params[scoping.SCOPE_PARAM] = scope
+    return (await db.execute(text(sql), params)).mappings().all()
+
+
 class LinkTagsUpdate(BaseModel):
     """Full replacement of one link's tags."""
     tags: list[str] = Field(default_factory=list, max_length=50)

@@ -1042,7 +1042,7 @@ async def get_device_interfaces(
             SELECT id, if_index, if_name, if_descr, if_alias, if_type, if_speed,
                    configured_speed_bps,
                    mac_address::text AS mac_address, admin_status, oper_status,
-                   monitored, first_seen, last_seen, {last_up}
+                   tags, monitored, first_seen, last_seen, {last_up}
             FROM device_interfaces
             WHERE device_id = :id
             ORDER BY if_index

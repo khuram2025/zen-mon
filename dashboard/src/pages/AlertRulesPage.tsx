@@ -32,6 +32,8 @@ import {
 import { eventExpiryFromApi, expiryWindowLabel } from '@/features/escalation/eventExpiry'
 import { RecommendedRulesPanel } from '@/pages/alertRules/RecommendedRulesPanel'
 
+import { selectionSummary } from '@/components/forms/InterfaceTargets'
+
 function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<string, string>, channelNames?: Map<string, string>): string {
   if (isApmEvent(r.metric)) return r.target ? (r.metric === 'apm_synthetic_down' ? 'One scenario' : 'One SLO') : apmEventScope(r.metric).all
   const family = ruleSource(r)
@@ -80,7 +82,7 @@ function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<st
   if (r.metric === 'trap') return 'Traps'
   // An unscoped Device Down rule also pages for agent servers (server_availability.is_down_rule).
   if (downRuleCoversServers(r)) return 'All + servers'
-  return 'All'
+  return selectionSummary(r.interface_scope || {}) ? 'Selected interfaces' : 'All'
 }
 
 /** The escalation route the server resolves for a rule; null while the policies are unknown. */
@@ -370,9 +372,9 @@ export function AlertRulesPage() {
                     </Td>
                     <Td>
                       <Badge variant="outline" className="text-2xs">{scopeLabel(r, serverNames, allGroupNames, channelNames)}</Badge>
-                      {(r.profile_id || r.if_role) && (
+                      {(r.profile_id || r.if_role || selectionSummary(r.interface_scope || {})) && (
                         <div className="mt-1 text-2xs text-muted" title={r.pack_key ? 'Accepted from a template’s recommended rules' : undefined}>
-                          {[r.profile_id ? 'Template devices' : null, r.if_role ? `${roleLabel(r.if_role)} interfaces` : null].filter(Boolean).join(' · ')}
+                          {[selectionSummary(r.interface_scope || {}), r.profile_id ? 'Template devices' : null, r.if_role ? `${roleLabel(r.if_role)} interfaces` : null].filter(Boolean).join(' · ')}
                         </div>
                       )}
                       {exclusionBadge(r.exclusion_count) && (
