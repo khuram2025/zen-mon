@@ -11,6 +11,7 @@ labels the registry has never seen auto-register instead of erroring —
 CSV imports and raw API clients keep working with zero ceremony.
 """
 
+from typing import Literal
 import json
 
 from sqlalchemy import text
@@ -59,6 +60,14 @@ TAG_SCOPE_COLUMNS: tuple[tuple[str, str, str | None], ...] = (
 )
 
 
+TagModule = Literal["network", "servers", "services", "apm"]
+MODULE_PERMISSION = {"network": "devices.manage", "servers": "servers.manage",
+                     "services": "service_checks.manage", "apm": "apm.manage"}
+MODULE_SURFACES = {"devices": "network", "device_interfaces": "network", "netpath_probes": "network",
+                   "servers": "servers", "apm_services": "apm", "service_checks": "services",
+                   "service_check_templates": "services"}
+
+
 def auto_color(name: str) -> str:
     """Deterministic palette pick so a tag gets the same color everywhere."""
     return PALETTE[sum(name.lower().encode()) % len(PALETTE)]
@@ -103,52 +112,33 @@ def tag_set(raw) -> set[str]:
     return {str(t).strip().lower() for t in raw if t and str(t).strip()}
 
 
-async def canonicalize_tags(db: AsyncSession, raw) -> list[str]:
-    """Map each tag to its registry spelling, registering unknown ones.
-
-    Runs inside the caller's transaction — a failed device write also rolls
-    back any tags it would have registered.
-    """
-    out: list[str] = []
-    for t in clean_tags(raw):
-        row = (await db.execute(
-            text("SELECT name FROM tags WHERE LOWER(name) = LOWER(:n)"),
-            {"n": t},
-        )).first()
-        if row:
-            out.append(row[0])
-            continue
-        await db.execute(
-            text("INSERT INTO tags (name, color) VALUES (:n, :c) ON CONFLICT DO NOTHING"),
-            {"n": t, "c": auto_color(t)},
-        )
-        out.append(t)
+async def canonicalize_tags(db: AsyncSession, raw, module: str = "network") -> list[str]:
+    """Assign canonical names within one module, preserving concurrent first writes."""
+    out = []
+    for name in clean_tags(raw):
+        params = {"module": module, "name": name, "color": auto_color(name)}
+        lookup = text("SELECT name FROM tags WHERE module=:module AND lower(name)=lower(:name)")
+        canonical = (await db.execute(lookup, params)).scalar()
+        if canonical is None:
+            await db.execute(text("INSERT INTO tags(module,name,color) VALUES (:module,:name,:color) "
+                                  "ON CONFLICT DO NOTHING"), params)
+            canonical = (await db.execute(lookup, params)).scalar_one()
+        out.append(canonical)
     return out
 
 
 async def adopt_device_tags(db: AsyncSession, commit: bool = True) -> int:
-    """Register any labels found on a tagged surface the registry doesn't know.
-
-    Covers fleets that tagged rows before the registry existed and rows written
-    by paths that bypass canonicalize_tags(). Named for devices for backwards
-    compatibility; it sweeps every surface in TAG_ARRAY_SURFACES.
-    """
-    union = " UNION ".join(
-        f"""SELECT DISTINCT el
-            FROM {tbl} t, {"jsonb_array_elements_text(COALESCE(t." + col + ", '[]'::jsonb))"
-                           if kind == "jsonb"
-                           else "unnest(COALESCE(t." + col + ", ARRAY[]::text[]))"} el
-            WHERE btrim(el) <> ''
-              AND NOT EXISTS (SELECT 1 FROM tags x WHERE LOWER(x.name) = LOWER(el))"""
-        for tbl, col, kind in TAG_ARRAY_SURFACES
-    )
-    missing = (await db.execute(text(union))).scalars().all()
-    for name in missing:
-        name = name.strip()[:MAX_TAG_LEN]
-        await db.execute(
-            text("INSERT INTO tags (name, color) VALUES (:n, :c) ON CONFLICT DO NOTHING"),
-            {"n": name, "c": auto_color(name)},
-        )
-    if missing and commit:
+    """Adopt assignments from imports that wrote the inventory directly."""
+    missing = []
+    for tbl, col, kind in TAG_ARRAY_SURFACES:
+        module = MODULE_SURFACES[tbl]
+        elements = f"jsonb_array_elements_text(t.{col})" if kind == "jsonb" else f"unnest(t.{col})"
+        missing.append(f"SELECT DISTINCT '{module}' AS module, btrim(el) AS name FROM {tbl} t, {elements} el "
+                       f"WHERE btrim(el) <> '' AND NOT EXISTS (SELECT 1 FROM tags x WHERE "
+                       f"x.module='{module}' AND lower(x.name)=lower(btrim(el)))")
+    rows = (await db.execute(text(" UNION ".join(missing)))).all()
+    for module, name in rows:
+        await canonicalize_tags(db, [name], module)
+    if rows and commit:
         await db.commit()
-    return len(missing)
+    return len(rows)

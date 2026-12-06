@@ -1,3 +1,4 @@
+import { ManageModuleTags } from '@/components/tags/ManageTagsDialog'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -46,7 +47,7 @@ export function ServicesPage() {
   const [tagTarget, setTagTarget] = useState<ServiceRED | null>(null)
   const [draftTags, setDraftTags] = useState<string[]>([])
   const qc = useQueryClient()
-  const { data: tagDefs } = useTags()
+  const { data: tagDefs } = useTags(true, 'apm')
   const tagColors = useMemo(() => tagColorMap(tagDefs), [tagDefs])
 
   const saveTags = useMutation({
@@ -131,7 +132,7 @@ export function ServicesPage() {
         title="Service catalog"
         description="Rate, errors, duration and apdex for every instrumented service — worst first, with a one-click deep dive into traces and errors."
         article="services"
-        actions={<ApmRangePicker value={range} onChange={setRange} />}
+        actions={<div className="flex items-center gap-2"><ManageModuleTags module="apm" /><ApmRangePicker value={range} onChange={setRange} /></div>}
       />
 
       {q.isError && (
@@ -293,7 +294,7 @@ export function ServicesPage() {
             <DialogTitle>Tags — {tagTarget?.name}</DialogTitle>
           </DialogHeader>
           <FormField label="Tags" hint="Applies across every environment of this service. Tags drive filtering, alert scoping, and user visibility.">
-            <TagPicker value={draftTags} onChange={setDraftTags} autoFocus />
+            <TagPicker module="apm" value={draftTags} onChange={setDraftTags} autoFocus />
           </FormField>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTagTarget(null)}>Cancel</Button>

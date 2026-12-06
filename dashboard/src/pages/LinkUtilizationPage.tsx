@@ -451,8 +451,8 @@ export function LinkUtilizationPage() {
   // Registry colours so a tag renders identically here, on Devices and on
   // Servers. Shared query key, so the three pages hit the API once between them.
   const { data: tagRegistry } = useQuery<{ name: string; color: string | null }[]>({
-    queryKey: ['tags'],
-    queryFn: async () => (await api.get('/tags')).data,
+    queryKey: ['tags', 'network'],
+    queryFn: async () => (await api.get('/tags', { params: { module: 'network' } })).data,
     staleTime: 5 * 60_000,
   })
   const tagColors = useMemo(() => {

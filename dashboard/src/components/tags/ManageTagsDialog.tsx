@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useCan } from '@/stores/auth'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Check, Pencil, Plus, Tags, Trash2, X } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -9,7 +10,7 @@ import {
 } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Input'
 import { toast } from '@/components/ui/Toast'
-import { TAG_PALETTE, TagDef, autoTagColor, tagUsage, useTags } from '@/hooks/useTags'
+import { TAG_PALETTE, TagDef, type TagModule, tagModuleNames, autoTagColor, tagUsage, useTags } from '@/hooks/useTags'
 import { TagBadge } from './TagBadge'
 
 /** Registry management: create, rename (propagates to every tagged surface —
@@ -17,13 +18,14 @@ import { TagBadge } from './TagBadge'
  * windows, and user visibility scopes), recolor, delete (strips assignments;
  * user scopes keep the name and simply match nothing). */
 export function ManageTagsDialog({
-  open, onOpenChange,
+  open, onOpenChange, module = 'network',
 }: {
+  module?: TagModule
   open: boolean
   onOpenChange: (o: boolean) => void
 }) {
   const qc = useQueryClient()
-  const { data: defs, isLoading } = useTags(open)
+  const { data: defs, isLoading } = useTags(open, module)
   const [newName, setNewName] = useState('')
 
   function refresh() {
@@ -33,7 +35,7 @@ export function ManageTagsDialog({
 
   const create = useMutation({
     mutationFn: async (name: string) =>
-      (await api.post('/tags', { name })).data as TagDef,
+      (await api.post('/tags', { name, module })).data as TagDef,
     onSuccess: (t) => { setNewName(''); refresh(); toast.success(`Tag “${t.name}” created`) },
     onError: (e: any) => toast.error('Create failed', apiErrorMessage(e)),
   })
@@ -44,12 +46,10 @@ export function ManageTagsDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Tags className="h-5 w-5 text-primary" />
-            Manage tags
+            {tagModuleNames[module]} tags
           </DialogTitle>
           <DialogDescription>
-            Renaming a tag updates it everywhere it is used — devices, servers,
-            services, applications, links, alert rules, maintenance windows, and
-            user visibility scopes. Deleting strips it from all of them.
+            {module === 'network' ? 'Devices and their interfaces share this catalog.' : 'Create and manage tags for this module.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -76,7 +76,7 @@ export function ManageTagsDialog({
           {isLoading && <div className="p-4 text-sm text-muted">Loading…</div>}
           {!isLoading && (defs || []).length === 0 && (
             <div className="p-4 text-center text-sm text-muted">
-              No tags yet. Create one above, or type one on any device.
+              No tags yet. Create one above or while assigning tags.
             </div>
           )}
           {(defs || []).map((t) => (
@@ -204,4 +204,15 @@ function TagRow({ tag, onChanged }: { tag: TagDef; onChanged: () => void }) {
       )}
     </div>
   )
+}
+
+export function ManageModuleTags({ module }: { module: TagModule }) {
+  const [open, setOpen] = useState(false)
+  const permission = { network: 'devices.manage', servers: 'servers.manage', services: 'service_checks.manage', apm: 'apm.manage' } as const
+  const canManage = useCan()(permission[module])
+  if (!canManage) return null
+  return <>
+    <Button type="button" size="sm" variant="outline" onClick={() => setOpen(true)}><Tags className="h-3.5 w-3.5" />Manage tags</Button>
+    <ManageTagsDialog open={open} onOpenChange={setOpen} module={module} />
+  </>
 }

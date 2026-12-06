@@ -626,7 +626,7 @@ async def create_service_check(db: AsyncSession, data: ServiceCheckCreate, user_
     payload["level"] = derive_level(data.check_type, data.workflow_steps)
     # Registry spellings only; unknown labels auto-register — the same
     # contract devices and servers already follow.
-    payload["tags"] = await tag_service.canonicalize_tags(db, payload.get("tags"))
+    payload["tags"] = await tag_service.canonicalize_tags(db, payload.get("tags"), "services")
     sc = ServiceCheck(
         **payload,
         created_by=user_id,
@@ -691,7 +691,7 @@ async def update_service_check(db: AsyncSession, check_id: UUID, data: ServiceCh
     )
     if "tags" in update_data:
         _check_scope_tags(update_data["tags"], visible_tags)
-        update_data["tags"] = await tag_service.canonicalize_tags(db, update_data["tags"])
+        update_data["tags"] = await tag_service.canonicalize_tags(db, update_data["tags"], "services")
     if "parent_check_id" in update_data:
         await _validate_parent(db, sc.id, update_data.get("name") or sc.name,
                                update_data["parent_check_id"], visible_tags)

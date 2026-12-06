@@ -25,11 +25,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import get_current_user, require_permission
+from app.core.security import get_current_user, user_has_permission
 from app.models.user import User
 from app.services.tag_service import (
     MAX_TAG_LEN, TAG_ARRAY_SURFACES, TAG_RENAME_ONLY_SURFACES, TAG_SCOPE_COLUMNS,
-    adopt_device_tags, auto_color,
+    adopt_device_tags, auto_color, MODULE_SURFACES, MODULE_PERMISSION, TagModule,
 )
 
 router = APIRouter(prefix="/tags", tags=["Tags"])
@@ -87,31 +87,39 @@ def _strip_sql(table: str, col: str, kind: str) -> str:
     """
 
 
-async def _rename_everywhere(db: AsyncSession, old: str, new: str) -> None:
-    for table, col, kind in TAG_ARRAY_SURFACES + TAG_RENAME_ONLY_SURFACES:
-        await db.execute(text(_rename_sql(table, col, kind)), {"old": old, "new": new})
-    for table, col, pred in TAG_SCOPE_COLUMNS:
-        where = f"LOWER({col}) = LOWER(:old)" + (f" AND {pred}" if pred else "")
-        await db.execute(
-            text(f"UPDATE {table} SET {col} = :new WHERE {where}"),
-            {"old": old, "new": new},
-        )
+async def _check_manage(db, user, module):
+    permission = MODULE_PERMISSION.get(module)
+    if not permission or not await user_has_permission(db, user, permission):
+        raise HTTPException(403, "Permission to manage this module is required")
 
 
-async def _delete_everywhere(db: AsyncSession, name: str) -> None:
-    # Deliberately NOT stripped from TAG_RENAME_ONLY_SURFACES (users.scope_tags):
-    # a dangling scope tag matches nothing (fail-closed), while stripping it
-    # could widen a user whose last scope tag was deleted to unrestricted.
+async def _check_references(db, *names):
+    # Access and policy scopes still identify labels by name. A module edit must
+    # never retarget another module's policy or grant access to another module.
+    params = {"names": [n.lower() for n in names]}
+    for table, col, _ in TAG_RENAME_ONLY_SURFACES:
+        sql = f"SELECT 1 FROM {table} t, jsonb_array_elements_text(t.{col}) el WHERE lower(el)=ANY(CAST(:names AS text[])) LIMIT 1"
+        if (await db.execute(text(sql), params)).first():
+            raise HTTPException(409, "This name is referenced by an access scope. Review that scope before changing the tag.")
+    for table, col, predicate in TAG_SCOPE_COLUMNS:
+        sql = f"SELECT 1 FROM {table} WHERE lower({col})=ANY(CAST(:names AS text[]))"
+        if predicate:
+            sql += f" AND {predicate}"
+        if (await db.execute(text(sql + " LIMIT 1"), params)).first():
+            raise HTTPException(409, "This name is referenced by an alert rule or maintenance window. Review that scope before changing the tag.")
+
+
+async def _change_assignments(db, module, name, new_name=None):
     for table, col, kind in TAG_ARRAY_SURFACES:
-        await db.execute(text(_strip_sql(table, col, kind)), {"n": name})
-    # A scope pointing at a deleted tag would match nothing forever; clearing it
-    # makes the rule/window unscoped, which is visible in the UI.
-    for table, col, pred in TAG_SCOPE_COLUMNS:
-        where = f"LOWER({col}) = LOWER(:n)" + (f" AND {pred}" if pred else "")
-        await db.execute(text(f"UPDATE {table} SET {col} = NULL WHERE {where}"), {"n": name})
+        if MODULE_SURFACES[table] == module:
+            if new_name is None:
+                await db.execute(text(_strip_sql(table, col, kind)), {"n": name})
+            else:
+                await db.execute(text(_rename_sql(table, col, kind)), {"old": name, "new": new_name})
 
 
 class TagCreate(BaseModel):
+    module: TagModule = "network"
     name: str = Field(..., min_length=1, max_length=MAX_TAG_LEN)
     color: Optional[str] = Field(default=None, pattern=COLOR_RE)
     description: Optional[str] = None
@@ -124,6 +132,7 @@ class TagUpdate(BaseModel):
 
 
 class TagResponse(BaseModel):
+    module: str
     id: UUID
     name: str
     color: Optional[str]
@@ -152,12 +161,12 @@ def _count_text(table: str, col: str = "tags") -> str:
 # All counts are case-insensitive on purpose: rows written before the
 # registry existed may not match its spelling exactly.
 _SELECT = f"""
-    SELECT t.id, t.name, t.color, t.description,
-           {_count_jsonb('devices')}                         AS device_count,
-           {_count_jsonb('servers')}                         AS server_count,
-           {_count_text('service_checks')}                   AS service_count,
-           {_count_jsonb('apm_services')}                    AS app_count,
-           {_count_jsonb('device_interfaces')}               AS link_count,
+    SELECT t.id, t.module, t.name, t.color, t.description,
+           CASE WHEN t.module='network' THEN {_count_jsonb('devices')} ELSE 0 END                         AS device_count,
+           CASE WHEN t.module='servers' THEN {_count_jsonb('servers')} ELSE 0 END                         AS server_count,
+           CASE WHEN t.module='services' THEN {_count_text('service_checks')} ELSE 0 END                   AS service_count,
+           CASE WHEN t.module='apm' THEN {_count_jsonb('apm_services')} ELSE 0 END                    AS app_count,
+           CASE WHEN t.module='network' THEN {_count_jsonb('device_interfaces')} ELSE 0 END               AS link_count,
            {_count_jsonb('users', 'scope_tags')}             AS user_count,
            (SELECT COUNT(*) FROM device_maintenance m
              WHERE m.scope_type IN ('tag', 'server_tag')
@@ -177,11 +186,12 @@ async def _tag_response(db: AsyncSession, tag_id: UUID) -> TagResponse:
 
 @router.get("", response_model=list[TagResponse])
 async def list_tags(
+    module: Optional[TagModule] = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     await adopt_device_tags(db)
-    rows = (await db.execute(text(_SELECT + " ORDER BY LOWER(t.name)"))).mappings().all()
+    rows = (await db.execute(text(_SELECT + (" WHERE t.module=:module" if module else "") + " ORDER BY LOWER(t.name), t.module"), {"module": module})).mappings().all()
     return [TagResponse(**r) for r in rows]
 
 
@@ -189,21 +199,24 @@ async def list_tags(
 async def create_tag(
     payload: TagCreate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission("devices.manage", "service_checks.manage", "servers.manage", "apm.manage")),
+    user: User = Depends(get_current_user),
 ):
+    await _check_manage(db, user, payload.module)
     name = payload.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Tag name cannot be empty")
     dup = (await db.execute(
-        text("SELECT 1 FROM tags WHERE LOWER(name) = LOWER(:n)"), {"n": name}
+        text("SELECT 1 FROM tags WHERE module=:m AND LOWER(name) = LOWER(:n)"), {"n": name, "m": payload.module}
     )).first()
     if dup:
         raise HTTPException(status_code=409, detail=f"Tag '{name}' already exists")
     tag_id = (await db.execute(
-        text("""INSERT INTO tags (name, color, description)
-                VALUES (:n, :c, :d) RETURNING id"""),
-        {"n": name, "c": payload.color or auto_color(name), "d": payload.description},
-    )).scalar_one()
+        text("""INSERT INTO tags (name, color, description,module)
+                VALUES (:n, :c, :d,:m) ON CONFLICT DO NOTHING RETURNING id"""),
+        {"n": name, "c": payload.color or auto_color(name), "d": payload.description, "m": payload.module},
+    )).scalar_one_or_none()
+    if tag_id is None:
+        raise HTTPException(409, "Tag already exists in this module")
     await db.commit()
     return await _tag_response(db, tag_id)
 
@@ -213,13 +226,14 @@ async def update_tag(
     tag_id: UUID,
     payload: TagUpdate,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission("devices.manage", "service_checks.manage", "servers.manage", "apm.manage")),
+    user: User = Depends(get_current_user),
 ):
     cur = (await db.execute(
-        text("SELECT name FROM tags WHERE id = :id"), {"id": tag_id}
+        text("SELECT name,module FROM tags WHERE id = :id FOR UPDATE"), {"id": tag_id}
     )).first()
     if not cur:
         raise HTTPException(status_code=404, detail="Tag not found")
+    await _check_manage(db, user, cur.module)
     old_name = cur[0]
 
     new_name = old_name
@@ -228,8 +242,8 @@ async def update_tag(
         if not new_name:
             raise HTTPException(status_code=422, detail="Tag name cannot be empty")
         clash = (await db.execute(
-            text("SELECT 1 FROM tags WHERE LOWER(name) = LOWER(:n) AND id <> :id"),
-            {"n": new_name, "id": tag_id},
+            text("SELECT 1 FROM tags WHERE LOWER(name) = LOWER(:n) AND module=:m AND id <> :id"),
+            {"n": new_name, "id": tag_id,"m": cur.module},
         )).first()
         if clash:
             raise HTTPException(status_code=409, detail=f"Tag '{new_name}' already exists")
@@ -248,7 +262,8 @@ async def update_tag(
     if new_name != old_name:
         # The registry is authoritative: a rename follows the tag everywhere it
         # is used — every tagged surface and every tag-scoped rule or window.
-        await _rename_everywhere(db, old_name, new_name)
+        await _check_references(db, old_name, new_name)
+        await _change_assignments(db, cur.module, old_name, new_name)
 
     await db.commit()
     return await _tag_response(db, tag_id)
@@ -258,15 +273,17 @@ async def update_tag(
 async def delete_tag(
     tag_id: UUID,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_permission("devices.manage", "service_checks.manage", "servers.manage", "apm.manage")),
+    user: User = Depends(get_current_user),
 ):
     cur = (await db.execute(
-        text("SELECT name FROM tags WHERE id = :id"), {"id": tag_id}
+        text("SELECT name,module FROM tags WHERE id = :id FOR UPDATE"), {"id": tag_id}
     )).first()
     if not cur:
         raise HTTPException(status_code=404, detail="Tag not found")
     name = cur[0]
 
-    await _delete_everywhere(db, name)
+    await _check_manage(db, user, cur.module)
+    await _check_references(db, name)
+    await _change_assignments(db, cur.module, name)
     await db.execute(text("DELETE FROM tags WHERE id = :id"), {"id": tag_id})
     await db.commit()

@@ -124,7 +124,7 @@ export function InventoryConfigCard({
       </Link>
     ) : text
   const auto = autoDetectState(snmpHasData)
-  const { data: tagDefs } = useTags()
+  const { data: tagDefs } = useTags(true, 'network')
   const tagColors = useMemo(() => tagColorMap(tagDefs), [tagDefs])
   const NOT_REPORTED = 'Not reported'
   const resolved = (field?: IdentityField) => field?.value ? { text: field.value, source: field.source ? SOURCE[field.source] : null } : null

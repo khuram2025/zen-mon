@@ -302,7 +302,7 @@ async def update_service_meta(
     if payload.tags is not None:
         import json as _json
         sets.append("tags = CAST(:tags AS jsonb)")
-        params["tags"] = _json.dumps(await tag_service.canonicalize_tags(db, payload.tags))
+        params["tags"] = _json.dumps(await tag_service.canonicalize_tags(db, payload.tags, "apm"))
     if payload.team is not None:
         sets.append("team = :team"); params["team"] = payload.team.strip() or None
     if payload.owner is not None:

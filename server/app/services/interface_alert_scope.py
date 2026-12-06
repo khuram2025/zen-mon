@@ -36,7 +36,7 @@ def inventory_query(scope):
             (SELECT 1 FROM device_group_member_closure c WHERE c.asset_kind = 'device'
              AND c.asset_id = d.id AND c.group_id = ANY(CAST(:group_ids AS uuid[]))))""")
     if scope.get("tag_ids"):
-        clauses.append("""EXISTS (SELECT 1 FROM tags t WHERE t.id = ANY(CAST(:tag_ids AS uuid[]))
+        clauses.append("""EXISTS (SELECT 1 FROM tags t WHERE t.module = 'network' AND t.id = ANY(CAST(:tag_ids AS uuid[]))
             AND di.tags @> jsonb_build_array(t.name))""")
     return ("SELECT di.device_id, di.if_index FROM device_interfaces di JOIN devices d ON d.id = di.device_id "
             "WHERE " + " AND ".join(clauses))

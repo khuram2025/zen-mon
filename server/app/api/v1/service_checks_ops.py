@@ -142,7 +142,7 @@ async def bulk_service_check_action(
             raise HTTPException(status_code=422, detail="Group not found")
 
     results = []
-    canonical = await tag_service.canonicalize_tags(db, data.tags) if data.tags else []
+    canonical = await tag_service.canonicalize_tags(db, data.tags, "services") if data.tags else []
 
     async def audit(sc_id, name, extra=None):
         await audit_service.write_audit_log(

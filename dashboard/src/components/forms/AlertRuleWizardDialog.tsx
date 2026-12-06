@@ -745,7 +745,7 @@ export function AlertRuleWizardDialog({
     enabled: open,
   })
 
-  const { data: tags = [] } = useTags(open)
+  const { data: tags = [] } = useTags(open, 'network')
   const tagColors = useMemo(() => tagColorMap(tags), [tags])
 
   const { data: serviceChecksResp } = useQuery<any>({
@@ -1935,7 +1935,7 @@ export function AlertRuleWizardDialog({
                           label={serverScope === 'tag' ? 'Tag' : 'And with tag (optional)'}
                           hint="A user limited to tags can create rules for their own tags."
                         >
-                          <TagPicker
+                          <TagPicker module="servers"
                             value={s.scope_tag ? [s.scope_tag] : []}
                             // One tag: picking another replaces it.
                             onChange={(next) => setS({ ...s, scope_tag: next.length ? next[next.length - 1] : '' })}

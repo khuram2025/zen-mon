@@ -253,7 +253,7 @@ export function DeviceFormDialog({
                 </Select>
               </FormField>
               <FormField label="Tags" className="col-span-2" hint="Used for filtering, dashboards and reports">
-                <TagPicker value={state.tags} onChange={(tags) => setState({ ...state, tags })} />
+                <TagPicker module="network" value={state.tags} onChange={(tags) => setState({ ...state, tags })} />
               </FormField>
               <FormField label="Description" className="col-span-2">
                 <Textarea value={state.description} onChange={(e) => setState({ ...state, description: e.target.value })} placeholder="Optional notes" />

@@ -478,3 +478,23 @@ async def test_load_tolerates_a_database_without_the_table(world):
             assert (await tfamily.load(s)).ancestors(world.fgt) == [world.fgt]
     finally:
         db.execute("ALTER TABLE alert_rule_overrides_hidden RENAME TO alert_rule_overrides")
+
+def test_tag_catalogs_keep_assignments_and_permissions_local(world):
+    db = world.db
+    tag = "canary-shared-name"
+    with manager(db, permissions=MANAGER + ["servers.manage", "apm.manage", "service_checks.manage"]) as client:
+        created = {}
+        for module in ("network", "servers", "services", "apm"):
+            r = client.post("/api/v1/tags", json={"module": module, "name": tag})
+            assert r.status_code == 201, r.text
+            created[module] = r.json()["id"]
+        assert len(set(created.values())) == 4
+        for module, expected in created.items():
+            rows = client.get("/api/v1/tags", params={"module": module}).json()
+            assert [t["id"] for t in rows if t["name"] == tag] == [expected]
+        assert client.patch("/api/v1/tags/"+created["servers"], json={"name":"server-only"}).status_code == 200
+        assert client.delete("/api/v1/tags/"+created["apm"]).status_code == 204
+        assert client.get("/api/v1/tags", params={"module":"network"}).json()[0]["module"] == "network"
+    assert db.scalar("SELECT count(*) FROM tags WHERE name=$1", tag) == 2
+    with manager(db, role="net-tag-operator", permissions=["devices.manage"], username="net-tag-user") as client:
+        assert client.patch("/api/v1/tags/"+created["services"], json={"name":"wrong"}).status_code == 403

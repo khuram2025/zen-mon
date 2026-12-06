@@ -8,16 +8,19 @@ import { TagBadge } from './TagBadge'
  * brand-new tag by typing its name. New names are registered server-side
  * when the device saves, with a color derived from the same hash the UI
  * previews. */
+import type { TagModule } from '@/hooks/useTags'
+
 export function TagPicker({
-  value, onChange, placeholder = 'Add tags…', allowCreate = true, autoFocus,
+  value, onChange, placeholder = 'Add tags…', allowCreate = true, autoFocus, module,
 }: {
   value: string[]
   onChange: (next: string[]) => void
   placeholder?: string
   allowCreate?: boolean
+  module?: TagModule
   autoFocus?: boolean
 }) {
-  const { data: defs } = useTags()
+  const { data: defs } = useTags(true, module)
   const colors = useMemo(() => tagColorMap(defs), [defs])
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
@@ -35,7 +38,7 @@ export function TagPicker({
 
   const selectedLower = useMemo(() => new Set(value.map((t) => t.toLowerCase())), [value])
   const query = q.trim()
-  const options = (defs || []).filter(
+  const options = (defs || []).filter((d, i, all) => module || all.findIndex(t => t.name.toLowerCase() === d.name.toLowerCase()) === i).filter(
     (d) =>
       !selectedLower.has(d.name.toLowerCase()) &&
       d.name.toLowerCase().includes(query.toLowerCase()),

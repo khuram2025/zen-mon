@@ -362,7 +362,7 @@ export function DevicesPage() {
     queryKey: ['devices', 'types'],
     queryFn: async () => (await api.get('/devices/device-types')).data,
   })
-  const { data: tagDefs } = useTags()
+  const { data: tagDefs } = useTags(true, 'network')
   const tagColors = useMemo(() => tagColorMap(tagDefs), [tagDefs])
 
   // Real continuous uptime per device (seconds) — refreshed every 30s.
@@ -1758,7 +1758,7 @@ function TagsFilter({
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
   const ref = useRef<HTMLDivElement>(null)
-  const { data: defs } = useTags()
+  const { data: defs } = useTags(true, 'network')
   const colors = useMemo(() => tagColorMap(defs), [defs])
 
   useEffect(() => {
@@ -1903,7 +1903,7 @@ function EditTagsDialog({
             Pick existing tags or type a new name to create one.
           </DialogDescription>
         </DialogHeader>
-        <TagPicker value={tags} onChange={setTags} autoFocus />
+        <TagPicker module="network" value={tags} onChange={setTags} autoFocus />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={save.isPending}>
             Cancel
@@ -1961,10 +1961,10 @@ function BulkTagDialog({
         </DialogHeader>
         <div className="space-y-4">
           <FormField label="Add tags">
-            <TagPicker value={add} onChange={setAdd} placeholder="Tags to add…" />
+            <TagPicker module="network" value={add} onChange={setAdd} placeholder="Tags to add…" />
           </FormField>
           <FormField label="Remove tags">
-            <TagPicker value={remove} onChange={setRemove} placeholder="Tags to remove…" allowCreate={false} />
+            <TagPicker module="network" value={remove} onChange={setRemove} placeholder="Tags to remove…" allowCreate={false} />
           </FormField>
         </div>
         <DialogFooter>

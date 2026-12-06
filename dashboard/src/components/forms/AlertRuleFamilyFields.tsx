@@ -223,7 +223,7 @@ export function FamilyScopeFields({ s, onChange, open, devices, serviceChecks, s
             <p className="text-xs text-muted">The source whose endpoint is this device’s address or host name. Its alerts show on the device.</p>
           </>
         )}
-        {mode === 'tag' && <TagScope value={s.scope_tag} onChange={(t) => onChange({ scope_tag: t })} hint="Virtualisation sources carrying this tag." />}
+        {mode === 'tag' && <TagScope module="network" value={s.scope_tag} onChange={(t) => onChange({ scope_tag: t })} hint="Virtualisation sources carrying this tag." />}
       </div>
     )
   }
@@ -247,7 +247,7 @@ export function FamilyScopeFields({ s, onChange, open, devices, serviceChecks, s
         <ModeSelect label="Apply to" value={mode} onChange={(v) => onChange({ ...CLEARED, ...(v === 'group' ? { group_id: PICK } : v === 'tag' ? { scope_tag: PICK } : {}) })}
           options={[{ value: 'all', label: 'All agent servers' }, { value: 'group', label: 'Servers in a group' }, { value: 'tag', label: 'Servers with a tag' }]} />
         {mode === 'group' && <PickOne label="Device group" value={s.group_id} options={deviceGroups} placeholder="Select a group" onChange={(v) => onChange({ group_id: v })} />}
-        {mode === 'tag' && <TagScope value={s.scope_tag} onChange={(t) => onChange({ scope_tag: t })} hint="Servers carrying this tag." />}
+        {mode === 'tag' && <TagScope module="servers" value={s.scope_tag} onChange={(t) => onChange({ scope_tag: t })} hint="Servers carrying this tag." />}
       </div>
     )
   }
@@ -263,18 +263,18 @@ export function FamilyScopeFields({ s, onChange, open, devices, serviceChecks, s
         {mode === 'check' && <PickOne label="Service check" value={s.service_check_id} options={serviceChecks} placeholder="Select a check" onChange={(v) => onChange({ service_check_id: v })} />}
         {mode === 'group' && <PickOne label="Service check group" value={s.service_check_group_id} options={serviceGroups} placeholder="Select a group" onChange={(v) => onChange({ service_check_group_id: v })} />}
         {mode === 'device' && <PickOne label="Linked device" value={s.device_id} options={deviceOptions} placeholder="Select a device" onChange={(v) => onChange({ device_id: v })} />}
-        {mode === 'tag' && <TagScope value={s.scope_tag} onChange={(t) => onChange({ scope_tag: t })} hint="Service checks carrying this tag." />}
+        {mode === 'tag' && <TagScope module="services" value={s.scope_tag} onChange={(t) => onChange({ scope_tag: t })} hint="Service checks carrying this tag." />}
       </div>
     )
   }
   return null
 }
 
-function TagScope({ value, onChange, hint }: { value: string; onChange: (t: string) => void; hint: string }) {
+function TagScope({ value, onChange, hint, module }: { module: 'servers' | 'services' | 'network'; value: string; onChange: (t: string) => void; hint: string }) {
   const v = value === PICK ? '' : value
   return (
     <FormField label="Tag" hint={hint}>
-      <TagPicker value={v ? [v] : []} onChange={(next) => onChange(next.length ? next[next.length - 1] : PICK)}
+      <TagPicker module={module} value={v ? [v] : []} onChange={(next) => onChange(next.length ? next[next.length - 1] : PICK)}
         placeholder={v ? 'Replace the tag…' : 'Choose a tag…'} />
     </FormField>
   )
