@@ -4,6 +4,8 @@ from app.core.crypto import encrypt_config, decrypt_config
 import ssl
 import json
 from uuid import UUID
+
+from app.services.interface_alert_scope import InterfaceScope
 from datetime import datetime, time, timezone
 from typing import Optional
 
@@ -344,6 +346,13 @@ def _validate_monitoring_gap(rule: dict) -> None:
             else "SNMP unreachable rules are scoped by device, group, type, location or tag"))
 
 
+def _validate_interface_selectors(scope, metric, conditions, tree):
+    from app.services.network_conditions import INTERFACE_METRICS
+    metrics = [c["metric"] for c in conditions] if conditions else [metric]
+    if scope and (tree or not any(m in INTERFACE_METRICS for m in metrics)):
+        raise HTTPException(422, "Interface targeting requires an interface condition")
+
+
 async def _validate_template_scope(db, metric, conditions, profile_id, if_role):
     """Template scope and interface roles (migrate-193) belong to SNMP and template
     metric rules, the ones network_alert_service evaluates; roles to interface metrics."""
@@ -581,6 +590,7 @@ class AlertRuleCreate(BaseModel):
     # customised from it (SNMP/template metric rules), and for interface
     # metrics only interfaces with this role.
     profile_id: Optional[UUID] = None
+    interface_scope: Optional[InterfaceScope] = None
     if_role: Optional[str] = Field(default=None, pattern="^(uplink|access|wan|server|tunnel|vlan|loopback|management)$")
 
     severity: str = Field(default="warning", pattern="^(info|warning|critical)$")
@@ -648,6 +658,7 @@ class AlertRuleUpdate(BaseModel):
     location: Optional[str] = None
     scope_tag: Optional[str] = Field(default=None, max_length=120)
     profile_id: Optional[UUID] = None
+    interface_scope: Optional[InterfaceScope] = None
     if_role: Optional[str] = Field(default=None, pattern="^(uplink|access|wan|server|tunnel|vlan|loopback|management)$")
 
     severity: Optional[str] = Field(None, pattern="^(info|warning|critical)$")
@@ -755,7 +766,7 @@ _RULE_COLUMNS = (
     "recovery_email_subject, recovery_email_body, recovery_sms_template, "
     "conditions, condition_logic, condition_tree, subject_type, trap_oid, target, flow_scope, flow_params, "
     "server_id, created_at, updated_at, created_by, "
-    "profile_id, pack_key, pack_accepted, if_role"
+    "profile_id, pack_key, pack_accepted, if_role, interface_scope"
 )
 
 
@@ -814,6 +825,7 @@ def _row_to_dict(row) -> dict:
         "profile_id": str(row.profile_id) if getattr(row, "profile_id", None) else None,
         "pack_key": getattr(row, "pack_key", None),
         "pack_accepted": getattr(row, "pack_accepted", None),
+        "interface_scope": getattr(row, "interface_scope", None),
         "if_role": getattr(row, "if_role", None),
         "trap_oid": getattr(row, "trap_oid", None),
         "target": getattr(row, "target", None),
@@ -1386,6 +1398,8 @@ async def create_alert_rule(
         operator = conditions[0]["operator"]
         threshold = conditions[0]["threshold"]
 
+    scope = data.interface_scope.stored() if data.interface_scope else None
+    _validate_interface_selectors(scope, metric, conditions, data.condition_tree)
     tree = None
     if data.condition_tree is not None or metric == rc.COMBINED_METRIC:
         if data.condition_tree is None:
@@ -1455,6 +1469,7 @@ async def create_alert_rule(
         "location": data.location,
         "scope_tag": (data.scope_tag or "").strip() or None,
         "profile_id": data.profile_id,
+        "interface_scope": json.dumps(scope) if scope else None,
         "if_role": data.if_role,
         "trigger_on": data.trigger_on,
         "recovery_alert": False if metric == 'syslog' else data.recovery_alert,
@@ -1501,7 +1516,7 @@ async def create_alert_rule(
             "schedule_start, schedule_end, schedule_days, "
             "email_subject, email_body, sms_template, "
             "recovery_email_subject, recovery_email_body, recovery_sms_template, "
-            "created_at, updated_at, created_by, profile_id, if_role) "
+            "created_at, updated_at, created_by, profile_id, if_role, interface_scope) "
             "VALUES "
             "(:name, :description, :enabled, :metric, :operator, :threshold, :duration, "
             "CAST(:conditions AS jsonb), :condition_logic, CAST(:condition_tree AS jsonb), :subject_type, "
@@ -1516,7 +1531,7 @@ async def create_alert_rule(
             "CAST(:schedule_days AS jsonb), "
             ":email_subject, :email_body, :sms_template, "
             ":recovery_email_subject, :recovery_email_body, :recovery_sms_template, "
-            ":created_at, :updated_at, :created_by, :profile_id, :if_role) "
+            ":created_at, :updated_at, :created_by, :profile_id, :if_role, CAST(:interface_scope AS jsonb)) "
             f"RETURNING {_RULE_COLUMNS}"
         ),
         params,
@@ -1566,6 +1581,11 @@ async def update_alert_rule(
     before = await rs.rule_row(db, rule_id)
     if not before:
         raise HTTPException(status_code=404, detail="Alert rule not found")
+    if "interface_scope" in fields:
+        fields["interface_scope"] = data.interface_scope.stored() if data.interface_scope else None
+    merged_scope = {**before, **fields}
+    _validate_interface_selectors(merged_scope.get("interface_scope"), merged_scope["metric"],
+                                  merged_scope.get("conditions"), merged_scope.get("condition_tree"))
     await rs.guard_rule_change(db, user, before, {**before, **fields})
 
     # Combined rules (rule_conditions): the tree is the rule; the flat
@@ -1698,7 +1718,7 @@ async def update_alert_rule(
     params: dict = {"id": rule_id, "updated_at": datetime.now(timezone.utc)}
 
     # Special-case columns that need casts
-    _jsonb_cols = {"notify_channels", "schedule_days", "flow_scope", "flow_params", "condition_tree"}
+    _jsonb_cols = {"interface_scope", "notify_channels", "schedule_days", "flow_scope", "flow_params", "condition_tree"}
     _time_cols = {"schedule_start", "schedule_end"}
 
     for key, value in fields.items():

@@ -118,6 +118,9 @@ const MAX_ESC_LEVELS = 5
  */
 type EscalationMode = 'default' | 'policy' | 'legacy'
 
+import { InterfaceTargets, selectionSummary, type InterfaceScope } from './InterfaceTargets'
+import { interfaceCondition, interfaceStates } from '@/lib/interfaceState'
+
 type WizardState = {
   name: string
   description: string
@@ -154,6 +157,7 @@ type WizardState = {
   /** SNMP device/interface/template metric rules: only devices on this template (or one customised from it). '' = any. */
   profile_id: string
   /** Interface metric rules: only interfaces with this role. '' = any. */
+  interface_scope: InterfaceScope
   if_role: string
   notify_channels: string[]
   cooldown: number
@@ -297,6 +301,7 @@ const DEFAULT_STATE: WizardState = {
   trap_oid: '',
   target: '',
   profile_id: '',
+  interface_scope: {},
   if_role: '',
   notify_channels: [],
   cooldown: 300,
@@ -472,6 +477,7 @@ function ruleToState(rule: any): WizardState {
     trap_oid: rule.trap_oid || '',
     target: rule.target || '',
     profile_id: rule.profile_id || '',
+    interface_scope: rule.interface_scope || {},
     if_role: rule.if_role || '',
     notify_channels: Array.isArray(rule.notify_channels) ? rule.notify_channels : [],
     cooldown: rule.cooldown ?? 300,
@@ -536,6 +542,8 @@ function stateToPayload(s: WizardState, defaults: TemplateSet = DEFAULTS) {
       : null,
     // Template scope and interface role (migrate-193); null clears them, and they are refused on other rules.
     profile_id: isDevice && templateScopeApplies(s.conditions) ? s.profile_id || null : null,
+    interface_scope: isDevice && !s.condition_tree && s.conditions.some(c => INTERFACE_METRICS.has(c.metric))
+      && selectionSummary(s.interface_scope) ? s.interface_scope : null,
     if_role: isDevice && interfaceRoleApplies(s.conditions) ? s.if_role || null : null,
     min_duration: isSyslog || isTrap || (isApm && isApmEvent(first.metric)) || isRebootRule(s) ? 0 : s.min_duration,
     clear_duration: usesMetricLifecycle(s) || isRebootRule(s) ? s.clear_duration : null,
@@ -1494,6 +1502,8 @@ export function AlertRuleWizardDialog({
                                 // Flapping, speed change and F5 certificates are rules of their own (the server refuses others).
                                 setS((st) => ({ ...st, condition_logic: 'AND', conditions: [newCondition(v)], target: INTERFACE_METRICS.has(v) ? st.target : '',
                                   min_duration: v === 'if_speed_changed' ? 0 : st.min_duration }))
+                              } else if (v === 'if_oper_status') {
+                                updateCond(i, newCondition(v))
                               } else if (v === REBOOT_METRIC) {
                                 // An event: the stored comparison is fixed and a breach hold would never be met.
                                 setS((st) => ({ ...st, min_duration: s.conditions.length === 1 ? 0 : st.min_duration,
@@ -1520,7 +1530,19 @@ export function AlertRuleWizardDialog({
                               </SelectContent>
                             </Select>
                           </FormField>
-                          {event ? (
+                          {c.metric === 'if_oper_status' ? (
+                            <FormField label="Alert when interface is" hint={c.threshold === 1 ? "Up matches interfaces already up. For a recovery notice, use a Down rule with a reset action." : undefined}>
+                              <Select value={['==', '='].includes(c.operator) && interfaceStates[c.threshold] && c.reset_threshold == null ? String(c.threshold) : 'legacy'}
+                                onValueChange={v => updateCond(i, { operator: '==', threshold: Number(v), reset_threshold: null })}>
+                                <SelectTrigger aria-label="Interface operational state"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  {(!['==', '='].includes(c.operator) || !interfaceStates[c.threshold] || c.reset_threshold != null) &&
+                                    <SelectItem value="legacy" disabled>Existing rule · {interfaceCondition(c.operator, c.threshold)}</SelectItem>}
+                                  {Object.entries(interfaceStates).filter(([value]) => Number(value) <= 2 || Number(value) === c.threshold).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                                </SelectContent>
+                              </Select>
+                            </FormField>
+                          ) : event ? (
                             <p className="col-span-2 self-center text-xs text-muted">
                               {c.metric === REBOOT_METRIC
                                 ? <>Fires when the device&apos;s uptime goes back to zero (it restarted). There is no value to compare.</>
@@ -1568,6 +1590,8 @@ export function AlertRuleWizardDialog({
                     )}
                     {s.conditions.some((c) => INTERFACE_METRICS.has(c.metric)) && (
                       <div className="grid gap-3 sm:grid-cols-2">
+                        <InterfaceTargets scope={s.interface_scope} groups={groups || []} tags={tags}
+                          onChange={interface_scope => setS(st => ({ ...st, interface_scope }))} />
                         <FormField label="Interface filter" hint="Name substring or if_index. Empty = all interfaces.">
                           <Input value={s.target} onChange={(e) => setS({ ...s, target: e.target.value })} placeholder="GigabitEthernet0/1" />
                         </FormField>
@@ -2389,6 +2413,8 @@ export function AlertRuleWizardDialog({
                 {s.source === 'device' && templateScopeApplies(s.conditions) && s.profile_id && (
                   <ReviewRow label="Template" value={templates.find((t) => t.id === s.profile_id)?.name || 'One template'} />
                 )}
+                {s.source === 'device' && s.conditions.some(c => INTERFACE_METRICS.has(c.metric)) && selectionSummary(s.interface_scope) &&
+                  <ReviewRow label="Interface targets" value={selectionSummary(s.interface_scope)} />}
                 {s.source === 'device' && interfaceRoleApplies(s.conditions) && s.if_role && (
                   <ReviewRow label="Interface role" value={ROLE_LABEL[s.if_role] || s.if_role} />
                 )}

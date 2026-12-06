@@ -1,3 +1,4 @@
+import { interfaceCondition } from '../../lib/interfaceState'
 /* Thresholds per class (Device Templates phase 3, migrate-193; docs/alert-rule-overrides.md).
  *
  * Interface roles, recommended rules, per-asset overrides and effective thresholds share these words:
@@ -124,7 +125,7 @@ export type Condition = { metric: string; operator: string; threshold: number | 
 
 /** One condition: "CPU ≥ 90 %" ("Interface status down" for oper status rules). */
 export function conditionWords(c: Condition, opts: { unit?: string | null; names?: Record<string, string> } = {}): string {
-  if (c.metric === 'if_oper_status') return 'Interface down'
+  if (c.metric === 'if_oper_status') return interfaceCondition(c.operator, Number(c.threshold))
   if (c.metric === 'uptime_reset') return 'Device restarted'
   if (c.metric === 'if_speed_changed') return 'Interface speed changed'
   const unit = opts.unit != null ? (opts.unit === '%' ? '%' : opts.unit ? ` ${opts.unit}` : '') : METRIC_UNIT[c.metric] || ''
