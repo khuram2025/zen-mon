@@ -72,7 +72,13 @@ export function ModuleTagsPage({ module }: { module: TagModule }) {
   const visible = (catalog.data || []).filter(t => t.name.toLowerCase().includes(search.trim().toLowerCase()))
   const active = visible.find(t => t.id === selected) || visible[0]
   function refresh() {
-    qc.invalidateQueries()
+    const affected = {
+      network: ['device', 'devices', 'device-interfaces', 'link-utilization', 'netpath'],
+      servers: ['servers', 'server-monitoring'],
+      services: ['service-checks', 'service-check-templates'],
+      apm: ['apm'],
+    }
+    for (const key of ['tags', ...affected[module]]) qc.invalidateQueries({ queryKey: [key] })
   }
   const create = useMutation({
     mutationFn: async () => (await api.post('/tags', { module, name: newName.trim() })).data as CatalogTag,
