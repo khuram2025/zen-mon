@@ -260,7 +260,7 @@ export const NAV_GROUPS: NavGroup[] = [
       // `/servers/:id` detail pages have no row of their own — All Servers owns them. ("Inventory"
       // now means the Inventory & Compliance module below, so this row is not called that.)
       { to: '/servers/tags', label: 'Server Tags', icon: Tags, permission: 'servers.view' },
-      { to: '/servers/inventory', label: 'All Servers', icon: Server, hint: 'Every monitored host', extra: ['/servers/'], permission: 'servers.view' },
+      { to: '/servers/inventory', label: 'All Servers', icon: Server, hint: 'Every monitored host', match: ({ pathname }) => pathname.startsWith('/servers/') && pathname !== '/servers/tags', permission: 'servers.view' },
       { to: '/server-baselines', label: 'Baselines', icon: ClipboardCheck, hint: 'Config drift and compliance', permission: 'servers.view' },
       { to: '/server-agents', label: 'Agent Fleet', icon: Bot, section: 'Configuration', hint: 'Installed agents and versions', permission: 'servers.view' },
       { to: '/agent-policies', label: 'Agent Policies', icon: SlidersHorizontal, hint: 'What each agent collects', permission: 'servers.view' },

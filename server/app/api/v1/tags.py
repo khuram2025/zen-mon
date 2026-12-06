@@ -227,7 +227,7 @@ async def _check_catalog_read(db, user, module):
 async def module_catalog(module: TagModule, db: AsyncSession = Depends(get_db),
                          user: User = Depends(get_current_user)):
     await _check_catalog_read(db, user, module)
-    await adopt_device_tags(db)
+    await adopt_device_tags(db, only_module=module)
     return (await db.execute(text(
         "SELECT id, name, color, description FROM tags WHERE module=:module ORDER BY lower(name), id"
     ), {"module": module})).mappings().all()

@@ -127,11 +127,13 @@ async def canonicalize_tags(db: AsyncSession, raw, module: str = "network") -> l
     return out
 
 
-async def adopt_device_tags(db: AsyncSession, commit: bool = True) -> int:
+async def adopt_device_tags(db: AsyncSession, commit: bool = True, *, only_module: TagModule | None = None) -> int:
     """Adopt assignments from imports that wrote the inventory directly."""
     missing = []
     for tbl, col, kind in TAG_ARRAY_SURFACES:
         module = MODULE_SURFACES[tbl]
+        if only_module is not None and module != only_module:
+            continue
         elements = f"jsonb_array_elements_text(t.{col})" if kind == "jsonb" else f"unnest(t.{col})"
         missing.append(f"SELECT DISTINCT '{module}' AS module, btrim(el) AS name FROM {tbl} t, {elements} el "
                        f"WHERE btrim(el) <> '' AND NOT EXISTS (SELECT 1 FROM tags x WHERE "
