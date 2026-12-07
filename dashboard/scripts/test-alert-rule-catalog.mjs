@@ -378,3 +378,16 @@ assert.equal(IT.previewHeadline({ applies: false }), '')
 assert.equal(IT.previewGapText(PV), '2 devices (5 interfaces) cannot be fully monitored right now')
 assert.equal(IT.previewGapText({ ...PV, gap_devices: 0 }), '')
 assert.equal(IT.portModeBreakdown(PV), 'Trunk 40 · Access 1,280 · Unknown 2')
+// Field report: a group member with no discovered interfaces must not vanish from the preview.
+const WAF = { applies: true, devices_in_scope: 2, devices: 1, interfaces: 24, gap_devices: 1, gap_interfaces: 0,
+  scope: { matching: 1, no_interfaces: 1, no_snmp: 0, no_match: 0, not_monitored: 0, controller_child: 0 } }
+assert.equal(IT.scopeBreakdown(WAF), '2 devices in scope · 1 with matching interfaces · 1 with no discovered interfaces')
+assert.equal(IT.previewHeadline(WAF),
+  'Matches 24 interfaces · 2 devices in scope · 1 with matching interfaces · 1 with no discovered interfaces')
+assert.equal(IT.previewHeadline({ ...WAF, devices_in_scope: 1 }), 'Matches 24 interfaces on 1 device')
+assert.equal(IT.previewHeadline({ applies: true, devices_in_scope: 0, devices: 0, interfaces: 0 }), 'No devices in scope')
+assert.equal(IT.previewHeadline({ ...WAF, devices: 0, interfaces: 0, scope: { matching: 0, no_interfaces: 1, no_snmp: 1 } }),
+  'Matches no interfaces · 2 devices in scope · 0 with matching interfaces · 1 with no discovered interfaces · 1 without SNMP')
+assert.equal(IT.scopeBreakdown({ ...WAF, devices_in_scope: 3, scope: { matching: 1, no_interfaces: 0, no_snmp: 0, no_match: 2 } }),
+  '3 devices in scope · 1 with matching interfaces · 2 where no interface matches the filters')
+assert.equal(IT.scopeBreakdown(PV), '')

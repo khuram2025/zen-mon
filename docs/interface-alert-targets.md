@@ -59,10 +59,23 @@ devices that cannot be judged right now:
 | Behind a failed dependency | Alerts are held (`topology_dependencies`). |
 | SNMP polls failing | `device_snmp_poll_state.failing_since` while ping answers. |
 | SNMP: no data | No interface data for 15 minutes (or 3 poll intervals). |
-| No interfaces collected / No interface matches | A device chosen explicitly that contributes nothing. |
+| No interfaces discovered | SNMP is on but no interface was ever collected: "Interface up/down transitions cannot be verified until interface telemetry is available." |
+| SNMP not enabled | A ping-only device: its interfaces are never collected until SNMP is enabled. |
+| No interface matches the filters | A device chosen explicitly whose interfaces the filters leave out. |
 
 These devices stay in the rule; the preview only says that interface changes on
-them cannot be verified until telemetry returns. The preview uses the
+them cannot be verified until telemetry returns.
+
+Every device in the device scope is listed, not only those with a matching
+interface, so "outside the scope" and "inside the scope with nothing to watch"
+look different. The headline then reads, for example, "Matches 24 interfaces ·
+2 devices in scope · 1 with matching interfaces · 1 with no discovered
+interfaces". A device whose interfaces exist but are left out by choice gets a
+note, not a warning: *No interface matches the filters* (port mode, filter,
+role), *All interfaces set to not monitored*, or *Managed by its controller*.
+Interface targets that select devices (Devices, Device groups) bring their
+devices into the list; Individual interfaces and Interface tags select
+interfaces, so a device none of whose interfaces they pick is not listed. The preview uses the
 evaluator's own tests (`network_alert_service._device_in_scope`,
 `selected_ports`, `interface_selected`), so what it counts is what the
 evaluator covers.

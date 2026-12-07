@@ -29,10 +29,10 @@ async def session(db):
         await engine.dispose()
 
 
-def add_device(db, name, ip, *, group=None, status="up", tags="[]"):
+def add_device(db, name, ip, *, group=None, status="up", tags="[]", snmp=True):
     return str(db.scalar(
         "INSERT INTO devices (hostname, ip_address, status, snmp_enabled, snmp_poll_interval, group_id, tags)"
-        " VALUES ($1, $2::inet, $3, TRUE, 60, $4, $5::jsonb) RETURNING id", name, ip, status, group, tags))
+        " VALUES ($1, $2::inet, $3, $6, 60, $4, $5::jsonb) RETURNING id", name, ip, status, group, tags, snmp))
 
 
 def add_port(db, did, idx, *, mode=None, seen_ago=60, admin="up", ever_up=True):
@@ -91,12 +91,15 @@ def test_preview_counts_port_modes_and_gaps(world):
         assert (trunks["devices"], trunks["interfaces"]) == (2, 3)
         assert trunks["filtered_by_port_mode"] == 3        # core 3 and 4, edge 1
         rows = {r["hostname"]: r for r in trunks["rows"]}
-        assert set(rows) == {"core-1", "waf-a"}
+        # edge-1 is in the group but has no trunk: in scope with a note, not a gap.
+        assert set(rows) == {"core-1", "waf-a", "edge-1"}
+        assert trunks["devices_in_scope"] == 3 and trunks["scope"]["no_match"] == 1
+        assert rows["edge-1"]["gaps"] == [] and rows["edge-1"]["note"]["code"] == "no_match"
         assert [g["code"] for g in rows["waf-a"]["gaps"]] == ["snmp_no_data"]
-        assert rows["core-1"]["gaps"] == []
+        assert rows["core-1"]["gaps"] == [] and rows["core-1"]["note"] is None
         assert rows["waf-a"]["data_since"]
         assert trunks["gap_devices"] == 1 and trunks["gap_interfaces"] == 1
-        assert trunks["rows"][0]["hostname"] == "waf-a"     # gaps first
+        assert [r["hostname"] for r in trunks["rows"]] == ["waf-a", "core-1", "edge-1"]  # gaps first, empty last
 
         # Unknown ports are never treated as access ports.
         not_access = preview(c, group_id=world.group, interface_scope={"port_mode": "not_access"})
@@ -173,3 +176,49 @@ def test_port_mode_column_guard(world):
     from pg_fixture import PsqlError
     with pytest.raises(PsqlError):
         world.db.psql(f"UPDATE udt_port_state SET port_mode = 'hybrid' WHERE device_id = '{world.core}'")
+
+
+def test_group_member_without_interfaces_is_listed(world):
+    """Field report: a group member that answers ping but has no SNMP data and no
+    discovered interfaces vanished from the preview, so it looked out of scope."""
+    db = world.db
+    group = str(db.scalar("INSERT INTO device_groups (name) VALUES ('HQPR WAF') RETURNING id"))
+    seen = add_device(db, "waf-peer-1", "192.0.2.51", group=group)
+    add_port(db, seen, 1)
+    empty = add_device(db, "waf-peer-2", "192.0.2.52", group=group)
+    with manager(db) as c:
+        data = preview(c, group_id=group)
+        assert data["devices_in_scope"] == 2
+        assert data["scope"]["matching"] == 1 and data["scope"]["no_interfaces"] == 1
+        assert (data["devices"], data["interfaces"]) == (1, 1)
+        rows = {r["hostname"]: r for r in data["rows"]}
+        assert [g["code"] for g in rows["waf-peer-2"]["gaps"]] == ["no_interfaces"]
+        assert rows["waf-peer-2"]["gaps"][0]["hint"] == (
+            "Interface up/down transitions cannot be verified until interface telemetry is available.")
+        assert data["gap_devices"] == 1 and data["gaps"] == [
+            {"code": "no_interfaces", "label": "No interfaces discovered", "devices": 1}]
+        assert data["rows"][0]["hostname"] == "waf-peer-2"
+
+        # The same group picked under Interface targets instead of the device scope.
+        targeted = preview(c, interface_scope={"group_ids": [group]})
+        assert {r["hostname"] for r in targeted["rows"]} == {"waf-peer-1", "waf-peer-2"}
+        # Individual interfaces select interfaces: a device with none is not targeted.
+        picked = preview(c, interface_scope={"interface_ids": [str(db.scalar(
+            "SELECT id FROM device_interfaces WHERE device_id = $1", seen))]})
+        assert [r["hostname"] for r in picked["rows"]] == ["waf-peer-1"]
+
+        # A ping-only member (SNMP off) is in scope too, and says why it can never be judged.
+        ping_only = add_device(db, "waf-peer-3", "192.0.2.53", group=group, snmp=False)
+        data = preview(c, group_id=group)
+        rows = {r["hostname"]: r for r in data["rows"]}
+        assert data["devices_in_scope"] == 3 and data["scope"]["no_snmp"] == 1
+        assert [g["code"] for g in rows["waf-peer-3"]["gaps"]] == ["snmp_disabled"]
+        assert rows["waf-peer-3"]["device_id"] == ping_only
+
+        # Discovered but all set to not monitored: a note, not a gap.
+        db.execute("UPDATE device_interfaces SET monitored = false WHERE device_id = $1", seen)
+        rows = {r["hostname"]: r for r in preview(c, group_id=group)["rows"]}
+        assert rows["waf-peer-1"]["gaps"] == [] and rows["waf-peer-1"]["note"]["code"] == "not_monitored"
+
+        # Devices outside the group stay out.
+        assert "core-1" not in rows
