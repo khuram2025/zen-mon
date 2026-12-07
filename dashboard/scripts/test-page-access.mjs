@@ -129,6 +129,15 @@ assert(allows('/maps/manual?map=abc&mode=live', viewer, wall) && allows('/dashbo
 assert(!allows('/', viewer, wall), 'the home dashboard is closed (RouteGate sends / to the first listed page)')
 for (const url of ['/devices', '/devices/abc', '/alerts', '/servers/inventory', '/servers/abc', '/netflow', '/netflow/forensics', '/services'])
   assert(!allows(url, viewer, wall), `${url} is closed for the wall role`)
+// The sidebar highlights each matching link independently, including in its collapsed menu.
+const networkItems = NAV_GROUPS.find(group => group.id === 'network').items
+for (const [path, expected] of [
+  ['/devices/tags', '/devices/tags'], ['/Devices/Tags/', '/devices/tags'],
+  ['/devices', '/devices'], ['/devices/abc', '/devices'], ['/devices/abc/interfaces', '/devices'],
+]) {
+  const selected = networkItems.filter(item => nav.isNodeActive(item, path, new URLSearchParams()))
+  assert.deepEqual(selected.map(item => item.to), [expected], path)
+}
 // Detail pages belong to their listed section.
 assert(allows('/devices/abc', viewer, ['/devices']))
 assert(allows('/netflow/exporter/1', viewer, ['/netflow']) && !allows('/netflow/exporter/1', viewer, ['/netflow/forensics']))

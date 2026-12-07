@@ -181,7 +181,13 @@ export const NAV_GROUPS: NavGroup[] = [
     icon: Network,
     zone: 'monitor',
     items: [
-      { to: '/devices', label: 'Devices', icon: Router, hint: 'Inventory, health and interfaces', permission: 'devices.view' },
+      {
+        to: '/devices', label: 'Devices', icon: Router, hint: 'Inventory, health and interfaces', permission: 'devices.view',
+        match: ({ pathname }) => {
+          const [, section, child] = pathname.split('/')
+          return section === 'devices' && child !== 'tags'
+        },
+      },
       { to: '/devices/tags', label: 'Device & Interface Tags', icon: Tags, permission: 'devices.view' },
       { to: '/link-utilization', label: 'Link Utilization', icon: Gauge, hint: 'Interface bandwidth and errors', permission: 'devices.view' },
       {
