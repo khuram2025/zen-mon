@@ -43,6 +43,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 import contextlib
 from types import SimpleNamespace
+from typing import Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -520,6 +521,24 @@ def _iface_matches_role(iface: dict, role: str | None, role_rules) -> bool:
     return effective(role_rules, iface)[0] == role
 
 
+async def selected_ports(db: AsyncSession, scope) -> Optional[set]:
+    """{(device_id, if_index)} an interface selection (alert_rules.interface_scope)
+    keeps, or None when the rule has none. The scope preview uses it too."""
+    if not scope:
+        return None
+    from app.services.interface_alert_scope import inventory_params, inventory_query
+    rows = await db.execute(text(inventory_query(scope)), inventory_params(scope))
+    return {(str(did), int(idx)) for did, idx in rows.all()}
+
+
+def interface_selected(rule, did: str, iface: dict, ports: Optional[set], role_rules) -> bool:
+    """Whether a rule covers this interface of an in-scope device: the selection,
+    the interface filter and the role. The scope preview uses the same test."""
+    return ((ports is None or (did, iface["if_index"]) in ports)
+            and _iface_matches_target(iface, getattr(rule, "target", None))
+            and _iface_matches_role(iface, getattr(rule, "if_role", None), role_rules))
+
+
 def _iface_label(iface: dict) -> str:
     return iface["if_name"] or iface["if_descr"] or f"if {iface['if_index']}"
 
@@ -826,13 +845,10 @@ async def evaluate_network_rules(db: AsyncSession, *, now: float | None = None) 
     maintenance_cache = {}
     history_cache = {}
     speed_changes = None    # loaded once, by the first speed-change rule
-    from app.services.interface_alert_scope import inventory_params, inventory_query
     for rule in rules:
         scope = getattr(rule, "interface_scope", None)
-        ports = None
-        if scope:
-            rows = await db.execute(text(inventory_query(scope)), inventory_params(scope))
-            ports = {(str(did), idx) for did, idx in rows.all()}
+        ports = await selected_ports(db, scope)
+        if ports is not None:
             # End incidents silently when a port leaves the selected inventory.
             open_rows = (await db.execute(text(
                 "SELECT id, device_id, metadata->>'if_index' FROM alerts WHERE rule_id = :id "
@@ -924,9 +940,7 @@ async def evaluate_network_rules(db: AsyncSession, *, now: float | None = None) 
             role_rules = family.roles(dev.get('profile_id')) if role else None
             bound_entities = list(entities(
                     conditions, scalar.get(did, {}), device_ifs, interfaces.get(did, []),
-                    lambda iface: (ports is None or (did, iface["if_index"]) in ports)
-                    and _iface_matches_target(iface, rule.target)
-                    and _iface_matches_role(iface, role, role_rules)))
+                    lambda iface: interface_selected(rule, did, iface, ports, role_rules)))
             # Keep pre-upgrade aggregate template incidents on their original
             # identity until observed recovery; new incidents are per component.
             if any(m.startswith('tpl_') for m in metrics):

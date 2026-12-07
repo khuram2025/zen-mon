@@ -13,7 +13,7 @@ import { AlertRuleWizardDialog } from '@/components/forms/AlertRuleWizardDialog'
 import { AlertMessagePreviewDialog } from '@/components/alerts/AlertMessagePreviewDialog'
 import { RuleExclusionsDialog } from '@/components/alerts/RuleExclusions'
 import { RuleOverridesDialog } from '@/components/alerts/RuleOverrides'
-import { roleLabel, ruleTakesOverrides } from '@/components/alerts/thresholdModel'
+import { INTERFACE_METRIC_KEYS, roleLabel, ruleTakesOverrides } from '@/components/alerts/thresholdModel'
 import { exclusionBadge } from '@/components/alerts/exclusionModel'
 import { toast } from '@/components/ui/Toast'
 import { NETFLOW_METRIC_BY_KEY, formFromRule, isNetflowMetric, summarizeNetflowForm, type NetflowMetric } from '@/components/forms/netflowAlertRule'
@@ -34,7 +34,23 @@ import { RecommendedRulesPanel } from '@/pages/alertRules/RecommendedRulesPanel'
 
 import { selectionSummary } from '@/components/forms/InterfaceTargets'
 
-function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<string, string>, channelNames?: Map<string, string>): string {
+const INTERFACE_METRIC_SET = new Set<string>(INTERFACE_METRIC_KEYS)
+/** A device rule whose conditions are all interface metrics: it takes interface targets, filter and role. */
+function isInterfaceRule(r: any): boolean {
+  const conds = Array.isArray(r.conditions) && r.conditions.length ? r.conditions : [{ metric: r.metric }]
+  return !r.condition_tree && conds.every((c: any) => INTERFACE_METRIC_SET.has(c.metric))
+}
+
+/** The interface part of an interface rule's scope, as it applies: targets, filter and role (Any role when none). */
+function interfaceScopeLine(r: any): string {
+  if (!isInterfaceRule(r)) {
+    return [selectionSummary(r.interface_scope || {}), r.profile_id ? 'Template devices' : null].filter(Boolean).join(' · ')
+  }
+  return [selectionSummary(r.interface_scope || {}), r.profile_id ? 'Template devices' : null,
+    r.target ? `Filter “${r.target}”` : null, r.if_role ? `${roleLabel(r.if_role)} interfaces` : 'Any role'].filter(Boolean).join(' · ')
+}
+
+function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<string, string>, channelNames?: Map<string, string>, deviceNames?: Map<string, string>): string {
   if (isApmEvent(r.metric)) return r.target ? (r.metric === 'apm_synthetic_down' ? 'One scenario' : 'One SLO') : apmEventScope(r.metric).all
   const family = ruleSource(r)
   // The families added in the alerting audit: their scope is not the device one.
@@ -74,11 +90,12 @@ function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<st
   }
   if (r.service_check_id) return 'Service'
   if (r.service_check_group_id) return 'Svc group'
-  if (r.group_id) return 'Group'
+  // Name the group or device the rule is limited to, not only the kind of scope.
+  if (r.group_id) return groupNames.get(r.group_id) ? `Group ${groupNames.get(r.group_id)}` : 'Group'
   if (r.device_type) return r.device_type
   if (r.location) return r.location
   if (r.scope_tag) return `#${r.scope_tag}`
-  if (r.device_id) return 'Device'
+  if (r.device_id) return deviceNames?.get(r.device_id) ? `Device ${deviceNames.get(r.device_id)}` : 'Device'
   if (r.metric === 'trap') return 'Traps'
   // An unscoped Device Down rule also pages for agent servers (server_availability.is_down_rule).
   if (downRuleCoversServers(r)) return 'All + servers'
@@ -175,9 +192,21 @@ export function AlertRulesPage() {
     [serversResp],
   )
   // Names for server rules scoped to a device group.
-  const hasGroupScoped = (rules || []).some((r) => isServerMetric(r.metric) && r.group_id)
+  const hasGroupScoped = (rules || []).some((r) => r.group_id)
   const { data: groupList } = useQuery({ queryKey: ['groups-tree'], queryFn: groupsApi.list, enabled: hasGroupScoped, retry: false, staleTime: 60_000 })
   const groupNames = useMemo(() => new Map<string, string>((groupList || []).map((g) => [g.id, g.name])), [groupList])
+  // Names for device rules limited to one device.
+  const hasDeviceScoped = (rules || []).some((r) => !isServerMetric(r.metric) && r.device_id)
+  const { data: deviceList } = useQuery<any>({
+    queryKey: ['devices', 'list-min'],
+    queryFn: async () => (await api.get('/devices?limit=200')).data,
+    enabled: hasDeviceScoped,
+    staleTime: 60_000,
+  })
+  const deviceNames = useMemo(
+    () => new Map<string, string>((deviceList?.data || []).map((d: any) => [d.id, d.hostname])),
+    [deviceList],
+  )
   // Names for the agent metric gap rules scoped to a group.
   const hasGapGroup = (rules || []).some((r) => r.metric === 'agent_no_metrics' && r.group_id)
   const { data: gapGroups } = useQuery({ queryKey: ['groups-tree'], queryFn: groupsApi.list, enabled: hasGapGroup && !hasGroupScoped, retry: false, staleTime: 60_000 })
@@ -371,10 +400,10 @@ export function AlertRulesPage() {
                       )}
                     </Td>
                     <Td>
-                      <Badge variant="outline" className="text-2xs">{scopeLabel(r, serverNames, allGroupNames, channelNames)}</Badge>
-                      {(r.profile_id || r.if_role || selectionSummary(r.interface_scope || {})) && (
+                      <Badge variant="outline" className="text-2xs">{scopeLabel(r, serverNames, allGroupNames, channelNames, deviceNames)}</Badge>
+                      {interfaceScopeLine(r) && (
                         <div className="mt-1 text-2xs text-muted" title={r.pack_key ? 'Accepted from a template’s recommended rules' : undefined}>
-                          {[selectionSummary(r.interface_scope || {}), r.profile_id ? 'Template devices' : null, r.if_role ? `${roleLabel(r.if_role)} interfaces` : null].filter(Boolean).join(' · ')}
+                          {interfaceScopeLine(r)}
                         </div>
                       )}
                       {exclusionBadge(r.exclusion_count) && (

@@ -357,3 +357,24 @@ export { ruleToState, stateToPayload };`)
 }
 
 console.log('Alert rule catalogue: every family with its inputs, limits and scope; retired keys hidden for new rules; stored operators as symbols; new percent defaults; template state rules in words; list trigger/timers/routing words; recommended rows.')
+
+// ── Interface targets: port mode, stored payload, effective scope words, preview text ─────────
+const IT = await load(`export * from './src/components/forms/interfaceTargetsModel'`)
+assert.equal(IT.selectionSummary({ device_ids: ['a', 'b'], port_mode: 'trunk' }), 'Devices (2) · Trunk ports')
+assert.equal(IT.selectionSummary({ device_ids: [], port_mode: null }), '')
+assert.equal(IT.selectionSummary({ port_mode: 'not_access' }), 'Not access ports')
+assert.deepEqual(IT.storedScope({ device_ids: [], group_ids: ['g'], port_mode: null }), { group_ids: ['g'] })
+assert.deepEqual(IT.storedScope({ port_mode: 'access' }), { port_mode: 'access' })
+assert.equal(IT.storedScope({ device_ids: [], port_mode: null }), null)
+assert.equal(IT.portModeLabel(null), 'Any port mode')
+assert.equal(IT.deviceScopeText({}), 'All devices')
+assert.equal(IT.deviceScopeText({ group_id: 'g-123456789' }, { group: 'Distribution' }), 'Device group Distribution')
+assert.equal(IT.deviceScopeText({ group_id: 'abcdef123456', device_type: 'switch' }), 'Device group abcdef12 · Device type switch')
+const PV = { applies: true, devices: 3, interfaces: 1, gap_devices: 2, gap_interfaces: 5,
+  port_modes: { trunk: 40, access: 1280, unknown: 2 } }
+assert.equal(IT.previewHeadline(PV), 'Matches 1 interface on 3 devices')
+assert.equal(IT.previewHeadline({ ...PV, interfaces: 0 }), 'Matches no interfaces')
+assert.equal(IT.previewHeadline({ applies: false }), '')
+assert.equal(IT.previewGapText(PV), '2 devices (5 interfaces) cannot be fully monitored right now')
+assert.equal(IT.previewGapText({ ...PV, gap_devices: 0 }), '')
+assert.equal(IT.portModeBreakdown(PV), 'Trunk 40 · Access 1,280 · Unknown 2')

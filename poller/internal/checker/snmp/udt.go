@@ -74,14 +74,18 @@ func (c *Collector) CollectUDT(ctx context.Context, d *Device, s *g.GoSNMP, ifs 
 		}
 	}
 
-	// Cisco trunk status — indexed by ifIndex.
-	if isCisco {
-		if pdus, err := s.BulkWalkAll(OIDVlanTrunkPortDynamicStat); err == nil {
-			for _, p := range pdus {
-				if asInt(p) == 1 { // trunking
-					u.TrunkPorts[lastIndex(p.Name)] = true
-				}
-			}
+	// Switchport mode (trunk / access) per ifIndex: Cisco VTP status, else
+	// Q-BRIDGE VLAN membership. Trunks also count as uplink evidence.
+	u.OperUp = make(map[int]bool, len(ifs))
+	for _, i := range ifs {
+		if i.OperStatus == "up" {
+			u.OperUp[i.IfIndex] = true
+		}
+	}
+	u.PortModes, u.PortModesCollected = c.collectPortModes(s, portToIf, isCisco, u.OperUp)
+	for ifIdx, m := range u.PortModes {
+		if m.Mode == PortModeTrunk && m.Source == PortModeSourceCisco {
+			u.TrunkPorts[ifIdx] = true
 		}
 	}
 

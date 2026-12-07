@@ -153,10 +153,27 @@ func (s *PostgresStore) UpsertUdtData(ctx context.Context, deviceID uuid.UUID, u
 	for p := range uplinkReason {
 		portSet[p] = true
 	}
+	for p := range u.PortModes {
+		if p > 0 {
+			portSet[p] = true
+		}
+	}
 
 	finalUplink, err := upsertPortState(ctx, tx, deviceID, portSet, uplinkReason, macsPerPort, vlansPerPort, u.Pvids)
 	if err != nil {
 		return fmt.Errorf("udt port state: %w", err)
+	}
+
+	// Switchport modes (migrate-219) in a savepoint: a database without the
+	// columns yet (rolling upgrade) must not lose the rest of the snapshot.
+	if u.PortModesCollected {
+		if sp, err := tx.Begin(ctx); err == nil {
+			if err := updatePortModes(ctx, sp, deviceID, u.PortModes, u.OperUp); err != nil {
+				_ = sp.Rollback(ctx)
+			} else if err := sp.Commit(ctx); err != nil {
+				return fmt.Errorf("udt port modes: %w", err)
+			}
+		}
 	}
 
 	// ---- VLAN inventory -------------------------------------------------
@@ -491,6 +508,49 @@ func upsertPortState(
 	}
 	rows.Close()
 	return finalUplink, rows.Err()
+}
+
+// updatePortModes stores the discovered switchport mode of every port the
+// snapshot classified and clears it (unknown) on oper-up ports it no longer
+// does. A port that is not oper-up keeps the mode it had: switches report a
+// failed trunk as not trunking, and a trunk-only rule must keep covering it.
+// Rows already exist: UpsertUdtData adds every classified port to portSet.
+func updatePortModes(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, modes map[int]snmp.PortMode, operUp map[int]bool) error {
+	idx := make([]int32, 0, len(modes))
+	mode := make([]string, 0, len(modes))
+	source := make([]string, 0, len(modes))
+	up := make([]bool, 0, len(modes))
+	for i, m := range modes {
+		if i <= 0 || (m.Mode != snmp.PortModeTrunk && m.Mode != snmp.PortModeAccess) {
+			continue
+		}
+		idx = append(idx, int32(i))
+		mode = append(mode, m.Mode)
+		source = append(source, m.Source)
+		up = append(up, operUp[i])
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE udt_port_state ps SET port_mode = t.mode, port_mode_source = t.source, port_mode_at = NOW()
+		FROM unnest($2::int[], $3::text[], $4::text[], $5::bool[]) AS t(if_index, mode, source, up)
+		WHERE ps.device_id = $1 AND ps.if_index = t.if_index
+		  AND (t.up OR ps.port_mode IS NULL OR ps.port_mode = t.mode)
+		  AND (ps.port_mode IS DISTINCT FROM t.mode OR ps.port_mode_source IS DISTINCT FROM t.source
+		       OR ps.port_mode_at IS NULL OR ps.port_mode_at < NOW() - INTERVAL '1 hour')
+	`, deviceID, idx, mode, source, up); err != nil {
+		return err
+	}
+	upPorts := make([]int32, 0, len(operUp))
+	for i, isUp := range operUp {
+		if isUp {
+			upPorts = append(upPorts, int32(i))
+		}
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE udt_port_state SET port_mode = NULL, port_mode_source = NULL, port_mode_at = NOW()
+		WHERE device_id = $1 AND port_mode IS NOT NULL
+		  AND if_index = ANY($3::int[]) AND NOT (if_index = ANY($2::int[]))
+	`, deviceID, idx, upPorts)
+	return err
 }
 
 func upsertVlans(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, vlans []snmp.VlanInfo) error {
