@@ -1,5 +1,6 @@
+import { useAllowedPages } from '@/stores/auth'
 import { Outlet, useLocation } from 'react-router-dom'
-import { Activity, AlertTriangle, Boxes, GitBranch, Globe2, LayoutDashboard, Network, Settings, Target, Users } from 'lucide-react'
+import { Activity, AlertTriangle, Boxes, GitBranch, Globe2, LayoutDashboard, Network, Settings, Target, Tags, Users } from 'lucide-react'
 import { ApmUnderlineNav } from '@/components/apm/explorer'
 
 const tabs = [
@@ -12,6 +13,7 @@ const tabs = [
   { key: 'synthetics', to: '/apm/synthetics', label: 'Synthetics', icon: Activity },
   { key: 'rum', to: '/apm/rum', label: 'RUM', icon: Globe2 },
   { key: 'usage', to: '/apm/usage', label: 'Usage', icon: Users },
+  { key: 'tags', to: '/apm/tags', label: 'Tags', icon: Tags },
   { key: 'settings', to: '/apm/settings', label: 'Settings', icon: Settings },
 ]
 
@@ -20,6 +22,7 @@ const tabs = [
  * Detail views keep a slimmer context so back-navigation stays first.
  */
 export function ApmLayout() {
+  const allowedPages = useAllowedPages()
   const { pathname } = useLocation()
   const isDetail =
     /^\/apm\/traces\/[^/]+/.test(pathname) ||
@@ -41,7 +44,7 @@ export function ApmLayout() {
               </p>
             </div>
           </div>
-          <ApmUnderlineNav items={tabs} />
+          <ApmUnderlineNav items={tabs.filter(tab => tab.key !== 'tags' || !allowedPages || allowedPages.has(tab.to))} />
         </div>
       )}
       <Outlet />

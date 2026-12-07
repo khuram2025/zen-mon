@@ -1,4 +1,4 @@
-import { ManageModuleTags } from '@/components/tags/ManageTagsDialog'
+import { ModuleTagsLink } from '@/components/tags/ModuleTagsLink'
 /** All Servers — searchable, filterable fleet list with live resource metrics. */
 
 import { useEffect, useMemo, useState } from 'react'
@@ -284,7 +284,7 @@ export function ServerInventoryPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <ManageModuleTags module="servers" />
+          <ModuleTagsLink module="servers" />
           <Button variant="outline" size="sm" asChild>
             <Link to="/virtualization">Virtualization</Link>
           </Button>

@@ -200,6 +200,19 @@
       ]
     },
     {
+      "key": "/devices/tags",
+      "label": "Device & Interface Tags",
+      "group": "network",
+      "group_label": "Network",
+      "gates": [
+        {
+          "any": [
+            "devices.view"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/link-utilization",
       "label": "Link Utilization",
       "group": "network",
@@ -614,6 +627,19 @@
       ]
     },
     {
+      "key": "/servers/tags",
+      "label": "Server Tags",
+      "group": "servers",
+      "group_label": "Servers",
+      "gates": [
+        {
+          "any": [
+            "servers.view"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/servers/inventory",
       "label": "All Servers",
       "group": "servers",
@@ -868,6 +894,19 @@
       ]
     },
     {
+      "key": "/apm/tags",
+      "label": "Application Tags",
+      "group": "apm",
+      "group_label": "Applications",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/apm/settings",
       "label": "APM Settings",
       "group": "apm",
@@ -887,6 +926,25 @@
       "group_label": "Uptime & SLA",
       "parent": "Service Checks",
       "gates": [
+        {
+          "any": [
+            "service_checks.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/services/tags",
+      "label": "Service & URL Tags",
+      "group": "uptime",
+      "group_label": "Uptime & SLA",
+      "parent": "Service Checks",
+      "gates": [
+        {
+          "any": [
+            "service_checks.view"
+          ]
+        },
         {
           "any": [
             "service_checks.view"

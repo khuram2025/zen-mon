@@ -498,3 +498,45 @@ def test_tag_catalogs_keep_assignments_and_permissions_local(world):
     assert db.scalar("SELECT count(*) FROM tags WHERE name=$1", tag) == 2
     with manager(db, role="net-tag-operator", permissions=["devices.manage"], username="net-tag-user") as client:
         assert client.patch("/api/v1/tags/"+created["services"], json={"name":"wrong"}).status_code == 403
+
+
+
+def test_tag_asset_pages_follow_module_permission_and_parent_visibility(world):
+    db = world.db
+    visible = add_device(db, "Edge A", "192.0.2.21")
+    hidden = add_device(db, "Edge B", "192.0.2.22")
+    db.execute("UPDATE devices SET tags='[\"team-a\",\"UPLINK\"]' WHERE id=$1", visible)
+    for device in (visible, hidden):
+        db.execute("INSERT INTO device_interfaces(device_id,if_index,if_name,tags) "
+                   "VALUES ($1,7,'wan','[\"uplink\"]')", device)
+    db.execute("INSERT INTO netpath_probes(name,target_host,tags) VALUES ('ISP path','192.0.2.1',ARRAY['uplink'])")
+    db.execute("INSERT INTO servers(display_name,tags) VALUES ('DB host','[\"uplink\"]')")
+    db.execute("INSERT INTO apm_services(name,tags) VALUES ('Web API','[\"uplink\"]')")
+    db.execute("INSERT INTO service_checks(name,check_type,target_host,tags) VALUES ('Portal','http','localhost',ARRAY['uplink'])")
+    db.execute("INSERT INTO service_check_templates(name,check_type,tags) VALUES ('Portal defaults','http',ARRAY['uplink'])")
+    base = "/api/v1/tags/catalog"
+    expected = {"network": {"Edge A", "wan", "ISP path"}, "servers": {"DB host"},
+                "services": {"Portal", "Portal defaults"}, "apm": {"Web API"}}
+    ids = {}
+    with manager(db, permissions=MANAGER + ["netpath.view", "service_checks.view", "apm.view"]) as client:
+        for module, names in expected.items():
+            catalog = client.get(f"{base}/{module}")
+            assert catalog.status_code == 200, catalog.text
+            ids[module] = next(t["id"] for t in catalog.json() if t["name"].lower() == "uplink")
+            listing = client.get(f"{base}/{module}/{ids[module]}/assets")
+            assert listing.status_code == 200, listing.text
+            assert {r["name"] for r in listing.json()["items"]} == names
+            assert not listing.json()["more"]
+        assert client.get(f"{base}/network/{ids['apm']}/assets").status_code == 404
+    with manager(db, role="scoped-reader", username="team-reader", permissions=["devices.view"],
+                 scope_tags=("team-a",)) as client:
+        url = f"{base}/network/{ids['network']}/assets"
+        first = client.get(url, params={"limit": 1}).json()
+        assert first["more"] and first["items"][0]["name"] == "Edge A"
+        second = client.get(url, params={"limit": 1, "offset": 1}).json()
+        assert not second["more"]
+        assert second["items"][0]["parent_id"] == visible
+        assert second["items"][0]["context"] == "Edge A · ifIndex 7"
+        assert client.get(f"{base}/servers").status_code == 403
+        assert client.get(f"{base}/apm/{ids['apm']}/assets").status_code == 403
+        assert client.delete(f"/api/v1/tags/{ids['network']}").status_code == 403

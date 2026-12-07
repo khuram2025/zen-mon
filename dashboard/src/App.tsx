@@ -4,6 +4,7 @@ import { useAuth } from '@/stores/auth'
 import { AccountGate } from '@/components/security/AccountGate'
 import { Layout } from '@/components/Layout'
 import { LoginPage } from '@/pages/LoginPage'
+import { ModuleTagsPage } from '@/pages/ModuleTagsPage'
 import { BaselineDetailPage } from '@/pages/servers/BaselineDetailPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { NetworkSecurityDashboard } from '@/pages/dashboards/NetworkSecurityDashboard'
@@ -180,10 +181,12 @@ export default function App() {
         <Route path="dashboards/apps" element={<ApplicationTeamDashboard />} />
         <Route path="availability" element={<AvailabilityPage />} />
         <Route path="devices" element={<DevicesPage />} />
+        <Route path="devices/tags" element={<ModuleTagsPage key="network" module="network" />} />
         <Route path="devices/:id" element={<DeviceDetailPage />} />
         <Route path="devices/:id/interfaces" element={<DeviceInterfacesPage />} />
         <Route path="link-utilization" element={<LinkUtilizationPage />} />
         <Route path="servers" element={<ServersDashboardPage />} />
+        <Route path="servers/tags" element={<ModuleTagsPage key="servers" module="servers" />} />
         <Route path="servers/inventory" element={<ServerInventoryPage />} />
         <Route path="virtualization" element={<VirtualizationPage />} />
         <Route path="servers/:id" element={<ServerDetailPage />} />
@@ -206,6 +209,7 @@ export default function App() {
           </Route>
         </Route>
         <Route path="services" element={<ServicesPage />} />
+        <Route path="services/tags" element={<ModuleTagsPage key="services" module="services" />} />
         <Route path="services/groups" element={<ServiceCheckGroupsPage />} />
         <Route path="services/maintenance" element={<ServiceMaintenancePage />} />
         <Route path="services/templates" element={<ServiceCheckTemplatesPage />} />
@@ -267,6 +271,7 @@ export default function App() {
         <Route path="apm" element={<ApmLayout />}>
           <Route index element={<ApmOverviewPage />} />
           <Route path="services" element={<ApmServicesPage />} />
+          <Route path="tags" element={<ModuleTagsPage key="apm" module="apm" />} />
           <Route path="services/:name" element={<ApmServiceDetailPage />} />
           <Route path="service-map" element={<ApmServiceMapPage />} />
           <Route path="slos" element={<SlosPage />} />

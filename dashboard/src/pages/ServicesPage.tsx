@@ -1,4 +1,4 @@
-import { ManageModuleTags } from '@/components/tags/ManageTagsDialog'
+import { ModuleTagsLink } from '@/components/tags/ModuleTagsLink'
 import { regionalDate } from '@/lib/regionalTime'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -445,7 +445,7 @@ export function ServicesPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ManageModuleTags module="services" />
+          <ModuleTagsLink module="services" />
           <QuietLink to="/services/groups" icon={<Route className="h-3.5 w-3.5" />} label="Groups" />
           <QuietLink to="/services/maintenance" icon={<Wrench className="h-3.5 w-3.5" />} label="Maintenance" />
           <QuietLink to="/services/templates" icon={<Copy className="h-3.5 w-3.5" />} label="Templates" />
