@@ -127,6 +127,10 @@ def describe_scope(rule, names: dict | None = None) -> dict:
     selection = ", ".join(f"{len(selectors[k])} {label}" for k, label in (
         ("device_ids", "devices"), ("group_ids", "device groups"),
         ("interface_ids", "interfaces"), ("tag_ids", "interface tags")) if selectors.get(k))
+    if selectors.get("port_mode"):
+        from app.services.interface_alert_scope import PORT_MODE_LABELS
+        mode = PORT_MODE_LABELS.get(selectors["port_mode"], selectors["port_mode"]).lower()
+        selection = f"{selection}, {mode}" if selection else mode
     # Device family: device, or a filter combination (ANDed by the engine).
     if _get(rule, "device_id"):
         label = f"Device {n.get('device') or ''}".strip()

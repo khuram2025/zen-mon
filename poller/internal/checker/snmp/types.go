@@ -257,8 +257,13 @@ type UdtData struct {
 	Vlans      []VlanInfo
 	Pvids      map[int]int  // ifIndex -> untagged VLAN
 	TrunkPorts map[int]bool // ifIndex set (Cisco VTP trunking status)
-	BridgeMAC  string
-	OwnMACs    map[string]bool // the device's own interface MACs
+	// PortModes is the discovered switchport mode per ifIndex (udt_portmode.go);
+	// absent = unknown. PortModesCollected is false when no table answered.
+	PortModes          map[int]PortMode
+	PortModesCollected bool
+	OperUp             map[int]bool // ifIndexes oper-up in this poll (modes of other ports are kept)
+	BridgeMAC          string
+	OwnMACs            map[string]bool // the device's own interface MACs
 
 	// FdbNote explains an empty or partial forwarding database. A switch
 	// that returns no MACs is almost always a configuration problem on the

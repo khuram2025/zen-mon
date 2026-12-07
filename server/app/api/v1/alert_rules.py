@@ -1323,6 +1323,39 @@ async def _netflow_visibility(db: AsyncSession, user: User):
     return vis
 
 
+class InterfacePreviewBody(BaseModel):
+    """A rule draft's interface scope fields, for the match count before saving."""
+    model_config = ConfigDict(extra="ignore")
+    metrics: list[str] = Field(default_factory=list, max_length=20)
+    rule_id: Optional[UUID] = None
+    device_id: Optional[UUID] = None
+    group_id: Optional[UUID] = None
+    device_type: Optional[str] = Field(default=None, max_length=100)
+    location: Optional[str] = Field(default=None, max_length=255)
+    scope_tag: Optional[str] = Field(default=None, max_length=100)
+    profile_id: Optional[UUID] = None
+    if_role: Optional[str] = Field(default=None, pattern="^(uplink|access|wan|server|tunnel|vlan|loopback|management)$")
+    target: Optional[str] = Field(default=None, max_length=255)
+    interface_scope: Optional[InterfaceScope] = None
+
+
+@router.post("/interface-preview")
+async def interface_rule_preview(
+    draft: InterfacePreviewBody,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """How many interfaces on how many devices an interface rule draft matches,
+    their discovered port modes, and which matched devices have monitoring gaps
+    (docs/interface-alert-targets.md). Read only; limited to the caller's
+    visibility scope."""
+    from app.services.interface_rule_preview import preview
+    body = draft.model_dump(mode="json")
+    body["interface_scope"] = draft.interface_scope.stored() if draft.interface_scope else None
+    return await preview(db, body, visible=await scoping.visible_tags(db, user),
+                         rule_id=str(draft.rule_id) if draft.rule_id else None)
+
+
 @router.post("/netflow/evaluate")
 async def evaluate_netflow_rule_draft(
     draft: NetflowRuleDraft,

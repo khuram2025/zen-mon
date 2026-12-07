@@ -202,3 +202,4 @@ d0a45da7003b50a756fc4ecbde48174e6e3a5e960355e6eff0d49e44b7dcc0a6  migrate-211-co
 44bacde414aa2df7e34b349c52d18e96a6558bfc53b838ee00bdc6e302b75fc5  migrate-216-service-metrics-5m-mv-columns-clickhouse.sql
 feda8d407b26b668bf13148ca293bfe5a9e6ba92a33422dba5dba23d7ea87f49  migrate-217-interface-alert-scope.sql
 a17f180bedd831b21e1db2aa3d65c547ead5e56087b62c2fc372750325e3c247  migrate-218-module-tag-catalogs.sql
+01eb1672637683b082a490ada0adfe632034b2ee5dd1ec4e286ce301e8f67326  migrate-219-interface-port-mode.sql

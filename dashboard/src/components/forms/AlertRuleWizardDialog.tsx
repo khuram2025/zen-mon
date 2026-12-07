@@ -118,7 +118,9 @@ const MAX_ESC_LEVELS = 5
  */
 type EscalationMode = 'default' | 'policy' | 'legacy'
 
-import { InterfaceTargets, selectionSummary, type InterfaceScope } from './InterfaceTargets'
+import { InterfaceTargets, selectionSummary, storedScope, type InterfaceScope } from './InterfaceTargets'
+import { InterfaceScopePreview, useInterfacePreview } from './InterfaceScopePreview'
+import { deviceScopeText, previewGapText, previewHeadline } from './interfaceTargetsModel'
 import { interfaceCondition, interfaceStates } from '@/lib/interfaceState'
 
 type WizardState = {
@@ -543,7 +545,7 @@ function stateToPayload(s: WizardState, defaults: TemplateSet = DEFAULTS) {
     // Template scope and interface role (migrate-193); null clears them, and they are refused on other rules.
     profile_id: isDevice && templateScopeApplies(s.conditions) ? s.profile_id || null : null,
     interface_scope: isDevice && !s.condition_tree && s.conditions.some(c => INTERFACE_METRICS.has(c.metric))
-      && selectionSummary(s.interface_scope) ? s.interface_scope : null,
+      ? storedScope(s.interface_scope) : null,
     if_role: isDevice && interfaceRoleApplies(s.conditions) ? s.if_role || null : null,
     min_duration: isSyslog || isTrap || (isApm && isApmEvent(first.metric)) || isRebootRule(s) ? 0 : s.min_duration,
     clear_duration: usesMetricLifecycle(s) || isRebootRule(s) ? s.clear_duration : null,
@@ -772,6 +774,26 @@ export function AlertRuleWizardDialog({
     staleTime: 60_000,
   })
   const deviceGroups = useMemo(() => treeOrder(deviceGroupList || []), [deviceGroupList])
+
+  // Interface rules: how many interfaces the draft matches, their port modes and the matched
+  // devices with monitoring gaps, before saving (docs/interface-alert-targets.md).
+  const isInterfaceRule = s.source === 'device' && !s.condition_tree && s.conditions.some((c) => INTERFACE_METRICS.has(c.metric))
+  const ifacePreview = useInterfacePreview({
+    metrics: s.conditions.map((c) => c.metric),
+    rule_id: rule?.id || null,
+    device_id: s.device_id || null, group_id: s.group_id || null, device_type: s.device_type || null,
+    location: s.location || null, scope_tag: s.scope_tag || null,
+    profile_id: templateScopeApplies(s.conditions) ? s.profile_id || null : null,
+    if_role: interfaceRoleApplies(s.conditions) ? s.if_role || null : null,
+    target: s.target.trim() || null,
+    interface_scope: storedScope(s.interface_scope),
+  }, open && isInterfaceRule && (step === 'trigger' || step === 'scope' || step === 'review'))
+  const deviceScopeNames = {
+    device: (() => { const d = (Array.isArray(devices) ? devices : []).find((x: any) => x.id === s.device_id); return d ? d.hostname : null })(),
+    group: (Array.isArray(groups) ? groups : []).find((g: any) => g.id === s.group_id)?.name
+      || deviceGroups.find(({ group: g }) => g.id === s.group_id)?.group.name || null,
+    template: templates.find((t) => t.id === s.profile_id)?.name || null,
+  }
 
   const { data: serviceGroups = [] } = useQuery<any[]>({
     queryKey: ['service-check-groups'],
@@ -1596,7 +1618,7 @@ export function AlertRuleWizardDialog({
                           <Input value={s.target} onChange={(e) => setS({ ...s, target: e.target.value })} placeholder="GigabitEthernet0/1" />
                         </FormField>
                         {interfaceRoleApplies(s.conditions) && (
-                          <FormField label="Interface role" hint="Roles come from the device's template, or an operator's choice on the interface.">
+                          <FormField label="Interface role" hint="Roles come from the device's template, or an operator's choice on the interface. Any role = no role filter.">
                             <Select value={s.if_role || '__any__'} onValueChange={(v) => setS({ ...s, if_role: v === '__any__' ? '' : v })}>
                               <SelectTrigger><SelectValue /></SelectTrigger>
                               <SelectContent>
@@ -1606,6 +1628,7 @@ export function AlertRuleWizardDialog({
                             </Select>
                           </FormField>
                         )}
+                        {isInterfaceRule && <div className="col-span-full"><InterfaceScopePreview query={ifacePreview} /></div>}
                       </div>
                     )}
                   </>
@@ -2119,6 +2142,12 @@ export function AlertRuleWizardDialog({
                         </Select>
                       </FormField>
                     )}
+                    {isInterfaceRule && (
+                      <div className="space-y-1">
+                        <p className="text-xs text-muted">With the interface targets from the Trigger step:</p>
+                        <InterfaceScopePreview query={ifacePreview} />
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -2408,15 +2437,30 @@ export function AlertRuleWizardDialog({
               <div className="space-y-4">
                 <SectionTitle title="Review" hint="Confirm settings before saving." />
                 <ReviewRow label="Name" value={s.name || '—'} />
+                {s.description && (
+                  // Free text: the rows below are what the rule actually does.
+                  <ReviewRow label="Description" value={<span>{s.description}<span className="block text-2xs text-muted">Your note. The settings below are what the rule applies.</span></span>} />
+                )}
                 <ReviewRow label="Severity" value={<Badge variant={s.severity === 'critical' ? 'danger' : s.severity === 'warning' ? 'warning' : 'info'}>{s.severity}</Badge>} />
                 <ReviewRow label="Trigger" value={summary.condText} />
                 {s.source === 'device' && templateScopeApplies(s.conditions) && s.profile_id && (
                   <ReviewRow label="Template" value={templates.find((t) => t.id === s.profile_id)?.name || 'One template'} />
                 )}
-                {s.source === 'device' && s.conditions.some(c => INTERFACE_METRICS.has(c.metric)) && selectionSummary(s.interface_scope) &&
-                  <ReviewRow label="Interface targets" value={selectionSummary(s.interface_scope)} />}
-                {s.source === 'device' && interfaceRoleApplies(s.conditions) && s.if_role && (
-                  <ReviewRow label="Interface role" value={ROLE_LABEL[s.if_role] || s.if_role} />
+                {s.source === 'device' && !familySource && (
+                  <ReviewRow label="Device scope" value={deviceScopeText({ ...s, profile_id: '' }, deviceScopeNames)} />
+                )}
+                {isInterfaceRule && (
+                  <ReviewRow label="Interface targets" value={selectionSummary(s.interface_scope) || 'Any (no inventory selection)'} />
+                )}
+                {isInterfaceRule && <ReviewRow label="Interface filter" value={s.target.trim() || 'None'} />}
+                {s.source === 'device' && interfaceRoleApplies(s.conditions) && (
+                  <ReviewRow label="Interface role" value={s.if_role ? ROLE_LABEL[s.if_role] || s.if_role : 'Any role'} />
+                )}
+                {isInterfaceRule && (
+                  <ReviewRow label="Matches" value={ifacePreview.data?.applies
+                    ? <span>{previewHeadline(ifacePreview.data)}{previewGapText(ifacePreview.data)
+                      ? <span className="block text-xs text-warning">{previewGapText(ifacePreview.data)}</span> : null}</span>
+                    : ifacePreview.isError ? 'Unavailable' : 'Counting…'} />
                 )}
                 {s.source === 'netflow' ? (
                   <>

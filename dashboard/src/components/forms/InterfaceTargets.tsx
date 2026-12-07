@@ -3,23 +3,18 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+import {
+  PORT_MODE_OPTIONS, TARGET_FIELDS, selectionSummary, storedScope,
+  type InterfaceScope, type PortModeFilter, type TargetKey,
+} from './interfaceTargetsModel'
 
-type Key = 'device_ids' | 'group_ids' | 'interface_ids' | 'tag_ids'
-export type InterfaceScope = Partial<Record<Key, string[]>>
+export { selectionSummary, storedScope, type InterfaceScope }
+
 type Option = { id: string; name: string }
-const fields: { key: Key; label: string; remote?: 'devices' | 'interfaces' }[] = [
-  { key: 'device_ids', label: 'Devices', remote: 'devices' },
-  { key: 'group_ids', label: 'Device groups' },
-  { key: 'interface_ids', label: 'Individual interfaces', remote: 'interfaces' },
-  { key: 'tag_ids', label: 'Interface tags' },
-]
-
-export function selectionSummary(scope: InterfaceScope) {
-  return fields.filter(f => scope[f.key]?.length).map(f => f.label + ' (' + scope[f.key]!.length + ')').join(' · ')
-}
 
 function TargetField({ field, ids, options, onChange }: {
-  field: typeof fields[number]; ids: string[]; options: Option[]; onChange: (ids: string[]) => void
+  field: typeof TARGET_FIELDS[number]; ids: string[]; options: Option[]; onChange: (ids: string[]) => void
 }) {
   const [open, setOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -58,11 +53,26 @@ function TargetField({ field, ids, options, onChange }: {
 export function InterfaceTargets({ scope, groups, tags, onChange }: {
   scope: InterfaceScope; groups: Option[]; tags: Option[]; onChange: (next: InterfaceScope) => void
 }) {
+  const mode = scope.port_mode || ''
   return <fieldset className="col-span-full space-y-2 rounded-lg border border-border p-3">
     <legend className="px-1 text-sm font-semibold">Interface targets</legend>
     <p className="text-xs text-muted">Choose any number in each field. An interface must match every field you use and the device scope in the Scope step.</p>
-    <div className="grid items-start gap-3 sm:grid-cols-2">{fields.map(f =>
-      <TargetField key={f.key} field={f} ids={scope[f.key] || []} options={f.key === 'tag_ids' ? tags : groups}
-        onChange={ids => onChange({ ...scope, [f.key]: ids })} />)}</div>
+    <div className="grid items-start gap-3 sm:grid-cols-2">{TARGET_FIELDS.map(f =>
+      <TargetField key={f.key} field={f} ids={scope[f.key as TargetKey] || []} options={f.key === 'tag_ids' ? tags : groups}
+        onChange={ids => onChange({ ...scope, [f.key]: ids })} />)}
+      <div className="space-y-1">
+        <Select value={mode || '__any__'} onValueChange={(v) => onChange({ ...scope, port_mode: v === '__any__' ? null : v as PortModeFilter })}>
+          <SelectTrigger aria-label="Port mode" className="h-8 text-sm"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__any__">Port mode · Any</SelectItem>
+            {PORT_MODE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>Port mode · {o.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <p className="text-2xs text-muted">
+          {PORT_MODE_OPTIONS.find((o) => o.value === mode)?.hint || 'Switchport mode as Device Tracker discovers it (Cisco trunk status or 802.1Q VLAN membership).'}
+          {' '}Unknown on devices without Device Tracker collection.
+        </p>
+      </div>
+    </div>
   </fieldset>
 }
