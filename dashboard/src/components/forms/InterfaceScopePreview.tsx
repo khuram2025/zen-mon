@@ -88,12 +88,14 @@ export function InterfaceScopePreview({ query, compact }: { query: ReturnType<ty
               {r.ip && <span className="text-muted">{r.ip}</span>}
               <span className="text-muted">
                 {r.interfaces.toLocaleString()} interface{r.interfaces === 1 ? '' : 's'}
-                {' '}(trunk {r.modes.trunk}, access {r.modes.access}, unknown {r.modes.unknown})
+                {r.interfaces > 0 && <>{' '}(trunk {r.modes.trunk}, access {r.modes.access}, unknown {r.modes.unknown})</>}
               </span>
               {r.gaps.map((g) => (
                 <span key={g.code} className="rounded border border-warning/40 px-1 text-2xs text-warning"
-                  title={r.data_since ? `Since ${new Date(r.data_since).toLocaleString()}` : undefined}>{g.label}</span>
+                  title={[g.hint, r.data_since ? `Since ${new Date(r.data_since).toLocaleString()}` : ''].filter(Boolean).join(' ') || undefined}>{g.label}</span>
               ))}
+              {r.note && <span className="rounded border border-border px-1 text-2xs text-muted">{r.note.label}</span>}
+              {r.gaps.find((g) => g.hint) && <span className="basis-full text-2xs text-muted">{r.gaps.find((g) => g.hint)!.hint}</span>}
             </li>
           ))}
           {p.truncated && <li className="text-muted">First {rows.length} devices shown.</li>}

@@ -59,8 +59,16 @@ export function deviceScopeText(s: DeviceScopeDraft, names: { device?: string | 
   return parts.length ? parts.join(' · ') : 'All devices'
 }
 
+export type ScopeCounts = {
+  matching: number; no_interfaces: number; no_snmp: number
+  no_match?: number; not_monitored?: number; controller_child?: number
+}
+
 export type ScopePreview = {
   applies: boolean
+  /** Every device in the rule's device scope, with or without a matching interface. */
+  devices_in_scope?: number
+  scope?: ScopeCounts
   devices?: number
   interfaces?: number
   not_watched?: number
@@ -72,18 +80,46 @@ export type ScopePreview = {
   gaps?: { code: string; label: string; devices: number }[]
   rows?: {
     device_id: string; hostname: string; ip: string; interfaces: number; not_watched: number; status?: string
-    modes: { trunk: number; access: number; unknown: number }; gaps: { code: string; label: string }[]; data_since?: string | null
+    modes: { trunk: number; access: number; unknown: number }; data_since?: string | null
+    gaps: { code: string; label: string; hint?: string }[]
+    /** In scope, but the rule selects no interface there by choice (filters, not monitored, controller). */
+    note?: { code: string; label: string } | null
   }[]
   truncated?: boolean
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`
 
-/** "Matches 12 interfaces on 3 devices" — the count shown before saving. */
+/**
+ * "Matches 12 interfaces on 3 devices" — the count shown before saving. When some devices in the
+ * scope contribute no interface, it says how many are in scope and why the others match nothing:
+ * "Matches 24 interfaces · 2 devices in scope · 1 with matching interfaces · 1 with no discovered interfaces".
+ */
 export function previewHeadline(p: ScopePreview | null | undefined): string {
   if (!p || !p.applies) return ''
-  if (!p.interfaces) return 'Matches no interfaces'
-  return `Matches ${plural(p.interfaces, 'interface')} on ${plural(p.devices || 0, 'device')}`
+  const inScope = p.devices_in_scope
+  const matched = p.interfaces ? `Matches ${plural(p.interfaces, 'interface')}` : 'Matches no interfaces'
+  if (inScope === undefined || inScope === (p.devices || 0)) {
+    if (inScope === 0) return 'No devices in scope'
+    return p.interfaces ? `${matched} on ${plural(p.devices || 0, 'device')}` : matched
+  }
+  return `${matched} · ${scopeBreakdown(p)}`
+}
+
+/** "2 devices in scope · 1 with matching interfaces · 1 with no discovered interfaces" (zero parts left out). */
+export function scopeBreakdown(p: ScopePreview | null | undefined): string {
+  if (!p?.applies || p.devices_in_scope === undefined) return ''
+  const c: Partial<ScopeCounts> = p.scope || {}
+  const parts = [`${plural(p.devices_in_scope, 'device')} in scope`, `${(c.matching ?? p.devices ?? 0).toLocaleString()} with matching interfaces`]
+  const extra: [number | undefined, string][] = [
+    [c.no_interfaces, 'with no discovered interfaces'],
+    [c.no_snmp, 'without SNMP'],
+    [c.not_monitored, 'with no monitored interfaces'],
+    [c.no_match, 'where no interface matches the filters'],
+    [c.controller_child, 'managed by a controller'],
+  ]
+  for (const [n, words] of extra) if (n) parts.push(`${n.toLocaleString()} ${words}`)
+  return parts.join(' · ')
 }
 
 /** "2 devices (5 interfaces) have monitoring gaps" — empty without gaps. */
