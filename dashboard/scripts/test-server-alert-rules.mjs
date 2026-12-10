@@ -299,6 +299,42 @@ assert(wiz.includes("subject === 'apm_service' || subject === 'virtualization' ?
   'APM and virtualisation combined rules keep their service / source scope')
 assert(wiz.includes('<CombinedReplay'), 'the builder offers a replay over stored history')
 
+// Windows event rules (host_windows_event, migrate-222): channel + event IDs, saved as an event alert.
+{
+  assert.deepEqual(S.parseEventIds('4698, 4697 4697;1102'), [1102, 4697, 4698])
+  assert.equal(S.parseEventIds(''), 'Name at least one event ID.')
+  assert.match(S.parseEventIds('12a'), /not a number/)
+  assert.match(S.parseEventIds(Array.from({ length: 21 }, (_, i) => i).join(',')), /at most 20/)
+  const ev = { ...S.EMPTY_EVENT_MATCH, event_ids: '1102' }
+  assert.equal(S.eventMatchProblem(ev), null)
+  assert.match(S.eventMatchProblem({ ...ev, field_name: 'ServiceName' }), /both a name and a value/)
+  assert.match(S.eventMatchProblem({ ...ev, channel: ' ' }), /channel/)
+  assert.deepEqual(S.eventMatchPayload({ ...ev, provider: ' P ', field_name: 'A', field_value: 'b' }),
+    { channel: 'Security', event_ids: [1102], provider: 'P', field: { name: 'A', value: 'b' } })
+  assert.equal(S.eventMatchLabel({ channel: 'Security', event_ids: [4697, 4698], provider: 'X' }), 'Security events 4697, 4698 from X')
+  assert.equal(S.serverRuleCondition({ metric: 'host_windows_event', event_match: { channel: 'Security', event_ids: [1102] } }), 'Security event 1102')
+
+  const draft = { ...S_DRAFT(), ...S.serverWatchChange(S_DRAFT(), 'host_windows_event'), event_match: ev }
+  assert.equal(draft.reset_mode, 'none', 'a Windows event never recovers')
+  assert.equal(S.serverDraftProblem(draft), null)
+  assert.equal(S.serverDraftProblem({ ...draft, event_match: { ...ev, event_ids: '' } }).message, 'Name at least one event ID.')
+  const body = S.serverRulePayload({ ...draft, reset_mode: 'auto' })
+  assert.deepEqual([body.metric, body.operator, body.threshold, body.recovery_alert, body.clear_duration, body.min_duration],
+    ['host_windows_event', 'gte', 1, false, null, 0])
+  assert.deepEqual(body.event_match, { channel: 'Security', event_ids: [1102] })
+  assert.equal(S.serverRulePayload(S_DRAFT()).event_match, null, 'other server rules send no event match')
+  const saved = { id: 'r1', name: 'Audit log cleared', metric: 'host_windows_event', operator: 'gte', threshold: 1, severity: 'critical',
+    cooldown: 900, event_match: { channel: 'Security', event_ids: [1102], field: { name: 'A', value: 'b' } }, subject_type: 'server' }
+  assert.deepEqual(S.serverRuleCopy(saved).event_match, saved.event_match, 'Duplicate keeps what the rule matches')
+  const st = W.ruleToState(saved)
+  assert.equal(st.source, 'server')
+  assert.deepEqual(st.event_match, { channel: 'Security', event_ids: '1102', provider: '', field_name: 'A', field_value: 'b' })
+  assert(wiz.includes('<WindowsEventFields'), 'the wizard edits the channel and event IDs')
+  assert(wiz.includes("(isServer && serverKind === 'winevent')"), 'a Windows event rule closes like other event alerts')
+  const fields = fs.readFileSync('src/components/forms/WindowsEventFields.tsx', 'utf8')
+  assert(fields.includes("api.post('/host-alert-rules/windows-event-coverage'"), 'the editor checks which servers collect the events')
+}
+
 // Wording: no third-party product names in the wizard.
 assert(!/solarwinds/i.test(wiz), 'the wizard names no other product')
 assert(wiz.includes("disabled={isEdit && (src === 'server') !== editingServerRule}"), 'a saved rule cannot switch between server and device families')

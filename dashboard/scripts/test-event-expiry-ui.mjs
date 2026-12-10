@@ -39,7 +39,7 @@ assert.equal(E.expiryWindowLabel(24), '1 day')
 assert.equal(E.expiryWindowLabel(36), '36 hours')
 assert.equal(E.expiryWindowLabel(1), '1 hour')
 assert.equal(E.eventExpirySentence({ enabled: true, hours: 168 }),
-  'Trap, syslog, Device Tracker and configuration-change alerts close by themselves after 7 days without a new event. Closing sends no notification.')
+  'Trap, syslog, Windows event, Device Tracker and configuration-change alerts close by themselves after 7 days without a new event. Closing sends no notification.')
 assert.match(E.eventExpirySentence({ enabled: false, hours: 168 }), /^Off: /)
 assert(server.includes('configuration-change alerts close by themselves "'), 'server sentence, first half')
 assert(server.includes('without a new event. Closing sends no notification.'), 'server sentence, second half')

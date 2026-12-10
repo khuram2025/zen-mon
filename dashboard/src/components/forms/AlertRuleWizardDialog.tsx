@@ -70,6 +70,8 @@ import {
   DEFAULT_SILENCE_SECONDS,
   MIN_SILENCE_SECONDS,
   SERVER_METRICS,
+  eventMatchLabel,
+  eventMatchPayload,
   downRuleCoversServers,
   serverAutoReset,
   serverMetric,
@@ -85,9 +87,11 @@ import {
   singleFromTree,
   treeFromDraft,
   SERVER_SCOPE_OPTIONS,
+  type EventMatchDraft,
   type ServerScopeMode,
   type ServerTree,
 } from './serverAlertRule'
+import { WindowsEventFields } from './WindowsEventFields'
 import { TagPicker } from '@/components/tags/TagPicker'
 import { ServicePicker } from './ServicePicker'
 import { groupsApi, treeOrder, type DeviceGroup } from '@/pages/groups/api'
@@ -153,6 +157,8 @@ type WizardState = {
   server_id: string
   /** Server rules: all servers, one server, or the servers with a tag (scope_tag) and/or in a device group (group_id). */
   server_scope: 'all' | 'one' | 'tag' | 'group'
+  /** Windows event rules (host_windows_event): channel, event IDs, optional provider and field. */
+  event_match: EventMatchDraft
   service_check_id: string
   service_check_group_id: string
   trap_oid: string
@@ -299,6 +305,8 @@ const DEFAULT_STATE: WizardState = {
   scope_tag: '',
   server_id: '',
   server_scope: 'all',
+  // Self-contained like ruleToState (scripts evaluate both without imports): serverAlertRule.EMPTY_EVENT_MATCH.
+  event_match: { channel: 'Security', event_ids: '', provider: '', field_name: '', field_value: '' },
   service_check_id: '',
   service_check_group_id: '',
   trap_oid: '',
@@ -475,6 +483,12 @@ function ruleToState(rule: any): WizardState {
     server_id: rule.server_id || '',
     // Self-contained like the rest (see priority above): one server wins, then a group, then a tag.
     server_scope: rule.server_id ? 'one' : source === 'server' && rule.group_id ? 'group' : source === 'server' && rule.scope_tag ? 'tag' : 'all',
+    // A Windows event rule's match as editor fields (serverAlertRule.eventMatchDraft, inlined: self-contained).
+    event_match: rule.event_match && rule.event_match.channel
+      ? { channel: rule.event_match.channel, event_ids: (rule.event_match.event_ids || []).join(', '),
+          provider: rule.event_match.provider || '', field_name: rule.event_match.field?.name || '',
+          field_value: rule.event_match.field?.value || '' }
+      : { channel: 'Security', event_ids: '', provider: '', field_name: '', field_value: '' },
     service_check_id: rule.service_check_id || '',
     service_check_group_id: rule.service_check_group_id || '',
     trap_oid: rule.trap_oid || '',
@@ -651,8 +665,9 @@ export function AlertRuleWizardDialog({
   const combinedSubject: TreeSubject | null = s.condition_tree ? COMBINED_SOURCES[s.source] ?? null : null
   // Which timer fields this rule's evaluator honours; the others are hidden or explained.
   const timers = ruleTimers({ metric: first0?.metric, conditions: s.source === 'device' ? s.conditions : null })
-  // Events that never recover on their own: traps, syslog, Device Tracker events (they expire) and route changes.
-  const eventOnly = s.source === 'trap' || s.source === 'syslog' || (familySource && (timers.closes === 'expires' || timers.closes === 'none'))
+  // Events that never recover on their own: traps, syslog, Device Tracker and Windows events (they expire) and route changes.
+  const eventOnly = s.source === 'trap' || s.source === 'syslog' || (isServer && serverKind === 'winevent')
+    || (familySource && (timers.closes === 'expires' || timers.closes === 'none'))
   const nfErrors = useMemo(() => (s.source === 'netflow' ? validateNetflowForm(s.nf) : {}), [s.source, s.nf])
 
   // Which default wording this rule's notifications are built from. Service
@@ -733,7 +748,8 @@ export function AlertRuleWizardDialog({
   const { data: expiryRaw } = useQuery<any>({
     queryKey: ['alerts', 'event-expiry'],
     queryFn: async () => (await api.get('/alerts/event-expiry')).data,
-    enabled: open && (s.source === 'trap' || s.source === 'syslog' || s.source === 'udt'),
+    enabled: open && (s.source === 'trap' || s.source === 'syslog' || s.source === 'udt'
+      || (s.source === 'server' && serverMetricKind(s.conditions[0]?.metric) === 'winevent')),
     staleTime: 60_000,
     retry: false,
   })
@@ -1700,6 +1716,14 @@ export function AlertRuleWizardDialog({
                           <Input value={s.target} onChange={(e) => setS({ ...s, target: e.target.value })} placeholder="gupdate*, edgeupdate*" aria-label="Services to leave out" />
                         </FormField>
                       )}
+                      {serverKind === 'winevent' && (
+                        <WindowsEventFields value={s.event_match} onChange={(event_match) => setS((st) => ({ ...st, event_match }))}
+                          scope={{
+                            server_id: serverScope === 'one' && s.server_id && s.server_id !== '__pick__' ? s.server_id : null,
+                            scope_tag: serverScope === 'tag' || serverScope === 'group' ? s.scope_tag || null : null,
+                            group_id: serverScope === 'tag' || serverScope === 'group' ? s.group_id || null : null,
+                          }} />
+                      )}
                       {spec?.hint && <p className="text-xs text-muted">{spec.hint}</p>}
                       {serverKind === 'event' && <p className="text-xs text-muted">Notifies when the agent reports a new OS boot, restart request or shutdown, with the time it happened. A further restart while the alert is open updates the same alert. Historical backfill does not page. Shutdown evidence may arrive after the next boot.</p>}
                       {serverKind === 'flag' && (
@@ -2475,6 +2499,7 @@ export function AlertRuleWizardDialog({
                       group: deviceGroups.find(({ group: g }) => g.id === s.group_id)?.group.name,
                     })} />
                     {(serverKind === 'pct' || serverKind === 'auto') && <ReviewRow label="Hold time" value={s.min_duration ? `${s.min_duration}s` : 'Immediate'} />}
+                    {serverKind === 'winevent' && <ReviewRow label="Matches" value={eventMatchLabel(eventMatchPayload(s.event_match))} />}
                   </>
                 ) : null}
                 {isServer && isLifecycle && (

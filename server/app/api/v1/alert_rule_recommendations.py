@@ -56,7 +56,7 @@ async def accept_recommended(key: str, data: AcceptBody, db: AsyncSession = Depe
             clear_duration=item["clear_duration"], recovery_alert=item["recovery_alert"],
             cooldown=item["cooldown"], notify_channels=data.notify_channels,
             priority=item["priority"], escalation_policy_id=data.escalation_policy_id,
-            condition_tree=item.get("condition_tree"))
+            condition_tree=item.get("condition_tree"), event_match=item.get("event_match"))
         created = await host_api.create_host_rule(body, db, user)
     else:
         from app.api.v1 import alert_rules as rules_api

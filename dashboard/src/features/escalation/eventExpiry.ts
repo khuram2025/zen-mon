@@ -43,8 +43,8 @@ export function expiryWindowLabel(hours: number): string {
 
 export function eventExpirySentence(p: EventExpiryPolicy): string {
   if (!p.enabled) {
-    return 'Off: trap, syslog, Device Tracker and configuration-change alerts stay open until someone closes them.'
+    return 'Off: trap, syslog, Windows event, Device Tracker and configuration-change alerts stay open until someone closes them.'
   }
-  return `Trap, syslog, Device Tracker and configuration-change alerts close by themselves after `
+  return `Trap, syslog, Windows event, Device Tracker and configuration-change alerts close by themselves after `
     + `${expiryWindowLabel(p.hours)} without a new event. Closing sends no notification.`
 }
