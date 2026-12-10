@@ -14,6 +14,7 @@ import { TagPicker } from '@/components/tags/TagPicker'
 import {
   VM_ALARM_LEVELS, badCodes, conditionsForStates, knownCodes, metricSpec, metricsFor, newCondition,
   operatorsFor, scopeKeysFor, statesOf, stateWords, type Cond, type RuleSource, type StateInfo,
+  AGENT_GAP_METRICS,
 } from './alertRuleCatalog'
 
 /** A scope field chosen but not picked yet (like the server wizard's one-server placeholder). */
@@ -240,7 +241,7 @@ export function FamilyScopeFields({ s, onChange, open, devices, serviceChecks, s
     )
   }
 
-  if (metric === 'agent_no_metrics') {
+  if (AGENT_GAP_METRICS.has(metric)) {
     const mode = s.group_id ? 'group' : s.scope_tag ? 'tag' : 'all'
     return (
       <div className="space-y-3">

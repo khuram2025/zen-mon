@@ -24,7 +24,10 @@ import { Table, TBody, Td, Th, THead, Tr } from '@/components/ui/Table'
 import { Switch } from '@/components/ui/Switch'
 import { Textarea } from '@/components/ui/Textarea'
 import { toast } from '@/components/ui/Toast'
-import { DEFAULT_EVENT_LOG_TEXT, eventLogSummary, formatEventLogFilters, parseEventLogFilters } from '@/lib/eventLogFilters'
+import {
+  DEFAULT_EVENT_LOG_TEXT, eventFilterMode, eventLogSummary, formatEventLogFilters, parseEventLogFilters,
+  type EventFilterMode, type EventLogFilter,
+} from '@/lib/eventLogFilters'
 import type { AgentPolicy, UpdateRing } from '@/types/servers'
 
 type Platform = AgentPolicy['platform']
@@ -252,6 +255,8 @@ type PolicyFormState = {
   /** Flags the form does not edit, kept as they are. */
   other_flags: Record<string, unknown>
   event_profile: number
+  /** add = the lines add to the role preset; replace = they are the whole list (legacy policies). */
+  event_filter_mode: EventFilterMode
   event_max_events: number
   event_max_bytes: number
   event_message_bytes: number
@@ -273,12 +278,56 @@ const EMPTY_FORM: PolicyFormState = {
   event_log_enabled: true,
   event_log_text: '',
   other_flags: {},
-  event_profile: 0, event_max_events: 200, event_max_bytes: 262144,
+  event_profile: 0, event_filter_mode: 'add', event_max_events: 200, event_max_bytes: 262144,
   event_message_bytes: 2048, event_interval_s: 60,
 }
 
 const splitLines = (v: string) => v.split('\n').map((x) => x.trim()).filter(Boolean)
 const splitCommas = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean)
+
+type EventLogPreviewResult = { mode: EventFilterMode; detailed: EventLogFilter[]; summary: EventLogFilter[] }
+
+/** What /agents/config will send for the form as it stands (POST /agent-policies/event-log-preview), a moment
+ *  after the last keystroke. */
+function useEventLogPreview(enabled: boolean, filters: EventLogFilter[], profile: number, mode: EventFilterMode) {
+  const key = JSON.stringify([filters, profile, mode])
+  const [settled, setSettled] = useState(key)
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettled(key), 400)
+    return () => window.clearTimeout(t)
+  }, [key])
+  return useQuery<EventLogPreviewResult>({
+    queryKey: ['agent-policies', 'event-log-preview', settled],
+    enabled,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const [f, p, m] = JSON.parse(settled) as [EventLogFilter[], number, EventFilterMode]
+      return (await api.post('/agent-policies/event-log-preview', {
+        event_log_filters: f, cardinality_limits: { event_profile: p, event_filter_mode: m },
+      })).data
+    },
+  })
+}
+
+function EventLogPreview({ preview }: { preview: ReturnType<typeof useEventLogPreview> }) {
+  if (preview.isError) {
+    return <p role="alert" className="text-xs text-danger">{apiErrorMessage(preview.error)}</p>
+  }
+  if (!preview.data) return null
+  return (
+    <div className="space-y-2 rounded-md bg-surface2/50 p-2">
+      <div className="text-xs font-medium text-text">Agents will collect</div>
+      <div>
+        <div className="text-2xs text-muted">Windows agent 1.14.4 or later (detailed events)</div>
+        <pre className="whitespace-pre-wrap font-mono text-2xs text-text">{formatEventLogFilters(preview.data.detailed)}</pre>
+      </div>
+      <div>
+        <div className="text-2xs text-muted">Older agents (event counts only, no audit level)</div>
+        <pre className="whitespace-pre-wrap font-mono text-2xs text-text">{formatEventLogFilters(preview.data.summary)}</pre>
+      </div>
+    </div>
+  )
+}
 
 function PolicyFormDialog({
   open,
@@ -317,6 +366,7 @@ function PolicyFormDialog({
         event_log_text: formatEventLogFilters(policy.event_log_filters),
         other_flags,
         event_profile: Number(policy.cardinality_limits?.event_profile ?? 0),
+        event_filter_mode: eventFilterMode(policy.cardinality_limits),
         event_max_events: Number(policy.cardinality_limits?.event_max_events ?? 200),
         event_max_bytes: Number(policy.cardinality_limits?.event_max_bytes ?? 262144),
         event_message_bytes: Number(policy.cardinality_limits?.event_message_bytes ?? 2048),
@@ -329,6 +379,9 @@ function PolicyFormDialog({
 
   const parsedEventLog = parseEventLogFilters(s.event_log_text)
   const eventLogError = s.event_log_enabled && 'error' in parsedEventLog ? parsedEventLog.error : null
+  const ownFilters: EventLogFilter[] = 'filters' in parsedEventLog ? parsedEventLog.filters : []
+  const preview = useEventLogPreview(open && s.event_log_enabled && !eventLogError && s.platform !== 'linux', ownFilters,
+    s.event_profile, s.event_filter_mode)
 
   const save = useMutation({
     mutationFn: async () => {
@@ -337,7 +390,7 @@ function PolicyFormDialog({
         event_log_filters: 'filters' in parsedEventLog ? parsedEventLog.filters : [],
         feature_flags: { ...s.other_flags, event_log: s.event_log_enabled },
         cardinality_limits: { ...(policy?.cardinality_limits || {}), event_profile: s.event_profile,
-          event_max_events: s.event_max_events, event_max_bytes: s.event_max_bytes,
+          event_filter_mode: s.event_filter_mode, event_max_events: s.event_max_events, event_max_bytes: s.event_max_bytes,
           event_message_bytes: s.event_message_bytes, event_interval_s: s.event_interval_s },
         name: s.name.trim(),
         description: s.description.trim() || null,
@@ -474,7 +527,7 @@ function PolicyFormDialog({
                     </SelectContent>
                   </Select>
                 </FormField>
-                <p className="text-xs text-muted">Leave Channels empty to use the role preset. Custom filters override the preset. OS restart/shutdown evidence has a separate collection allowance. Requires agent 1.14.4 or later.</p>
+                <p className="text-xs text-muted">Leave Channels empty to use the role preset. OS restart/shutdown evidence has a separate collection allowance. Requires agent 1.14.4 or later.</p>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <FormField label="Event interval (seconds)"><Input type="number" required min={60} max={3600} value={s.event_interval_s} onChange={e => setS({ ...s, event_interval_s: Number(e.target.value) })} /></FormField>
                   <FormField label="Events per collection"><Input type="number" required min={50} max={1000} value={s.event_max_events} onChange={e => setS({ ...s, event_max_events: Number(e.target.value) })} /></FormField>
@@ -486,7 +539,7 @@ function PolicyFormDialog({
               {s.event_log_enabled && (
                 <FormField
                   label="Channels"
-                  hint={'One per line: "Channel: levels", optionally "| event IDs". Leave empty for the selected role. Security audit events use the audit level (for example Security: audit | 4625, 4740).'}
+                  hint={'One condition per line: "Channel: levels", optionally "| event IDs"; a channel may have several lines. Security audit events use the audit level (for example Security: audit | 4625, 4740).'}
                 >
                   <Textarea
                     rows={3}
@@ -498,7 +551,19 @@ function PolicyFormDialog({
                   />
                 </FormField>
               )}
+              {s.event_log_enabled && ownFilters.length > 0 && (
+                <FormField label="These lines and the role preset">
+                  <Select value={s.event_filter_mode} onValueChange={(v) => setS({ ...s, event_filter_mode: v as EventFilterMode })}>
+                    <SelectTrigger aria-label="These lines and the role preset"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="add">Add to the role preset</SelectItem>
+                      <SelectItem value="replace">Replace the role preset</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </FormField>
+              )}
               {eventLogError && <p role="alert" className="text-xs text-danger">{eventLogError}</p>}
+              {s.event_log_enabled && !eventLogError && <EventLogPreview preview={preview} />}
             </div>
           )}
           <FormField label="Disk ignore" hint="Comma-separated mount points to skip">

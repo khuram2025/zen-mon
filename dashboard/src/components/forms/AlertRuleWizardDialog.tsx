@@ -11,6 +11,7 @@ import {
   familyPayload, isRetired, metricSpec, metricsFor, newCondition, newPercentClearLevel, operatorsFor, ruleTimers,
   stateRuleInfo, templateIndex, timersText, triggerSummary, withNewPercentDefaults, badCodes, conditionsForStates,
   type RuleSource,
+  AGENT_GAP_METRICS,
 } from './alertRuleCatalog'
 import { FamilyConditionFields, FamilyScopeFields, StatePicker, familyScopeProblem } from './AlertRuleFamilyFields'
 import { eventExpiryFromApi, expiryWindowLabel } from '@/features/escalation/eventExpiry'
@@ -418,7 +419,7 @@ function ruleToState(rule: any): WizardState {
       ? 'appliance'
       : ['vm_host_disconnected', 'vm_datastore_pct', 'vm_alarm'].includes(rule.metric)
       ? 'virtualization'
-      : ['snmp_unreachable', 'agent_no_metrics'].includes(rule.metric)
+      : ['snmp_unreachable', 'agent_no_metrics', 'agent_enrolment_stalled', 'agent_collector_failing'].includes(rule.metric)
       ? 'gap'
       : String(rule.metric || '').startsWith('udt_')
       ? 'udt'
@@ -2013,7 +2014,7 @@ export function AlertRuleWizardDialog({
                       </FormField>
                     )}
                   </>
-                ) : familySource && (s.source !== 'gap' || first0?.metric === 'agent_no_metrics') ? (
+                ) : familySource && (s.source !== 'gap' || AGENT_GAP_METRICS.has(String(first0?.metric || ''))) ? (
                   <FamilyScopeFields s={s} open={open} onChange={(patch) => setS((st) => ({ ...st, ...patch }))}
                     devices={devices} serviceChecks={serviceChecks} serviceGroups={serviceGroups} channels={channels}
                     deviceGroups={deviceGroups.map(({ group: g, depth }) => ({ id: g.id, name: `${'· '.repeat(depth)}${g.name}` }))} />

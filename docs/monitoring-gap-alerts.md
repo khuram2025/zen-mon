@@ -4,7 +4,8 @@ Alerting audit 2026-11-19, gap G-2. Before these rules, monitoring that
 stopped delivering looked healthy: a switch whose SNMP community was changed
 kept answering ping and showed *Up* with frozen graphs, and an agent whose
 Server module had stopped kept heartbeating and showed *Online* with no new
-metrics. Two rule metrics now page for that, evaluated by
+metrics. Rule metrics now page for that (two more since migrate-220: an
+agent stuck enrolling and one failing collector), evaluated by
 `server/app/services/monitoring_gap_alert_service.py`.
 
 ## Metrics
@@ -13,11 +14,13 @@ metrics. Two rule metrics now page for that, evaluated by
 |---|---|---|---|
 | `snmp_unreachable` | device | Minutes the controller poller's SNMP polls have gone unanswered (`device_snmp_poll_state.failing_since`); 0 while polls are answered | Device not up/degraded (Device Down's business); never polled; poll state older than `max(3 x snmp_poll_interval, 10 min)` (e.g. moved to a sensor); controller-managed children (never polled) |
 | `agent_no_metrics` | agent server | Minutes since the last host metric batch (`agents.last_metric_at`); 0 while a batch arrived within 3 minutes | Heartbeat silent for `DOWN_AFTER_S` (180 s; the availability rules' business); the agent never delivered host metrics (APM-only installs) |
+| `agent_enrolment_stalled` (migrate-220) | agent | Minutes an authorized agent has stayed *Enrolling* since its last enrolment step (`agents.enrolling_since`); 0 once enrolled | Awaiting authorization (it waits for an administrator); revoked or disabled |
+| `agent_collector_failing` (migrate-220) | agent server + collector | Minutes one collector has reported an error or delivered nothing past its horizon while the agent is online (`docs/agent-collection-health.md`); 0 while it delivers | Heartbeat silent; collector off in the policy or never delivered |
 
 A rule takes one condition `> N` or `>= N`, N in minutes (1 to 10080), trigger
 `any`. Scope: `snmp_unreachable` by device, group (with subgroups), device
-type, location or tag; `agent_no_metrics` by group or tag (all agent servers
-otherwise). A shared rule is turned off for one asset with an
+type, location or tag; the agent metrics by group or tag (all agent servers
+otherwise; an agent without a server yet is covered only by unscoped rules). A shared rule is turned off for one asset with an
 `alert_rule_exclusions` row. Rules are created through `/api/v1/alert-rules`;
 the rule wizard offers both under **Monitoring gap** (minutes, `>` or `>=`, no
 clear level).
@@ -27,7 +30,9 @@ clear level).
 The metric-alert rules of AGENTS.md:
 
 * one incident per rule + asset (`metadata.gap_key` = `gap:device:<id>` /
-  `gap:server:<id>`);
+  `gap:server:<id>`; `gap:agent:<id>` for enrolment, an agent may have no
+  server yet; `gap:server:<id>:collector:<name>` for collection, one per
+  collector);
 * the gap must reach N, then hold for the rule's `min_duration`;
 * an open incident resolves only once the gap has **closed** (reading 0) and
   stayed closed for `clear_duration` (NULL = 300 s). A gap that is open but
@@ -58,6 +63,13 @@ a maintenance window or whose linked ping device is in maintenance are skipped
 * "The agent on Server web-01 (10.0.0.5) has sent no metrics for 20 minutes
   although it still sends heartbeats: check the agent's Server module and its log."
 * "The agent on Server web-01 (10.0.0.5) is sending metrics again."
+* "The agent on Server app-01 (10.0.0.6) has been enrolling for 45 minutes after
+  it was authorized: check that it can reach the appliance and the agent's log."
+  / "... finished enrolling."
+* "Windows events on Server iis-01 (10.0.0.7) has failed for 35 minutes while
+  the agent is online: System: The RPC server is unavailable." (or "has
+  delivered nothing for ...: check the agent's policy and log") / "... is
+  delivering again." The details name the collector and the agent's error.
 
 Assets are named as `alert_phrasing.asset_label` does. `event_family` is
 `monitoring_gap`.

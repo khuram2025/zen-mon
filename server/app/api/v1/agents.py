@@ -1091,10 +1091,7 @@ async def get_config(
     supports_details = "event_details_v1" in _capability_list(agent.get("capabilities"))
     detailed = supports_details and agent.get("platform") == "windows"
     limits = _obj("cardinality_limits")
-    filters = event_log_policy.effective_filters(_arr("event_log_filters"), int(limits.get("event_profile", 0)) if detailed else None)
-    if not detailed:
-        filters = [dict(f, levels=[lv for lv in f["levels"] if lv != "audit"]) for f in filters if any(lv != "audit" for lv in f["levels"])]
-        filters = filters or event_log_policy.effective_filters([])
+    filters = event_log_policy.config_filters(_arr("event_log_filters"), limits, detailed=detailed)
     flags = _obj("feature_flags")
     flags["event_details"] = detailed and flags.get("event_details", True)
     if supports_details and agent.get("platform") != "windows":
@@ -1316,6 +1313,7 @@ async def post_results(
         text("""UPDATE agents SET last_metric_at = CASE WHEN :has_host_telemetry
                                                         THEN NOW() ELSE last_metric_at END,
                                   clock_skew_s = :skew,
+                                  clock_skew_at = NOW(),
                                   updated_at = NOW()
                 WHERE id = :id"""),
         {

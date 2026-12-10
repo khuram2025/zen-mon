@@ -4,7 +4,8 @@ Three jobs:
 
 * Compute a server's health (``healthy``/``warning``/``critical``) plus
   human-readable ``status_reasons`` from the freshest telemetry, every time a
-  metric batch is ingested. Health is a colour, not an alert: the alert rules
+  metric batch is ingested. A collector the agent reports an error for, or
+  one that stopped delivering, is a warning reason (app.services.agent_collection). Health is a colour, not an alert: the alert rules
   (host_alert_service) page for the same limits with a hold and recovery.
 * Periodically sweep agents/servers whose heartbeats stopped — agents roll
   ``online → stale → offline`` and their server rolls to ``stale``. Paging
@@ -247,6 +248,20 @@ async def compute_server_health(
                 f"Filesystem {mount} at {float(used_pct):.1f}% (≥ {DISK_CRIT if lvl == 'critical' else DISK_WARN:.0f}%)",
                 f"health:filesystem:{mount}",
             )
+
+    # Collection health (NemesIIS plan, defect D5): a heartbeating agent whose
+    # collector reports an error, or whose collector stopped delivering, is
+    # never shown as healthy. A warning, never critical: the server itself may
+    # be fine; what is unknown is how it is.
+    from app.services import agent_collection
+    try:
+        assessed = (await agent_collection.assess_servers(db, [server_id])).get(server_id, [])
+    except Exception:
+        logger.debug("collector health unavailable for %s", server_id, exc_info=True)
+        assessed = []
+    now = datetime.now(timezone.utc)
+    for entry in agent_collection.problems(assessed):
+        _bump("warning", agent_collection.reason(entry, now), f"collection:{entry['collector']}")
 
     return status, reasons, issues
 

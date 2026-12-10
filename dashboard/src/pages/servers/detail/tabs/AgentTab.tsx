@@ -8,7 +8,7 @@ import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity, AlertTriangle, ArrowUpCircle, Bot, CheckCircle2, Clock3, CloudOff, Download, FileDown,
-  Info, KeyRound, Layers, Loader2, Pencil, RefreshCw, ScrollText, Settings2, ShieldCheck, Stethoscope,
+  Info, KeyRound, Layers, Loader2, Pencil, Radar, RefreshCw, ScrollText, Settings2, ShieldCheck, Stethoscope,
   Trash2, Wand2, Zap,
 } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -24,7 +24,7 @@ import { toast } from '@/components/ui/Toast'
 import { AGENT_STATUS_META, AuthorizationBadge, TagList } from '@/components/servers/shared'
 import { QueryError, TableStateRow } from '@/components/servers/tables'
 import type {
-  AgentItem, CollectionMode, MonitoringProfile, ServerCommand, ServerItem, UpdateRing,
+  AgentCollector, AgentItem, CollectionMode, MonitoringProfile, ServerCommand, ServerItem, UpdateRing,
 } from '@/types/servers'
 import { agentProfile, useServerAgent } from '../data'
 import { AssetAutomationBody, useAssetAutomation } from '@/pages/discovery/AssetAutomation'
@@ -453,6 +453,7 @@ function AgentBody({ server, agent, onDownloadAgent }: {
     <div className="space-y-4">
       <AgentAlerts agent={agent} />
       <AgentTiles agent={agent} latest={latest} updateAvailable={updateAvailable} view={view} />
+      <CollectionPanel collectors={agent.collectors} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <UpdatesPanel
@@ -534,6 +535,57 @@ function AgentAlerts({ agent }: { agent: AgentItem }) {
   return <div className="space-y-2">{items}</div>
 }
 
+const COLLECTOR_STATE: Record<AgentCollector['state'], { label: string; tone: Tone }> = {
+  ok: { label: 'Delivering', tone: 'success' },
+  error: { label: 'Error', tone: 'danger' },
+  late: { label: 'No data', tone: 'warning' },
+  off: { label: 'Off in policy', tone: 'muted' },
+  none: { label: 'Nothing received', tone: 'muted' },
+}
+
+/** What each part of the agent's collection is delivering (app.services.agent_collection). */
+function CollectionPanel({ collectors }: { collectors?: AgentCollector[] }) {
+  if (!collectors || collectors.length === 0) return null
+  const problems = collectors.filter((c) => c.state === 'error' || c.state === 'late').length
+  return (
+    <Panel
+      title="Collection"
+      icon={Radar}
+      subtitle={problems ? `${problems} collector${problems === 1 ? '' : 's'} need attention` : 'What the agent delivers, per collector'}
+      flush
+    >
+      <Table>
+        <THead>
+          <Tr><Th>Collector</Th><Th>State</Th><Th>Last data</Th><Th>Detail</Th></Tr>
+        </THead>
+        <TBody>
+          {collectors.map((c) => {
+            const meta = COLLECTOR_STATE[c.state] ?? COLLECTOR_STATE.none
+            return (
+              <Tr key={c.collector}>
+                <Td className="font-medium">{c.label}</Td>
+                <Td><Pill tone={meta.tone}>{meta.label}</Pill></Td>
+                <Td className="text-xs text-muted">
+                  {c.last_received_at ? <span title={fmtDateTime(c.last_received_at)}>{relativeTime(c.last_received_at)}</span> : '—'}
+                </Td>
+                <Td className="max-w-[28rem] text-xs text-muted">
+                  {c.state === 'error'
+                    ? <span className="break-words text-danger">{c.error}{c.since ? ` (since ${relativeTime(c.since)})` : ''}</span>
+                    : c.state === 'late'
+                      ? `Expected within ${Math.round(c.late_after_s / 60)} min while the agent is online`
+                      : c.state === 'none'
+                        ? 'This agent version or platform has not sent it'
+                        : ''}
+                </Td>
+              </Tr>
+            )
+          })}
+        </TBody>
+      </Table>
+    </Panel>
+  )
+}
+
 function AgentTiles({ agent, latest, updateAvailable, view }: {
   agent: AgentItem
   latest: string | null
@@ -542,7 +594,9 @@ function AgentTiles({ agent, latest, updateAvailable, view }: {
 }) {
   const meta = AGENT_STATUS_META[agent.status] ?? AGENT_STATUS_META.error
   const skew = agent.clock_skew_s ?? 0
-  const skewBad = Math.abs(skew) > CLOCK_SKEW_WARN_S
+  // Never measured (no results upload yet): 0 is no reading, not "in sync".
+  const measured = agent.clock_skew_at != null
+  const skewBad = measured && Math.abs(skew) > CLOCK_SKEW_WARN_S
   const reportedProfile = agentProfile(agent) as MonitoringProfile | null
   const profile = profileMeta(reportedProfile)
   const apm = reportedProfile && reportedProfile !== 'infrastructure' ? apmSummary(agent.apm_status) : null
@@ -590,9 +644,11 @@ function AgentTiles({ agent, latest, updateAvailable, view }: {
       <StatTile
         icon={Clock3}
         label="Clock skew"
-        value={Math.abs(skew) < 60 ? 'In sync' : fmtSkew(skew)}
-        tone={skewBad ? 'warning' : Math.abs(skew) < 60 ? 'success' : 'default'}
-        sub={skewBad ? 'Timestamps corrected at ingest; fix NTP' : `Offset ${fmtSkew(skew)} from the appliance`}
+        value={!measured ? 'Not measured' : Math.abs(skew) < 60 ? 'In sync' : fmtSkew(skew)}
+        tone={!measured ? 'muted' : skewBad ? 'warning' : Math.abs(skew) < 60 ? 'success' : 'default'}
+        sub={!measured
+          ? 'Measured from the first results upload'
+          : <span title={fmtDateTime(agent.clock_skew_at)}>{skewBad ? 'Metric times corrected; event times flagged. Fix NTP' : `Offset ${fmtSkew(skew)} · measured ${relativeTime(agent.clock_skew_at)}`}</span>}
       />
     </div>
   )

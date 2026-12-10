@@ -32,7 +32,7 @@ from app.api.v1.apm import invalidate_ingest_key_cache
 from app.core import scoping
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.services import event_log_policy, license_capacity, package_digest
+from app.services import agent_collection, event_log_policy, license_capacity, package_digest
 from app.services.baseline_report import VALID_RESULTS_SQL, scope_params
 from app.services.agent_package_names import (
     FLAVOR_FULL,
@@ -306,6 +306,7 @@ def _server_row_to_response(row: dict, recovery=None) -> ServerResponse:
         agent_last_heartbeat_at=row.get("agent_last_heartbeat_at"),
         agent_last_metric_at=row.get("agent_last_metric_at"),
         agent_clock_skew_s=row.get("agent_clock_skew_s") or 0,
+        agent_clock_skew_at=row.get("agent_clock_skew_at"),
         agent_capabilities=[str(v) for v in _json_list(row.get("agent_capabilities"))],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -435,12 +436,13 @@ async def list_servers(
                a.last_heartbeat_at AS agent_last_heartbeat_at,
                a.last_metric_at AS agent_last_metric_at,
                a.clock_skew_s AS agent_clock_skew_s,
+               a.clock_skew_at AS agent_clock_skew_at,
                a.capabilities AS agent_capabilities
         FROM servers s
         LEFT JOIN sites st ON st.id = s.site_id
         LEFT JOIN LATERAL (
             SELECT id, status, version, last_heartbeat_at, last_metric_at,
-                   clock_skew_s, capabilities FROM agents
+                   clock_skew_s, clock_skew_at, capabilities FROM agents
             WHERE server_id = s.id
             ORDER BY last_heartbeat_at DESC NULLS LAST LIMIT 1
         ) a ON TRUE
@@ -664,12 +666,13 @@ async def get_server(
                        a.last_heartbeat_at AS agent_last_heartbeat_at,
                        a.last_metric_at AS agent_last_metric_at,
                        a.clock_skew_s AS agent_clock_skew_s,
+                       a.clock_skew_at AS agent_clock_skew_at,
                        a.capabilities AS agent_capabilities
                 FROM servers s
                 LEFT JOIN sites st ON st.id = s.site_id
                 LEFT JOIN LATERAL (
                     SELECT id, status, version, last_heartbeat_at, last_metric_at,
-                           clock_skew_s, capabilities
+                           clock_skew_s, clock_skew_at, capabilities
                     FROM agents
                     WHERE server_id = s.id
                     ORDER BY last_heartbeat_at DESC NULLS LAST LIMIT 1
@@ -1245,10 +1248,23 @@ async def server_agent(
     )).mappings().first()
     if not row:
         return None
-    return _agent_response(dict(row))
+    return await _agent_response_detail(db, dict(row))
 
 
-def _agent_response(row: dict) -> AgentResponse:
+async def _agent_response_detail(db: AsyncSession, row: dict) -> AgentResponse:
+    """One agent with its version state and its server's collection health."""
+    latest = await agent_collection.latest_versions(db)
+    collectors: list[dict] = []
+    if row.get("server_id"):
+        sid = str(row["server_id"])
+        collectors = (await agent_collection.assess_servers(db, [sid])).get(sid, [])
+    return _agent_response(row, latest=latest, collectors=collectors)
+
+
+def _agent_response(row: dict, *, latest: Optional[dict[str, str]] = None,
+                    collectors: Optional[list[dict]] = None) -> AgentResponse:
+    """One agent. ``latest`` ({platform: newest stable package}) fills the
+    version state, ``collectors`` the collection health of its server."""
     tags = row.get("tags") or []
     if isinstance(tags, str):
         try:
@@ -1312,6 +1328,12 @@ def _agent_response(row: dict) -> AgentResponse:
         package_flavor=row.get("package_flavor"),
         monitoring_profile=row.get("monitoring_profile"),
         tags=list(tags) if isinstance(tags, (list, tuple)) else [],
+        clock_skew_at=row.get("clock_skew_at"),
+        enrolling_since=row.get("enrolling_since"),
+        enrolment_stalled=agent_collection.is_enrolment_stalled(row),
+        version_state=agent_collection.version_state(row.get("platform"), row.get("version"), latest or {}),
+        latest_version=(latest or {}).get(row.get("platform") or ""),
+        collectors=collectors or [],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
@@ -2419,13 +2441,20 @@ async def revoke_enrollment_token(
 
 # ── Agent policies CRUD ─────────────────────────────────────────────
 
-def _event_log_filters_or_422(raw) -> list:
-    """A policy's event-log filters as stored; [] = the default channels. The agent drops the whole list when one
-    entry is invalid, so an invalid list is refused here."""
+def _event_log_filters_or_422(raw, limits=None) -> list:
+    """A policy's event-log filters as stored; [] = the role preset. The agent drops the whole list when one
+    entry is invalid, so an invalid list is refused here, and so is one that breaks the agent's limits once
+    added to the role preset (``event_filter_mode`` ``add``)."""
     try:
-        return event_log_policy.validated_filters(raw)
+        event_log_policy.validated_limits(limits or {})
+        return event_log_policy.check_policy(raw, limits or {})
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+class EventLogPreviewRequest(BaseModel):
+    event_log_filters: list[dict[str, Any]] = Field(default_factory=list)
+    cardinality_limits: dict[str, Any] = Field(default_factory=dict)
 
 
 @policies_router.get("")
@@ -2459,11 +2488,7 @@ async def create_policy(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission("servers.manage")),
 ):
-    event_log_filters = _event_log_filters_or_422(data.event_log_filters)
-    try:
-        event_log_policy.validated_limits(data.cardinality_limits)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
+    event_log_filters = _event_log_filters_or_422(data.event_log_filters, data.cardinality_limits)
     row = (await db.execute(
         text("""INSERT INTO agent_policies
                   (name, description, platform, metric_interval_s, upload_interval_s, process_top_n,
@@ -2491,6 +2516,26 @@ async def create_policy(
     )).mappings().first()
     await db.commit()
     return _policy_row(dict(row))
+
+
+@policies_router.post("/event-log-preview")
+async def preview_event_log_filters(
+    data: EventLogPreviewRequest,
+    user: User = Depends(require_permission("servers.view")),
+):
+    """What /agents/config would send for these filters and limits: to agents
+    with detailed events (Windows agent 1.14.4 or later) and to older agents.
+    Read-only; the policy editor shows it before saving."""
+    try:
+        event_log_policy.validated_limits(data.cardinality_limits)
+        event_log_policy.check_policy(data.event_log_filters, data.cardinality_limits)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {
+        "mode": event_log_policy.filter_mode(data.cardinality_limits),
+        "detailed": event_log_policy.config_filters(data.event_log_filters, data.cardinality_limits, detailed=True),
+        "summary": event_log_policy.config_filters(data.event_log_filters, data.cardinality_limits, detailed=False),
+    }
 
 
 @policies_router.get("/{policy_id}", response_model=AgentPolicyResponse)
@@ -2532,16 +2577,30 @@ async def update_policy(
         if v is not None:
             sets.append(f"{field} = :{field}")
             params[field] = v
+    if data.event_log_filters is not None or data.cardinality_limits is not None:
+        # Filters and limits are judged together: the mode and role live in the limits.
+        current = (await db.execute(
+            text("SELECT event_log_filters, cardinality_limits FROM agent_policies WHERE id = :id"),
+            {"id": policy_id})).first()
+        if not current:
+            raise HTTPException(404, "Policy not found")
+
+        def _stored(v, empty):
+            if isinstance(v, str):
+                try:
+                    return json.loads(v)
+                except ValueError:
+                    return empty
+            return v if v is not None else empty
+
+        filters = data.event_log_filters if data.event_log_filters is not None else _stored(current[0], [])
+        limits = data.cardinality_limits if data.cardinality_limits is not None else _stored(current[1], {})
+        checked = _event_log_filters_or_422(filters, limits if isinstance(limits, dict) else {})
+        if data.event_log_filters is not None:
+            data.event_log_filters = checked
     for field in json_fields:
         v = getattr(data, field)
         if v is not None:
-            if field == "event_log_filters":
-                v = _event_log_filters_or_422(v)
-            if field == "cardinality_limits":
-                try:
-                    event_log_policy.validated_limits(v)
-                except ValueError as exc:
-                    raise HTTPException(422, str(exc)) from exc
             sets.append(f"{field} = :{field}")
             params[field] = json.dumps(v)
     if not sets:
@@ -2588,6 +2647,8 @@ async def list_fleet(
     policy_id: Optional[UUID] = None,
     update_ring: Optional[str] = None,
     authorization: Optional[str] = None,
+    version: Optional[str] = None,
+    collection: Optional[str] = None,
     q: Optional[str] = None,
     sort: str = "match",
     order: str = "asc",
@@ -2623,8 +2684,24 @@ async def list_fleet(
 
     where = ["1=1"]
     params: dict[str, Any] = {"limit": page_size, "offset": offset}
-    if status:
+    # Collection coverage (app.services.agent_collection): versions against the
+    # newest stable package, and the collection health of every agent server.
+    latest = await agent_collection.latest_versions(db)
+    assessed = await agent_collection.assess_servers(db)
+    problem_servers = sorted(sid for sid, entries in assessed.items() if agent_collection.problems(entries))
+    versions = (await db.execute(text(
+        "SELECT id::text, platform, version FROM agents WHERE revoked_at IS NULL"))).all()
+    outdated_ids = [aid for aid, pl, ver in versions
+                    if agent_collection.version_state(pl, ver, latest) == "outdated"]
+    if status == "stalled":
+        where.append(agent_collection.enrolment_stalled_sql("a"))
+    elif status:
         where.append("a.status = :st"); params["st"] = status
+    if version == "outdated":
+        where.append("a.id = ANY(CAST(:outdated AS uuid[]))"); params["outdated"] = outdated_ids
+    if collection == "problem":
+        where.append("a.server_id = ANY(CAST(:problem AS uuid[])) AND a.status <> 'disabled' AND a.revoked_at IS NULL")
+        params["problem"] = problem_servers
     if platform:
         where.append("a.platform = :pl"); params["pl"] = platform
     if site_id:
@@ -2687,16 +2764,25 @@ async def list_fleet(
                                      AND revoked_at IS NULL)   AS pending_authorization,
                   COUNT(*) FILTER (WHERE pending_conflict_secret_hash IS NOT NULL)
                                                                AS registration_conflicts,
+                  COUNT(*) FILTER (WHERE {stalled})           AS enrolment_stalled,
+                  COUNT(*) FILTER (WHERE a.server_id = ANY(CAST(:problem AS uuid[]))
+                                     AND a.status <> 'disabled' AND a.revoked_at IS NULL)
+                                                               AS collection_problems,
                   COUNT(*)                                    AS total,
                   COALESCE(SUM(queue_depth), 0)               AS queue_depth,
                   COALESCE(SUM(spool_bytes), 0)               AS spool_bytes
-           FROM agents"""
-    ))).mappings().first()
+           FROM agents a""".format(stalled=agent_collection.enrolment_stalled_sql("a"))
+    ), {"problem": problem_servers})).mappings().first()
+    summary = dict(summary_row) if summary_row else {}
+    summary["outdated"] = len(outdated_ids)
+    summary["latest_versions"] = latest
 
     return {
-        "items": [_agent_response(dict(r)) for r in rows],
+        "items": [_agent_response(dict(r), latest=latest,
+                                  collectors=assessed.get(str(r["server_id"]), []) if r.get("server_id") else [])
+                  for r in rows],
         "total": total, "page": page, "page_size": page_size,
-        "summary": dict(summary_row) if summary_row else {},
+        "summary": summary,
     }
 
 
@@ -3012,7 +3098,7 @@ async def get_agent(
     )).mappings().first()
     if not row:
         raise HTTPException(404, "Agent not found")
-    return _agent_response(dict(row))
+    return await _agent_response_detail(db, dict(row))
 
 
 @fleet_router.post("/{agent_id}/authorize")
