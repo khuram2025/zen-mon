@@ -16,8 +16,10 @@ agent stuck enrolling and one failing collector), evaluated by
 | `agent_no_metrics` | agent server | Minutes since the last host metric batch (`agents.last_metric_at`); 0 while a batch arrived within 3 minutes | Heartbeat silent for `DOWN_AFTER_S` (180 s; the availability rules' business); the agent never delivered host metrics (APM-only installs) |
 | `agent_enrolment_stalled` (migrate-220) | agent | Minutes an authorized agent has stayed *Enrolling* since its last enrolment step (`agents.enrolling_since`); 0 once enrolled | Awaiting authorization (it waits for an administrator); revoked or disabled |
 | `agent_collector_failing` (migrate-220) | agent server + collector | Minutes one collector has reported an error or delivered nothing past its horizon while the agent is online (`docs/agent-collection-health.md`); 0 while it delivers | Heartbeat silent; collector off in the policy or never delivered |
+| `agent_data_lost` (migrate-223) | agent server | **Collections**, not minutes: what the agent dropped before delivery in the last hour (`agent_data_losses`, `docs/collection-coverage.md`); 0 after an hour without a loss | Agent before 1.15.0 (no collection status); heartbeat silent |
 
-A rule takes one condition `> N` or `>= N`, N in minutes (1 to 10080), trigger
+A rule takes one condition `> N` or `>= N`, N in minutes (1 to 10080; for
+`agent_data_lost` a number of collections), trigger
 `any`. Scope: `snmp_unreachable` by device, group (with subgroups), device
 type, location or tag; the agent metrics by group or tag (all agent servers
 otherwise; an agent without a server yet is covered only by unscoped rules). A shared rule is turned off for one asset with an

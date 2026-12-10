@@ -679,6 +679,19 @@
       ]
     },
     {
+      "key": "/collection-coverage",
+      "label": "Collection Coverage",
+      "group": "servers",
+      "group_label": "Servers",
+      "gates": [
+        {
+          "any": [
+            "servers.view"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/agent-policies",
       "label": "Agent Policies",
       "group": "servers",

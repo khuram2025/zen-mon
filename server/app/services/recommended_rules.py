@@ -144,6 +144,13 @@ CATALOGUE: list[dict[str, Any]] = [
      "metric": "agent_collector_failing", "operator": ">=", "threshold": 30, "trigger_on": "any",
      "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
      "recovery_alert": True, "cooldown": 0},
+    # Agents 1.15.0+ count what they lose before delivery (collection_coverage, migrate-223).
+    {"key": "agent_data_lost", "family": "monitoring", "name": "Agent data lost",
+     "description": "An agent dropped collected data before it reached the appliance in the last hour "
+                    "(payload too large, spool full, deleted unsent or refused). Agents 1.15.0 and later.",
+     "metric": "agent_data_lost", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": True, "cooldown": 0},
     # Collected Windows events (windows_event_alerts, migrate-222). They fire only on
     # events the agent policy collects: Security audit events need the channel and IDs
     # in the server's event policy.

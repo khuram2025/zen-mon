@@ -2786,6 +2786,21 @@ async def list_fleet(
     }
 
 
+@fleet_router.get("/coverage")
+async def collection_coverage_page(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """Collection coverage: one row per agent server the caller can see, one
+    cell per module (heartbeat, enrolment, version, policy, the five
+    collectors, clock, Windows event prerequisites, data loss), each with one
+    state. A state that cannot be established is unknown, never OK
+    (app.services.collection_coverage, docs/collection-coverage.md)."""
+    from app.services import collection_coverage
+    scope = await scoping.visible_tags(db, user)
+    return await collection_coverage.coverage(db, visible=scope)
+
+
 # ── Agent packages (register before /{agent_id} so the literal path wins) ──
 
 # ── Package auto-registration ───────────────────────────────────────

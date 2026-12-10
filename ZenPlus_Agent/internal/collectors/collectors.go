@@ -149,40 +149,49 @@ func CollectWithEventCursors(ctx context.Context, cfg config.Config, cursors map
 			Data:      data,
 		})
 	}
+	// run times one collector and records the errors it added (status block).
+	run := func(name string, collect func()) {
+		before := cloneStringMap(r.Errors)
+		started := time.Now()
+		collect()
+		recordRun(name, started, time.Since(started), newErrors(before, r.Errors))
+	}
 	if cfg.Collectors.CPU.Enabled && due("cpu", cfg.Collectors.CPU.IntervalSeconds, now) {
-		collectCPU(ctx, add, r.Errors)
+		run("cpu", func() { collectCPU(ctx, add, r.Errors) })
 	}
 	if cfg.Collectors.Memory.Enabled && due("memory", cfg.Collectors.Memory.IntervalSeconds, now) {
-		collectMemory(ctx, add, r.Errors)
+		run("memory", func() { collectMemory(ctx, add, r.Errors) })
 	}
 	if cfg.Collectors.Filesystem.Enabled && due("filesystem", cfg.Collectors.Filesystem.IntervalSeconds, now) {
-		collectFilesystem(ctx, cfg.DiskIgnore, add, r.Errors, r.Inventory)
+		run("filesystem", func() { collectFilesystem(ctx, cfg.DiskIgnore, add, r.Errors, r.Inventory) })
 	}
 	if cfg.Collectors.DiskIO.Enabled && due("disk_io", cfg.Collectors.DiskIO.IntervalSeconds, now) {
-		collectDiskIO(ctx, add, r.Errors)
+		run("disk_io", func() { collectDiskIO(ctx, add, r.Errors) })
 	}
 	if cfg.Collectors.Network.Enabled && due("network", cfg.Collectors.Network.IntervalSeconds, now) {
-		collectNetwork(ctx, cfg.NetworkIgnore, add, r.Errors, r.Inventory)
+		run("network", func() { collectNetwork(ctx, cfg.NetworkIgnore, add, r.Errors, r.Inventory) })
 	}
 	if cfg.Collectors.Processes.Enabled && due("process", cfg.Collectors.Processes.IntervalSeconds, now) {
 		topN := cfg.Collectors.Processes.TopN
 		if cfg.Limits.MaxProcessCount > 0 && (topN <= 0 || topN > cfg.Limits.MaxProcessCount) {
 			topN = cfg.Limits.MaxProcessCount
 		}
-		collectProcesses(ctx, topN, cfg.Collectors.Processes.Watchlist, add, r.Errors)
+		run("process", func() { collectProcesses(ctx, topN, cfg.Collectors.Processes.Watchlist, add, r.Errors) })
 	}
 	if cfg.Collectors.Services.Enabled && due("service_state", cfg.Collectors.Services.IntervalSeconds, now) {
-		collectServices(ctx, cfg.Collectors.Services.Watchlist, add, r.Errors, r.Inventory)
+		run("service_state", func() { collectServices(ctx, cfg.Collectors.Services.Watchlist, add, r.Errors, r.Inventory) })
 	}
 	if cfg.Collectors.EventLog.Enabled && due("event_log", cfg.Collectors.EventLog.IntervalSeconds, now) {
-		if cfg.Collectors.EventLog.DetailsEnabled {
-			collectEventDetails(ctx, cfg.Collectors.EventLog, cursors, &r)
-		} else {
-			collectEventLog(ctx, cfg.Collectors.EventLog, add, r.Errors)
-		}
+		run("event_log", func() {
+			if cfg.Collectors.EventLog.DetailsEnabled {
+				collectEventDetails(ctx, cfg.Collectors.EventLog, cursors, &r)
+			} else {
+				collectEventLog(ctx, cfg.Collectors.EventLog, add, r.Errors)
+			}
+		})
 	}
 	if cfg.Collectors.Inventory.Enabled && due("inventory", cfg.Collectors.Inventory.IntervalSeconds, now) {
-		collectInventory(ctx, &r)
+		run("inventory", func() { collectInventory(ctx, &r) })
 	}
 	// Restart evidence recorded by the agent itself (Linux), independent of
 	// the event-log policy; empty unless StartLifecycle found a new boot.
@@ -784,18 +793,29 @@ func serviceSignature(svc serviceInfo) string {
 	}, "|")
 }
 
+// countEventLog is a seam for portable tests; production counts through wevtapi.
+var countEventLog = countEvents
+
 func collectEventLog(ctx context.Context, cfg config.EventLogConfig, add func(string, map[string]any), errs map[string]string) {
 	queries, err := eventLogQueries(cfg)
 	if err != nil {
 		errs["event_log"] = err.Error()
 		return
 	}
+	missing := []string{}
+	defer func() { setMissingChannels(missing) }()
 	for _, q := range queries {
 		if ctx.Err() != nil {
 			errs["event_log"] = ctx.Err().Error()
 			return
 		}
-		count, sampleIDs, err := countEvents(q)
+		count, sampleIDs, err := countEventLog(q)
+		if errors.Is(err, ErrChannelNotFound) {
+			// Not zero events: the channel does not exist, so nothing could be counted.
+			errs["event_log:"+q.Channel] = err.Error()
+			missing = appendOnce(missing, q.Channel)
+			continue
+		}
 		if err != nil {
 			errs["event_log:"+q.Channel+":"+q.Level] = err.Error()
 		}
@@ -1053,6 +1073,15 @@ func cloneNetCounters(in []gnet.IOCountersStat) map[string]gnet.IOCountersStat {
 		out[v.Name] = v
 	}
 	return out
+}
+
+func appendOnce(list []string, value string) []string {
+	for _, v := range list {
+		if v == value {
+			return list
+		}
+	}
+	return append(list, value)
 }
 
 func cloneStringMap(in map[string]string) map[string]string {

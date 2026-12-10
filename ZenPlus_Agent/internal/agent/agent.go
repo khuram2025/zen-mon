@@ -576,10 +576,14 @@ func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, 
 	now := time.Now().UTC()
 	st, _ := store.Stats()
 	health := model.Health{
-		Status:          "ok",
-		QueueDepth:      st.Depth,
-		SpoolBytes:      st.Bytes,
-		CollectorErrors: result.Errors,
+		Status:               "ok",
+		LastConfigTime:       status.LastConfigPoll,
+		LastSuccessfulUpload: status.LastUpload,
+		QueueDepth:           st.Depth,
+		SpoolBytes:           st.Bytes,
+		CollectorErrors:      result.Errors,
+		UploadError:          status.LastUploadError,
+		ConfigError:          status.LastConfigError,
 	}
 	if len(result.Errors) > 0 {
 		health.Status = "degraded"
@@ -620,6 +624,7 @@ func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, 
 	}
 	if cfg.Limits.MaxPayloadBytes > 0 && len(payload) > cfg.Limits.MaxPayloadBytes {
 		logf("collection payload too large: %d bytes", len(payload))
+		noteLoss(lossPayloadTooLarge, now)
 		return
 	}
 	if result.EventCursors != nil {
@@ -627,6 +632,7 @@ func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, 
 	}
 	if _, err := store.EnqueueWithEventCursors(batch.BatchID, payload, cfg.Spool.MaxBytes, cursors); err != nil {
 		logf("spool enqueue failed: %v", err)
+		noteLoss(lossSpoolFull, now)
 		return
 	}
 	collectors.LifecycleQueued()
@@ -840,6 +846,7 @@ func sendHeartbeat(ctx context.Context, cfg config.Config, store *spool.Store, u
 		Update:            sup.updates.Status(),
 		PackageFlavor:     selfupdate.InstalledFlavor(),
 		MonitoringProfile: effectiveProfile(cfg),
+		Collection:        collectionStatus(ctx, store, now),
 	}
 	status.LocalAPM = hb.APM
 	status.Update = hb.Update

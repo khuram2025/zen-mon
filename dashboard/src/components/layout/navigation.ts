@@ -269,6 +269,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/servers/inventory', label: 'All Servers', icon: Server, hint: 'Every monitored host', match: ({ pathname }) => pathname.startsWith('/servers/') && pathname !== '/servers/tags', permission: 'servers.view' },
       { to: '/server-baselines', label: 'Baselines', icon: ClipboardCheck, hint: 'Config drift and compliance', permission: 'servers.view' },
       { to: '/server-agents', label: 'Agent Fleet', icon: Bot, section: 'Configuration', hint: 'Installed agents and versions', permission: 'servers.view' },
+      { to: '/collection-coverage', label: 'Collection Coverage', icon: Radar, hint: 'Is each agent\'s data arriving', permission: 'servers.view' },
       { to: '/agent-policies', label: 'Agent Policies', icon: SlidersHorizontal, hint: 'What each agent collects', permission: 'servers.view' },
     ],
   },

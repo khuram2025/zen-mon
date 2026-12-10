@@ -254,7 +254,7 @@ multi-use enrollment tokens (`max_uses` ≤ 100 per token) for agent rollouts, a
 * Baseline evaluation runs inline on CRUD; fine at ≤ hundreds of servers, queue it beyond.
 * The alert dedupe SELECT-then-INSERT has a tiny cross-worker race (duplicate alert at
   worst, resolve clears all) — add a partial unique index if it ever matters.
-* `/agents/events` endpoint is still a logging stub — wire to the E2 events store when the
+* (Removed in migrate-223 / agent 1.15.0: no agent called it; see `docs/collection-coverage.md`.) `/agents/events` endpoint was a logging stub — wire to the E2 events store when the
   agent starts sending full event text.
 * Listing live-gauges call ClickHouse on each poll (4 grouped queries) — cheap now;
   consider a 10 s in-process cache at ~1k servers.

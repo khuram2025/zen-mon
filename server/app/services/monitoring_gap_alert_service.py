@@ -33,6 +33,14 @@ at a time (``alert_worker_lock``):
     policy, or that never delivered, has no reading; nor has a server whose
     heartbeat is silent. One incident per server and collector
     (``gap:server:<id>:collector:<name>``).
+``agent_data_lost``
+    Collections an agent server's agent lost before delivery in the last
+    hour (payload too large, spool full, pruned unsent, quarantined;
+    ``agent_data_losses``, migrate-223, written from the heartbeat by
+    app.services.collection_coverage); 0 once an hour passed without a loss.
+    The threshold is a number of collections, not minutes. An agent before
+    1.15.0 (no collection status) or whose heartbeat is silent has no
+    reading. One incident per server (``gap:server:<id>:data_loss``).
 
 A rule takes one condition ``<metric> > N`` or ``>= N`` (N in minutes, the
 gap that pages). Lifecycle, as for the other metric alerts in AGENTS.md: one
@@ -70,11 +78,15 @@ SNMP_UNREACHABLE = "snmp_unreachable"
 AGENT_NO_METRICS = "agent_no_metrics"
 AGENT_ENROLMENT_STALLED = "agent_enrolment_stalled"
 AGENT_COLLECTOR_FAILING = "agent_collector_failing"
-METRICS = frozenset({SNMP_UNREACHABLE, AGENT_NO_METRICS, AGENT_ENROLMENT_STALLED, AGENT_COLLECTOR_FAILING})
+AGENT_DATA_LOST = "agent_data_lost"
+METRICS = frozenset({SNMP_UNREACHABLE, AGENT_NO_METRICS, AGENT_ENROLMENT_STALLED, AGENT_COLLECTOR_FAILING,
+                     AGENT_DATA_LOST})
 DEVICE_METRICS = frozenset({SNMP_UNREACHABLE})
-SERVER_METRICS = frozenset({AGENT_NO_METRICS, AGENT_ENROLMENT_STALLED, AGENT_COLLECTOR_FAILING})
+SERVER_METRICS = frozenset({AGENT_NO_METRICS, AGENT_ENROLMENT_STALLED, AGENT_COLLECTOR_FAILING, AGENT_DATA_LOST})
 NOUNS = {SNMP_UNREACHABLE: "SNMP polling gap", AGENT_NO_METRICS: "Agent metrics gap",
-         AGENT_ENROLMENT_STALLED: "Agent enrolment stalled", AGENT_COLLECTOR_FAILING: "Agent collection failing"}
+         AGENT_ENROLMENT_STALLED: "Agent enrolment stalled", AGENT_COLLECTOR_FAILING: "Agent collection failing",
+         AGENT_DATA_LOST: "Agent data lost"}
+DATA_LOSS_WINDOW_S = 3600
 
 EVAL_INTERVAL_S = 60
 DEFAULT_CLEAR_S = 300
@@ -213,6 +225,21 @@ def collector_reading(entry: dict, heartbeat_at, now: datetime) -> Optional[floa
     return agent_collection.minutes_failing(entry, now)
 
 
+def data_loss_reading(reporting: bool, lost: Optional[dict], heartbeat_at, now: datetime) -> Optional[float]:
+    """Collections lost in the last hour (0 = none), or None."""
+    from app.services.server_availability import DOWN_AFTER_S
+    hb = _aware(heartbeat_at)
+    if not reporting or hb is None or (now - hb).total_seconds() >= DOWN_AFTER_S:
+        return None
+    return float((lost or {}).get("batches") or 0)
+
+
+def count_text(n: float) -> str:
+    """"1 collection", "4 collections" (agent_data_lost)."""
+    n = int(max(0, n))
+    return f"{n} collection{'s' if n != 1 else ''}"
+
+
 def gap_text(minutes: float) -> str:
     """"15 minutes", "1 minute", "3 hours", "2 days"."""
     m = int(max(0, minutes))
@@ -256,6 +283,13 @@ def sentence(metric: str, r: Reading, *, recovery: bool = False) -> str:
                     f"online: {str(r.context['collector_error']).rstrip('. ')}")
         return (f"{label} on {r.asset} has delivered nothing for {gap_text(r.value or 0)} while the "
                 f"agent is online: check the agent's policy and log")
+    if metric == AGENT_DATA_LOST:
+        if recovery:
+            return f"The agent on {r.asset} has lost no data for an hour"
+        n = int(r.value or 0)
+        how = r.context.get("loss_kinds")
+        return (f"The agent on {r.asset} lost {n} collection{'s' if n != 1 else ''} in the last hour"
+                f"{' (' + how + ')' if how else ''}: check the agent's spool, its upload and its log")
     if recovery:
         return f"The agent on {r.asset} is sending metrics again"
     return (f"The agent on {r.asset} has sent no metrics for {gap_text(r.value or 0)} although it "
@@ -460,9 +494,10 @@ async def _notify(db: AsyncSession, rule, metric: str, r: Reading, condition: di
     incident = ap.incident_context(alert_id=alert_id, first_seen=first_seen, now=now,
                                    lifecycle="recovered" if recovery else "new")
     noun = NOUNS.get(metric, "Monitoring gap")
+    measure = count_text if metric == AGENT_DATA_LOST else gap_text
     reading = "answered" if recovery and metric == SNMP_UNREACHABLE else (
-        "reporting" if recovery else gap_text(r.value or 0))
-    limit = gap_text(condition["threshold"])
+        "reporting" if recovery else measure(r.value or 0))
+    limit = measure(condition["threshold"])
     variables = {
         "severity": sev.upper(), "status": "RESOLVED" if recovery else "ALERT",
         "rule_name": rule.name or "Alert", "host_suffix": f" — {r.asset}",
@@ -492,6 +527,8 @@ async def _notify(db: AsyncSession, rule, metric: str, r: Reading, condition: di
         details.append(("Collector", r.context["collector_label"]))
     if r.context.get("collector_error") and not recovery:
         details.append(("Agent error", r.context["collector_error"]))
+    if r.context.get("loss_kinds") and not recovery:
+        details.append(("Lost in the last hour", r.context["loss_kinds"]))
     details += [("Pages after", limit), ("Active for", duration or None)]
     sent = await dispatch_to_channels(db, rule.notify_channels or [], {
         "subject": subject, "body": body, "message": sms,
@@ -586,7 +623,7 @@ SELECT id, name, metric, operator, threshold, conditions, severity, min_duration
        recovery_email_body, recovery_sms_template, schedule_start, schedule_end, schedule_days, {prio}
 FROM alert_rules
 WHERE enabled = true AND metric IN ('snmp_unreachable', 'agent_no_metrics', 'agent_enrolment_stalled',
-                                     'agent_collector_failing')
+                                     'agent_collector_failing', 'agent_data_lost')
 """
 
 
@@ -633,6 +670,21 @@ async def evaluate_monitoring_gap_rules(db: AsyncSession, *, now: Optional[datet
     if AGENT_COLLECTOR_FAILING in metrics and servers:
         from app.services import agent_collection
         collectors = await agent_collection.assess_servers(db, list(servers), now=now)
+    lost: dict[str, dict] = {}
+    reporting: set[str] = set()
+    if AGENT_DATA_LOST in metrics and servers:
+        from app.services import collection_coverage
+        lost = await collection_coverage.losses_by_server(
+            db, now - timedelta(seconds=DATA_LOSS_WINDOW_S), list(servers))
+        try:
+            async with db.begin_nested():
+                reporting = {r[0] for r in (await db.execute(text(
+                    "SELECT DISTINCT server_id::text FROM agents WHERE server_id = ANY(CAST(:ids AS uuid[])) "
+                    "AND status <> 'disabled' AND revoked_at IS NULL AND collection_status_at IS NOT NULL"),
+                    {"ids": list(servers)})).all()}
+        except Exception:
+            logger.warning("Agent collection status unavailable (migrate-223 not applied?); "
+                           "agent_data_lost rules wait", exc_info=True)
     from app.api.v1.alert_engine import _device_in_maintenance
     maintenance: dict[str, bool] = {}
 
@@ -682,6 +734,16 @@ async def evaluate_monitoring_gap_rules(db: AsyncSession, *, now: Optional[datet
                     readings.append(Reading(
                         key=f"gap:server:{sid}", value=agent_reading(srv["heartbeat_at"], srv["last_metric_at"], now),
                         asset=server_asset(srv), hostname=srv["hostname"], ip=srv["ip"], server_id=sid))
+                    continue
+                if metric == AGENT_DATA_LOST:
+                    from app.services.collection_coverage import LOSS_LABELS
+                    kinds = (lost.get(sid) or {}).get("kinds") or {}
+                    readings.append(Reading(
+                        key=f"gap:server:{sid}:data_loss",
+                        value=data_loss_reading(sid in reporting, lost.get(sid), srv["heartbeat_at"], now),
+                        asset=server_asset(srv), hostname=srv["hostname"], ip=srv["ip"], server_id=sid,
+                        context={"loss_kinds": ", ".join(f"{n} {LOSS_LABELS[k]}" for k, n in sorted(kinds.items()))
+                                 or None}))
                     continue
                 for entry in collectors.get(sid, []):
                     readings.append(Reading(

@@ -74,7 +74,6 @@ PUBLIC_ROUTES: frozenset[str] = frozenset({
     "/api/v1/agents/heartbeat",
     "/api/v1/agents/config",
     "/api/v1/agents/results/host",
-    "/api/v1/agents/events",
     "/api/v1/agents/diagnostics",
     "/api/v1/agents/network-capture",
     "/api/v1/agents/packages/manifest",

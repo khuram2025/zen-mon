@@ -427,7 +427,7 @@ function ruleToState(rule: any): WizardState {
       ? 'appliance'
       : ['vm_host_disconnected', 'vm_datastore_pct', 'vm_alarm'].includes(rule.metric)
       ? 'virtualization'
-      : ['snmp_unreachable', 'agent_no_metrics', 'agent_enrolment_stalled', 'agent_collector_failing'].includes(rule.metric)
+      : ['snmp_unreachable', 'agent_no_metrics', 'agent_enrolment_stalled', 'agent_collector_failing', 'agent_data_lost'].includes(rule.metric)
       ? 'gap'
       : String(rule.metric || '').startsWith('udt_')
       ? 'udt'

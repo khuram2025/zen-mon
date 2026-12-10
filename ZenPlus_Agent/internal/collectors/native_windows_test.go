@@ -5,6 +5,7 @@ package collectors
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -106,13 +107,15 @@ func TestCountEventsMatchesGetWinEvent(t *testing.T) {
 	}
 }
 
-func TestCountEventsTreatsMissingChannelAsEmpty(t *testing.T) {
+// D8 (agent 1.15.0): a channel that does not exist is an error, never a zero
+// reading that looks like a quiet channel.
+func TestCountEventsReportsMissingChannel(t *testing.T) {
 	count, sample, err := countEvents(eventLogQuery{
 		Channel: "ZenPlus-Does-Not-Exist/Operational", Level: "error",
 		XPaths: []string{"*[System[Level=2]]"},
 	})
-	if err != nil || count != 0 || len(sample) != 0 {
-		t.Fatalf("missing channel = %d %v %v, want zero events and no error", count, sample, err)
+	if !errors.Is(err, ErrChannelNotFound) || count != 0 || len(sample) != 0 {
+		t.Fatalf("missing channel = %d %v %v, want ErrChannelNotFound and no events", count, sample, err)
 	}
 }
 
