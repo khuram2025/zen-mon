@@ -250,7 +250,9 @@ def test_coverage_api_rows_counts_and_scope(pg_db, as_agent):
     db.execute("INSERT INTO agent_collector_state (server_id, collector, last_received_at, error, error_since) "
                "VALUES ($1, 'events', now(), 'System: The RPC server is unavailable.', now() - interval '1 hour')", web)
     with api_client(db, role="admin") as c:
-        heartbeat(c, web_agent, block(losses={"since": SINCE, "pruned": 4}))
+        # Checked just now: the page reads a check older than HOST_CHECK_STALE_S as unknown.
+        heartbeat(c, web_agent, block(losses={"since": SINCE, "pruned": 4},
+                                      checked_at=datetime.now(timezone.utc).isoformat()))
         body = c.get("/api/v1/agent-fleet/coverage").json()
     assert body["total"] == 3 and [m["key"] for m in body["modules"]] == list(cc.MODULES)
     rows = {r["server_id"]: r for r in body["items"]}
