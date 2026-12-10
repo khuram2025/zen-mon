@@ -144,6 +144,37 @@ CATALOGUE: list[dict[str, Any]] = [
      "metric": "agent_collector_failing", "operator": ">=", "threshold": 30, "trigger_on": "any",
      "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
      "recovery_alert": True, "cooldown": 0},
+    # Collected Windows events (windows_event_alerts, migrate-222). They fire only on
+    # events the agent policy collects: Security audit events need the channel and IDs
+    # in the server's event policy.
+    {"key": "windows_audit_log_cleared", "family": "server", "name": "Security audit log cleared",
+     "description": "A Windows server's Security log was cleared (Security event 1102). Needs the Security "
+                    "channel's event 1102 in the server's event policy (the domain controller preset has it).",
+     "metric": "host_windows_event", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "critical", "priority": "P2",
+     "recovery_alert": False, "cooldown": 900,
+     "event_match": {"channel": "Security", "event_ids": [1102]}},
+    {"key": "windows_service_installed", "family": "server", "name": "Windows service installed",
+     "description": "A service was installed on a Windows server (Security event 4697). Needs event 4697 in "
+                    "the server's event policy and the \"Security System Extension\" audit policy on the server.",
+     "metric": "host_windows_event", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 900,
+     "event_match": {"channel": "Security", "event_ids": [4697]}},
+    {"key": "windows_scheduled_task_created", "family": "server", "name": "Windows scheduled task created",
+     "description": "A scheduled task was created on a Windows server (Security event 4698). Needs event 4698 "
+                    "in the server's event policy and the \"Other Object Access Events\" audit policy on the server.",
+     "metric": "host_windows_event", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 900,
+     "event_match": {"channel": "Security", "event_ids": [4698]}},
+    {"key": "windows_user_created", "family": "server", "name": "Windows user account created",
+     "description": "A user account was created on a Windows server or domain controller (Security event 4720). "
+                    "Needs event 4720 in the server's event policy (the domain controller preset has it).",
+     "metric": "host_windows_event", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 900,
+     "event_match": {"channel": "Security", "event_ids": [4720]}},
     # Combined rules (multi-condition rules phase 3): one alert naming both readings.
     {"key": "server_under_pressure", "family": "server", "name": "Server under pressure",
      "description": "CPU and memory both above 90% for 5 minutes on a server: one alert naming both readings.",
@@ -171,7 +202,8 @@ _SCOPE_COLUMNS = ("device_id", "group_id", "device_type", "location", "scope_tag
 _RULES_SQL = """
     SELECT id::text, name, enabled, metric, operator, threshold, trigger_on, trap_oid, severity,
            pack_key, pack_accepted, device_id, group_id, device_type, location, scope_tag,
-           server_id, service_check_id, service_check_group_id, profile_id, if_role, target
+           server_id, service_check_id, service_check_group_id, profile_id, if_role, target,
+           event_match
       FROM alert_rules
 """
 
@@ -200,6 +232,14 @@ def covers(rule: dict, item: dict) -> bool:
         return trig == item["trigger_on"] or (trig == "any" and item["trigger_on"] == "down")
     if item["metric"] == "trap":
         return (rule.get("trap_oid") or "") in ("", item.get("trap_oid"))
+    if item["metric"] == "host_windows_event":
+        # Covered by a rule on the same channel that matches every recommended ID
+        # and narrows nothing further (no provider or field).
+        from app.services import windows_event_alerts as wea
+        have, want = wea.parse(rule.get("event_match")), item["event_match"]
+        return bool(have and not have.get("provider") and not have.get("field")
+                    and have["channel"].casefold() == want["channel"].casefold()
+                    and set(want["event_ids"]) <= set(have["event_ids"]))
     if item["metric"] in _LEVELLED_METRICS and rule.get("severity") != item["severity"]:
         # Warning and critical recommendations on one metric are separate rules.
         return False
@@ -239,5 +279,5 @@ async def state(db: AsyncSession) -> list[dict]:
 def accepted_record(item: dict) -> str:
     keep = ("metric", "operator", "threshold", "trigger_on", "trap_oid", "min_duration",
             "clear_duration", "severity", "priority", "recovery_alert", "cooldown", "condition_tree",
-            "subject_type")
+            "subject_type", "event_match")
     return json.dumps({k: item.get(k) for k in keep})

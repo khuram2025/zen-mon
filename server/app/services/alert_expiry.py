@@ -14,7 +14,8 @@ This sweep resolves an OPEN event alert whose last occurrence
 * Device Tracker event rows — new, rogue, watched and moved endpoints
   (``metadata.udt_dedupe`` of those kinds; port capacity is a level with its
   own recovery and is never expired),
-* NCM configuration-change rows (``metadata.ncm_event = 'config.changed'``).
+* NCM configuration-change rows (``metadata.ncm_event = 'config.changed'``),
+* Windows event rows of server rules (``metadata.win_event``, migrate-222).
 
 Nothing else: baseline anomalies, metric and status incidents, NCM backup
 failures (which recover on the next good backup) and notices are untouched.
@@ -109,16 +110,16 @@ def window_label(hours: int) -> str:
 
 def policy_sentence(s: dict) -> str:
     if not s.get("enabled"):
-        return ("Off: trap, syslog, Device Tracker and configuration-change alerts stay open "
+        return ("Off: trap, syslog, Windows event, Device Tracker and configuration-change alerts stay open "
                 "until someone closes them.")
-    return (f"Trap, syslog, Device Tracker and configuration-change alerts close by themselves "
+    return (f"Trap, syslog, Windows event, Device Tracker and configuration-change alerts close by themselves "
             f"after {window_label(int(s['hours']))} without a new event. Closing sends no notification.")
 
 
 # ── Selection ────────────────────────────────────────────────────────────────
 
 def event_kind_sql(a: str = "a") -> str:
-    """The event-alert kind of row ``a`` ('trap', 'syslog', 'udt', 'ncm_change'),
+    """The event-alert kind of row ``a`` ('trap', 'syslog', 'udt', 'ncm_change', 'windows_event'),
     NULL for everything that is not an expirable event alert."""
     kinds = ", ".join(f"'{k}'" for k in UDT_EVENT_KINDS)
     return (
@@ -127,6 +128,7 @@ def event_kind_sql(a: str = "a") -> str:
         f" WHEN split_part(COALESCE({a}.metadata->>'udt_dedupe', ''), chr(58), 1) IN ({kinds}) THEN 'udt'"
         f" WHEN COALESCE({a}.metadata->>'ncm', 'false') = 'true'"
         f" AND {a}.metadata->>'ncm_event' = 'config.changed' THEN 'ncm_change'"
+        f" WHEN {a}.metadata->>'win_event' IS NOT NULL THEN 'windows_event'"
         f" END"
     )
 

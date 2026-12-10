@@ -186,6 +186,15 @@ METRICS: dict[str, dict] = {
                      "narrative": {"down": "restarted", "up": "has had no further restarts"},
                      "state": {"down": "reports a boot or restart event", "up": "has no recent restart event"},
                      "state_label": {"down": "Server restarted", "up": "No further restarts"}},
+    # Collected Windows events (windows_event_alerts): fires on a matching
+    # event, stored as ">= 1"; an event never recovers, its row expires.
+    "host_windows_event": {"noun": "Windows event", "subject": "the server", "event": True,
+                           "narrative": {"down": "logged a matching Windows event",
+                                         "up": "has logged no further matching events"},
+                           "state": {"down": "logs a matching Windows event",
+                                     "up": "logs no further matching events"},
+                           "state_label": {"down": "Matching Windows event logged",
+                                           "up": "No further matching events"}},
     "host_shutdown": {"noun": "Server shutdown", "subject": "the server", "event": True,
                       "narrative": {"down": "reported a shutdown", "up": "has had no further shutdowns"},
                       "state": {"down": "reports a shutdown or power transition request", "up": "has no recent shutdown event"},

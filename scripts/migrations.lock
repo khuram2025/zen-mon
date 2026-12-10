@@ -205,3 +205,4 @@ a17f180bedd831b21e1db2aa3d65c547ead5e56087b62c2fc372750325e3c247  migrate-218-mo
 01eb1672637683b082a490ada0adfe632034b2ee5dd1ec4e286ce301e8f67326  migrate-219-interface-port-mode.sql
 f4dcd3b1cb7654459f0d32e226ad526d26fd9fbfaecf297ce3a228a7a98dc0e8  migrate-220-agent-collection-coverage.sql
 0b9140ef2a2e652ac9f1ae83ee0cc25ba1e08c8417a0f557074936b3a4a1e3c1  migrate-221-event-details-clock-skew-clickhouse.sql
+2041bccbc047d1bfd9aa908d30c986aa6c836c70683f85e7a8d9e9d9844be58c  migrate-222-windows-event-alerts.sql

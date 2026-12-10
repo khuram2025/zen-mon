@@ -1814,6 +1814,8 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
     device_links: dict | None = None      # combined rules: server -> linked device
     linked_devices: dict = {}
     lifecycle = None
+    from app.services import windows_event_alerts as wea
+    windows_pruned = False
     signals: dict | None = None
     since = 0.0
     counts = {"raised": 0, "resolved": 0}
@@ -1884,6 +1886,16 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
             await _evaluate_tree(db, rule, tree, targets, readings, opened, now=now, allowed=allowed,
                                  counts=counts, servers=servers, ips=ips, branding=branding,
                                  overrides=overrides, server_groups=server_groups, parents=parents)
+            await db.commit()
+            continue
+
+        if rule.metric == wea.METRIC:
+            # Collected Windows events (migrate-222): event alerts, one open row per condition.
+            if not windows_pruned:
+                await wea.prune(db, now)
+                windows_pruned = True
+            await wea.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
+                                    servers=servers, ips=ips, branding=branding)
             await db.commit()
             continue
 

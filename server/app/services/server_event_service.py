@@ -137,8 +137,10 @@ async def record_boot(db, server_id: str, uid: str, boot_time: datetime, detail:
 
 
 async def ingest_state(db, server_id: str, agent_id: str, rows: list[dict], inventory: dict | None):
+    events = []
     for row in rows:
         e = normalize(row)
+        events.append(e)
         kind = lifecycle_kind(e)
         if kind:
             detail = {k: e[k] for k in ("provider", "event_id", "message", "fields")}
@@ -146,6 +148,10 @@ async def ingest_state(db, server_id: str, agent_id: str, rows: list[dict], inve
                 await record_boot(db, server_id, e["event_uid"], e["timestamp"], detail)
             else:
                 await record_lifecycle(db, server_id, e["event_uid"], kind, e["timestamp"], detail)
+    if events:
+        # Alert rules on Windows events (migrate-222): matches wait for the evaluator.
+        from app.services import windows_event_alerts
+        await windows_event_alerts.record_matches(db, server_id, events)
     status = (inventory or {}).get("event_collection")
     if isinstance(status, dict):
         queries = status.get("queries") or []

@@ -33,6 +33,13 @@ The schedule (``schedule_start``/``schedule_end`` as HH:MM, ``schedule_days``
 1-7 for Mon-Sun) limits when notifications go out, as on every other rule;
 an update may move a rule between one server and all servers (``server_id``
 null = all).
+
+Windows event rules (``host_windows_event``, migrate-222,
+``app.services.windows_event_alerts``): ``event_match`` names the channel,
+event IDs and optionally a provider and one event field; it is required for
+that metric and refused for every other one. They are stored as ">= 1" and are
+event alerts: one open row per server, channel and event ID, repeats counted,
+paging again after ``cooldown``; no clear level or hold applies.
 """
 
 from __future__ import annotations
@@ -54,6 +61,7 @@ from app.services import alert_rule_scope as rs
 from app.services import rule_conditions as rc
 from app.services import alert_rule_exclusions as rx
 from app.services import host_depth_metrics as hdm
+from app.services import windows_event_alerts as wea
 from app.services.alert_priority import priority_for
 from app.services.audit_service import write_audit_log
 
@@ -66,7 +74,9 @@ _METRIC = ("^(host_cpu_pct|host_memory_pct|host_filesystem_pct|host_disk_util_pc
            "|host_process_down|host_agent_offline|host_restart|host_shutdown"
            # Server depth metrics (alerting plan G-9/G-10, migrate-208; host_depth_metrics).
            "|host_swap_pct|host_disk_latency_ms|host_nic_errors|host_clock_skew_s|host_fs_days_left"
-           "|host_auto_service_stopped)$")
+           "|host_auto_service_stopped"
+           # Collected Windows events (migrate-222; windows_event_alerts).
+           "|host_windows_event)$")
 _OPERATOR = "^(gt|gte|lt|lte|eq|neq|>|<|>=|<=|==|!=)$"
 _HHMM = "^([01][0-9]|2[0-3]):[0-5][0-9]$"
 
@@ -74,7 +84,7 @@ _COLUMNS = (
     "id, name, description, enabled, metric, operator, threshold, "
     "severity, min_duration, clear_duration, cooldown, notify_channels, server_id, target, "
     "recovery_alert, conditions, condition_logic, condition_tree, priority, escalation_policy_id, "
-    "schedule_start, schedule_end, schedule_days, scope_tag, group_id, created_at, updated_at"
+    "schedule_start, schedule_end, schedule_days, scope_tag, group_id, event_match, created_at, updated_at"
 )
 # Threshold metrics: the ones a reset threshold and clear hold apply to.
 _PCT_METRICS = ("host_cpu_pct", "host_memory_pct", "host_filesystem_pct", "host_disk_util_pct",
@@ -91,9 +101,12 @@ def _metric_rule(metric, operator, threshold, target):
       stored condition is always "> 0" (a stopped service reads 1); ``target``
       is optional and lists service name patterns to leave out.
     * host_fs_days_left is "fewer than N days until full": < or <=, N > 0.
+    * host_windows_event fires on a matching event: always ">= 1".
     """
     if metric == "host_auto_service_stopped":
         return "gt", 0.0
+    if metric == wea.METRIC:
+        return "gte", 1.0
     if metric == "host_fs_days_left":
         if operator not in _LOW_OPS:
             raise HTTPException(422, "A days-until-full rule fires below a number of days: use < or <=")
@@ -103,6 +116,19 @@ def _metric_rule(metric, operator, threshold, target):
 
 
 _TARGET_MAX = 255     # alert_rules.target is VARCHAR(255)
+
+
+def _event_match(metric, raw) -> Optional[str]:
+    """The stored event_match (JSON) of a rule: required for Windows event
+    rules, refused for every other metric."""
+    if metric != wea.METRIC:
+        if raw:
+            raise HTTPException(422, "Only a Windows event rule matches events")
+        return None
+    try:
+        return json.dumps(wea.validate_match(raw))
+    except wea.MatchError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _service_target(metric, target):
@@ -143,6 +169,8 @@ class HostRuleCreate(BaseModel):
     scope_tag: Optional[str] = Field(None, max_length=64)
     group_id: Optional[UUID] = None
     target: Optional[str] = None
+    # Windows event rules only: {"channel", "event_ids", "provider"?, "field"?}.
+    event_match: Optional[dict] = None
     # Two or more conditions joined by AND/OR (rule_conditions); None = one condition.
     condition_tree: Optional[dict] = None
     # None = derived from severity (critical -> P2, warning -> P3, info -> P4).
@@ -170,6 +198,7 @@ class HostRuleUpdate(BaseModel):
     cooldown: Optional[int] = Field(None, ge=0, le=86400)
     notify_channels: Optional[list[str]] = None
     target: Optional[str] = None
+    event_match: Optional[dict] = None
     # A tree makes the rule combined; an explicit null makes it single again.
     condition_tree: Optional[dict] = None
     priority: Optional[str] = Field(None, pattern="^P[1-4]$")
@@ -309,6 +338,9 @@ def _row(r) -> dict:
         "schedule_days": r.schedule_days or [],
         "scope_tag": r.scope_tag,
         "group_id": str(r.group_id) if r.group_id else None,
+        "event_match": wea.parse(getattr(r, "event_match", None)),
+        "event_label": (wea.describe(wea.parse(getattr(r, "event_match", None)))
+                        if r.metric == wea.METRIC else None),
         "created_at": r.created_at,
         "updated_at": r.updated_at,
     }
@@ -370,6 +402,32 @@ async def service_names(
     return await ssc.picker(db, scope=scope, q=q, server_id=str(server_id) if server_id else None, limit=limit)
 
 
+class WindowsEventCoverageRequest(BaseModel):
+    event_match: dict
+    server_id: Optional[UUID] = None
+    scope_tag: Optional[str] = Field(None, max_length=64)
+    group_id: Optional[UUID] = None
+
+
+@router.post("/windows-event-coverage")
+async def windows_event_coverage(
+    data: WindowsEventCoverageRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """For a Windows event rule being edited: which servers in its scope (that
+    the caller can see) have an agent and policy that collect its events. A rule
+    on an event no policy collects never fires; this says so before saving."""
+    try:
+        match = wea.validate_match(data.event_match)
+    except wea.MatchError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    scope = await scoping.visible_tags(db, user)
+    return await wea.coverage(db, match, server_id=data.server_id,
+                              scope_tag=(data.scope_tag or "").strip() or None,
+                              group_id=data.group_id, visible=scope)
+
+
 @router.post("")
 async def create_host_rule(
     data: HostRuleCreate,
@@ -379,7 +437,10 @@ async def create_host_rule(
     if data.condition_tree is not None:
         if data.reset_threshold is not None:
             raise HTTPException(422, "A combined rule keeps each condition's clear level on the condition")
+        if data.event_match:
+            raise HTTPException(422, "A Windows event rule cannot combine conditions")
         combined = _tree_columns(_tree_or_422(data.condition_tree))
+        event_match = None
     else:
         if not data.metric:
             raise HTTPException(422, "Choose what the rule watches")
@@ -387,6 +448,7 @@ async def create_host_rule(
             raise HTTPException(400, f"target is required for {data.metric}")
         data.target = _service_target(data.metric, data.target)
         data.operator, data.threshold = _metric_rule(data.metric, data.operator, data.threshold, data.target)
+        event_match = _event_match(data.metric, data.event_match)
         combined = {"condition_tree": None, "metric": data.metric, "operator": data.operator,
                     "threshold": data.threshold, "target": data.target, "condition_logic": "AND",
                     "conditions": _condition_json(data.metric, data.operator, data.threshold,
@@ -400,12 +462,13 @@ async def create_host_rule(
         " min_duration, clear_duration, cooldown, notify_channels, server_id, target, "
         " recovery_alert, conditions, condition_logic, condition_tree, subject_type, "
         " priority, escalation_policy_id, "
-        " schedule_start, schedule_end, schedule_days, scope_tag, group_id, created_by) "
+        " schedule_start, schedule_end, schedule_days, scope_tag, group_id, event_match, created_by) "
         "VALUES (:name, :description, :enabled, :metric, :operator, :threshold, :severity, "
         " :min_duration, :clear_duration, :cooldown, CAST(:notify_channels AS jsonb), :server_id, :target, "
         " :recovery_alert, CAST(:conditions AS jsonb), :condition_logic, CAST(:condition_tree AS jsonb), "
         " 'server', :priority, :escalation_policy_id, "
-        " :schedule_start, :schedule_end, CAST(:schedule_days AS jsonb), :scope_tag, :group_id, :created_by) "
+        " :schedule_start, :schedule_end, CAST(:schedule_days AS jsonb), :scope_tag, :group_id, "
+        " CAST(:event_match AS jsonb), :created_by) "
         f"RETURNING {_COLUMNS}"
     ), {
         "name": data.name, "description": data.description, "enabled": data.enabled,
@@ -421,6 +484,7 @@ async def create_host_rule(
         "schedule_start": _clock(data.schedule_start), "schedule_end": _clock(data.schedule_end),
         "schedule_days": _days(data.schedule_days),
         "scope_tag": scope_tag, "group_id": group_id,
+        "event_match": event_match,
         "created_by": user.id,
     })).first()
     await write_audit_log(db, actor=user, action="alert_rule.create", resource_type="alert_rule",
@@ -469,9 +533,12 @@ async def update_host_rule(
         # A combined rule: the tree builds every condition column.
         if fields.get("reset_threshold") is not None:
             raise HTTPException(422, "A combined rule keeps each condition's clear level on the condition")
+        if fields.get("event_match"):
+            raise HTTPException(422, "A Windows event rule cannot combine conditions")
         for key in ("metric", "operator", "threshold", "target", "reset_threshold"):
             fields.pop(key, None)
         fields.update(_tree_columns(_tree_or_422(new_tree)))
+        fields["event_match"] = None
         fields["subject_type"] = "server"
     else:
         if tree_given and was_combined:
@@ -487,6 +554,11 @@ async def update_host_rule(
         elif was_combined and any(k in fields for k in ("metric", "operator", "threshold", "target",
                                                            "reset_threshold")):
             raise HTTPException(422, "This rule combines conditions: change them through condition_tree")
+        if "event_match" in fields or "metric" in fields:
+            merged = {**before, **fields}
+            raw = fields.get("event_match") if "event_match" in fields else (
+                wea.parse(before.get("event_match")) if merged.get("metric") == wea.METRIC else None)
+            fields["event_match"] = _event_match(merged.get("metric"), raw)
         if "target" in fields or "metric" in fields:
             merged = {**before, **fields}
             if merged.get("metric") == "host_service_down":
@@ -516,7 +588,7 @@ async def update_host_rule(
         if k == "notify_channels":
             sets.append("notify_channels = CAST(:notify_channels AS jsonb)")
             params["notify_channels"] = _channels(v)
-        elif k in ("conditions", "condition_tree"):
+        elif k in ("conditions", "condition_tree", "event_match"):
             sets.append(f"{k} = CAST(:{k} AS jsonb)")
             params[k] = v
         elif k == "escalation_policy_id":

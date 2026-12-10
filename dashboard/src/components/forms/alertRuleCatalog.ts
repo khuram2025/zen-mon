@@ -307,7 +307,9 @@ export type RuleTimers = {
   closes: 'clear' | 'autoclear' | 'next' | 'status' | 'expires' | 'manual' | 'none'
 }
 
-const EVENT_ALERT_METRICS = new Set(['trap', 'syslog', 'udt_new_endpoint', 'udt_rogue_endpoint', 'udt_watch_endpoint', 'udt_endpoint_moved'])
+const EVENT_ALERT_METRICS = new Set(['trap', 'syslog', 'udt_new_endpoint', 'udt_rogue_endpoint', 'udt_watch_endpoint', 'udt_endpoint_moved',
+  // Collected Windows events on servers (windows_event_alerts): one row per server, channel and event ID.
+  'host_windows_event'])
 
 export function ruleTimers(r: { metric?: string | null; conditions?: Array<{ metric: string }> | null; service_check_id?: string | null; service_check_group_id?: string | null }): RuleTimers {
   const source = ruleSource(r)

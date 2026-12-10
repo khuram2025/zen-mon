@@ -22,9 +22,10 @@ export const DEFAULT_SILENCE_SECONDS = 180
 export const MIN_SILENCE_SECONDS = 90
 
 /** One line describing when the rule fires, for the rule list and the Review step. */
-export function serverRuleCondition(r: { metric: string; operator?: string | null; threshold?: number | null; target?: string | null; min_duration?: number | null; condition_tree?: ServerTree | null }): string {
+export function serverRuleCondition(r: { metric: string; operator?: string | null; threshold?: number | null; target?: string | null; min_duration?: number | null; condition_tree?: ServerTree | null; event_match?: EventMatch | null }): string {
   if (r.condition_tree && Array.isArray(r.condition_tree.items)) return serverTreeLabel(r.condition_tree)
   const kind = serverMetricKind(r.metric)
+  if (kind === 'winevent') return eventMatchLabel(r.event_match)
   if (kind === 'svc') return serviceRuleLabel(r.target)
   if (kind === 'proc') return `Process ${r.target || '?'} not running`
   if (kind === 'event') return serverMetricLabel(r.metric)
@@ -41,6 +42,73 @@ export function serverRuleCondition(r: { metric: string; operator?: string | nul
   // An unknown (newer) metric shows its value without a unit rather than as a percentage.
   const label = spec ? spec.label.replace(/ \([^)]*\)$/, '') : r.metric
   return `${label} ${op} ${r.threshold ?? 0}${spec?.unit ?? ''}`
+}
+
+/* ── Windows event rules (host_windows_event, migrate-222; server: windows_event_alerts) ──────────── */
+
+/** The most event IDs one rule may match (windows_event_alerts.MAX_EVENT_IDS). */
+export const MAX_EVENT_IDS = 20
+
+/** What a Windows event rule matches, as stored (``alert_rules.event_match``). */
+export type EventMatch = { channel: string; event_ids: number[]; provider?: string; field?: { name: string; value: string } }
+
+/** The editor's fields for it: IDs as typed ("4697, 4698"), provider and field optional. */
+export type EventMatchDraft = { channel: string; event_ids: string; provider: string; field_name: string; field_value: string }
+
+export const EMPTY_EVENT_MATCH: EventMatchDraft = { channel: 'Security', event_ids: '', provider: '', field_name: '', field_value: '' }
+
+/** Channels offered in the editor; any other channel name may be typed. */
+export const COMMON_EVENT_CHANNELS = ['Security', 'System', 'Application', 'Microsoft-Windows-PowerShell/Operational',
+  'Microsoft-Windows-Sysmon/Operational', 'Microsoft-Windows-WindowsUpdateClient/Operational'] as const
+
+/** The IDs typed in the editor ("4697, 4698"), or why they cannot be used. */
+export function parseEventIds(text: string): number[] | string {
+  const ids: number[] = []
+  for (const part of String(text || '').split(/[\s,;]+/)) {
+    if (!part) continue
+    if (!/^\d+$/.test(part)) return `Event ID ${part} is not a number.`
+    const n = Number(part)
+    if (n > 2147483647) return `Event ID ${part} is out of range.`
+    if (!ids.includes(n)) ids.push(n)
+  }
+  if (!ids.length) return 'Name at least one event ID.'
+  if (ids.length > MAX_EVENT_IDS) return `A rule matches at most ${MAX_EVENT_IDS} event IDs: split them over two rules.`
+  return ids.sort((a, b) => a - b)
+}
+
+/** What stops the match from being saved, or null (mirrors windows_event_alerts.validate_match). */
+export function eventMatchProblem(d: EventMatchDraft): string | null {
+  if (!d.channel.trim()) return 'Name the event log channel (for example Security or System).'
+  const ids = parseEventIds(d.event_ids)
+  if (typeof ids === 'string') return ids
+  if (!!d.field_name.trim() !== !!d.field_value.trim()) return 'The event field needs both a name and a value.'
+  return null
+}
+
+/** The stored match for the draft, or null when it cannot be saved yet. */
+export function eventMatchPayload(d: EventMatchDraft): EventMatch | null {
+  const ids = parseEventIds(d.event_ids)
+  if (!d.channel.trim() || typeof ids === 'string') return null
+  const out: EventMatch = { channel: d.channel.trim(), event_ids: ids }
+  if (d.provider.trim()) out.provider = d.provider.trim()
+  if (d.field_name.trim() && d.field_value.trim()) out.field = { name: d.field_name.trim(), value: d.field_value.trim() }
+  return out
+}
+
+/** The editor's fields for a stored match (an empty draft for none). */
+export function eventMatchDraft(m: EventMatch | null | undefined): EventMatchDraft {
+  if (!m || !m.channel) return { ...EMPTY_EVENT_MATCH }
+  return { channel: m.channel, event_ids: (m.event_ids || []).join(', '), provider: m.provider || '',
+    field_name: m.field?.name || '', field_value: m.field?.value || '' }
+}
+
+/** "Security event 1102 from Microsoft-Windows-Eventlog where ServiceName is X" (windows_event_alerts.describe). */
+export function eventMatchLabel(m: EventMatch | null | undefined): string {
+  if (!m || !m.channel || !m.event_ids?.length) return 'Windows event'
+  let words = `${m.channel} event${m.event_ids.length > 1 ? 's' : ''} ${m.event_ids.join(', ')}`
+  if (m.provider) words += ` from ${m.provider}`
+  if (m.field) words += ` where ${m.field.name} is ${m.field.value}`
+  return words
 }
 
 /* ── Combined rules (condition_tree, migrate-211/212; the shared model is conditionTree.ts) ──────────── */
@@ -210,6 +278,8 @@ export type ServerDraft = {
   schedule_days: number[]
   /** A combined rule: two or more conditions joined by AND/OR. null = one condition (`conditions[0]`). */
   condition_tree?: ServerTree | null
+  /** Windows event rules: what the rule matches. */
+  event_match?: EventMatchDraft
 }
 
 /** Defaults when changing what a server rule watches; preserve valid zero values between percent metrics. */
@@ -217,7 +287,9 @@ export function serverWatchChange(s: Pick<ServerDraft, 'conditions' | 'min_durat
   const current = s.conditions[0]
   const previousKind = serverMetricKind(current?.metric)
   const nextKind = serverMetricKind(metric)
-  const resetMode = nextKind === 'event' && previousKind !== 'event' ? 'none' : s.reset_mode
+  // Events have no recovery: restarts close after their auto-clear time, Windows events expire.
+  const eventKind = (k: ServerMetricKind) => k === 'event' || k === 'winevent'
+  const resetMode = eventKind(nextKind) && !eventKind(previousKind) ? 'none' : s.reset_mode
   const next = serverMetric(metric)
   // A limit carries over only between metrics on the same scale (percent to percent).
   const sameScale = previousKind === 'pct' && serverMetric(current?.metric)?.unit === next?.unit
@@ -251,6 +323,10 @@ export function serverDraftProblem(s: ServerDraft): { step: 'trigger' | 'scope';
     return { step: 'trigger', message: 'These services do not fit one rule: split them over two rules.' }
   }
   if (kind === 'proc' && !s.target.trim()) return { step: 'trigger', message: 'Enter the process name.' }
+  if (kind === 'winevent') {
+    const problem = eventMatchProblem(s.event_match || EMPTY_EVENT_MATCH)
+    if (problem) return { step: 'trigger', message: problem }
+  }
   const spec = serverMetric(c.metric)
   if (kind === 'pct' && isServerPercent(c.metric) && !(Number(c.threshold) >= 0 && Number(c.threshold) <= 100)) {
     return { step: 'trigger', message: 'The threshold is a percentage from 0 to 100.' }
@@ -288,8 +364,8 @@ export function serverRulePayload(s: ServerDraft): Record<string, unknown> {
     description: s.description || null,
     enabled: s.enabled,
     metric: c.metric,
-    operator: pct ? c.operator : 'gt',
-    threshold: pct ? Number(c.threshold) : 0,
+    operator: pct ? c.operator : kind === 'winevent' ? 'gte' : 'gt',
+    threshold: pct ? Number(c.threshold) : kind === 'winevent' ? 1 : 0,
     severity: s.severity,
     // flag: heartbeat silence before it fires (0 = the default); auto: a breach hold per service;
     // svc/proc fire on the reported state.
@@ -298,10 +374,13 @@ export function serverRulePayload(s: ServerDraft): Record<string, unknown> {
     // restart/shutdown alert stays open after the last event (auto-clear).
     clear_duration: pct || kind === 'event' || kind === 'auto' ? s.clear_duration : null,
     reset_threshold: pct && c.reset_threshold != null ? Number(c.reset_threshold) : null,
-    recovery_alert: s.reset_mode === 'auto',
+    // A Windows event never recovers: its alert expires after the event-alert window.
+    recovery_alert: kind === 'winevent' ? false : s.reset_mode === 'auto',
     cooldown: s.cooldown,
     notify_channels: s.notify_channels,
     server_id: scope === 'one' && s.server_id && s.server_id !== '__pick__' ? s.server_id : null,
+    // Windows event rules only (the API refuses it on every other metric).
+    event_match: kind === 'winevent' ? eventMatchPayload(s.event_match || EMPTY_EVENT_MATCH) : null,
     // Sent on every save, so an edit that returns to all servers or one server clears them.
     scope_tag: filtered ? String(s.scope_tag || '').trim() || null : null,
     group_id: filtered ? s.group_id || null : null,
@@ -370,5 +449,6 @@ export function serverRuleCopy(r: any): Record<string, unknown> {
     schedule_end: r.schedule_end || '',
     schedule_days: Array.isArray(r.schedule_days) ? r.schedule_days : [],
     condition_tree: r.condition_tree && Array.isArray(r.condition_tree.items) ? r.condition_tree : null,
+    event_match: eventMatchDraft(r.event_match),
   })
 }

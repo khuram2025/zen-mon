@@ -412,8 +412,9 @@ UCS-2 with 70 per message and 67 per part.
 
 ## Event alerts: one row per condition and expiry
 
-SNMP trap, syslog, Device Tracker (new, rogue, watched and moved endpoint) and
-NCM configuration-change alerts record that something *happened*. No evaluator
+SNMP trap, syslog, Device Tracker (new, rogue, watched and moved endpoint),
+Windows event (server rules on collected events, `docs/windows-event-alerts.md`)
+and NCM configuration-change alerts record that something *happened*. No evaluator
 ever sees them recover, so they used to stay open until someone closed them,
 and every repeat added another open row (rogue-endpoint alerts open for 106
 days, four of them for the same endpoint).
@@ -427,6 +428,7 @@ instead of inserting a new one:
 | SNMP trap | rule + device + trap OID (rule + source address + trap OID for an unknown device) |
 | Syslog | rule + device (rule + source address for an unknown device) |
 | Device Tracker event | rule + event kind + endpoint MAC (`udt_dedupe`) |
+| Windows event | rule + server + channel + event ID (`win_event`) |
 
 The row keeps the first event's message and trigger time and records the
 history in metadata: `occurrences`, `last_seen`, `last_message` and the newest
