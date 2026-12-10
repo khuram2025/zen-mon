@@ -82,7 +82,7 @@ export function OverviewTab({
   if (autoStoppedServices) attention.push({ tone: 'warning', icon: Wrench, title: `${autoStoppedServices} automatic service${autoStoppedServices === 1 ? ' is' : 's are'} stopped`, detail: 'Services set to start automatically that are not running', tab: 'services' })
   if (watchedMissing) attention.push({ tone: 'warning', icon: ListTree, title: `${watchedMissing} watched process${watchedMissing === 1 ? ' is' : 'es are'} not running`, tab: 'processes' })
   if (complianceFailures) attention.push({ tone: 'warning', icon: ClipboardCheck, title: `${complianceFailures} compliance finding${complianceFailures === 1 ? '' : 's'}`, detail: 'Missing, outdated or prohibited software', tab: 'compliance' })
-  if (Math.abs(server.agent_clock_skew_s ?? 0) > 120) attention.push({ tone: 'warning', icon: Clock3, title: `Clock is off by ${Math.round(Math.abs(server.agent_clock_skew_s ?? 0) / 60)} min`, detail: 'Fix time synchronisation on the host', tab: 'agent' })
+  if (server.agent_clock_skew_at !== null && Math.abs(server.agent_clock_skew_s ?? 0) > 120) attention.push({ tone: 'warning', icon: Clock3, title: `Clock is off by ${Math.round(Math.abs(server.agent_clock_skew_s ?? 0) / 60)} min`, detail: 'Fix time synchronisation on the host', tab: 'agent' })
   const rank: Record<Tone, number> = { danger: 0, warning: 1, info: 2, default: 3, success: 4, muted: 5 }
   attention.sort((a, b) => rank[a.tone] - rank[b.tone])
 

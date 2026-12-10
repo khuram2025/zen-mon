@@ -15,10 +15,23 @@ import { EmptyState, Panel, Pill, StatTile, type Tone } from '../ui'
 type Group = {
   group_key: string; log_name: string; provider: string; event_id: number; level: string;
   component: string; count: number; first_seen: string; last_seen: string; message: string; message_truncated: boolean
+  /** Largest clock offset (s) of the server when these events arrived (migrate-221). */
+  max_clock_skew_s?: number
 }
 type Occurrence = {
   event_uid: string; timestamp: string; record_id: number; message: string;
   fields: Record<string, string>; message_truncated: boolean
+  /** The server's clock offset (agent minus appliance, s) when the event arrived. */
+  clock_skew_s?: number
+}
+
+/** Event times are the server's own clock and are never corrected; above this offset they are flagged. */
+const EVENT_SKEW_WARN_S = 120
+
+function skewText(s: number): string {
+  const a = Math.abs(s)
+  const amount = a >= 3600 ? `${Math.round(a / 360) / 10} h` : a >= 60 ? `${Math.round(a / 60)} min` : `${a} s`
+  return `${amount} ${s > 0 ? 'ahead' : 'behind'}`
 }
 type GroupsResponse = {
   items: Group[]; has_more: boolean; total_events: number; total_groups: number;
@@ -94,7 +107,9 @@ export function GroupedEventsTab({ server }: { server: ServerItem }) {
           <Tr><Td><div className="font-medium">{group.provider} · {group.event_id}</div><div className="text-xs text-muted">{group.log_name}</div></Td>
             <Td><div className="max-w-sm break-words text-sm">{group.component || 'Component not supplied'}</div><div className="max-w-sm truncate text-xs text-muted" title={group.message}>{group.message || 'Message unavailable; inspect event fields'}</div></Td>
             <Td><Pill tone={tone(group.level)}>{group.level}</Pill></Td><Td className="font-semibold tabular-nums">{group.count.toLocaleString()}</Td>
-            <Td className="whitespace-nowrap text-xs">{time(group.first_seen)}<br />{time(group.last_seen)}</Td>
+            <Td className="whitespace-nowrap text-xs">{time(group.first_seen)}<br />{time(group.last_seen)}
+              {(group.max_clock_skew_s ?? 0) > EVENT_SKEW_WARN_S && <div className="mt-1 flex items-center gap-1 text-warning" title="Some of these events arrived while the server's clock was wrong. Times are shown as the server recorded them; open the group to see each offset."><AlertTriangle className="h-3 w-3" />Server clock was off</div>}
+            </Td>
             <Td><button className="text-sm text-primary" aria-expanded={expanded === group.group_key} onClick={() => setExpanded(expanded === group.group_key ? null : group.group_key)}>{expanded === group.group_key ? 'Hide' : 'View details'}</button></Td></Tr>
           {expanded === group.group_key && <Tr><Td colSpan={6}><Occurrences serverId={server.id} group={group.group_key} from={data.from} to={data.to} /></Td></Tr>}
         </Fragment>)}
@@ -116,7 +131,8 @@ function Occurrences({ serverId, group, from, to }: { serverId: string; group: s
     {result.isLoading && <p>Loading occurrences…</p>}
     {result.isError && <QueryError error={result.error} onRetry={() => result.refetch()} />}
     {result.data?.items.map(event => <div key={event.event_uid} className="rounded-md border border-border bg-surface2/30 p-3">
-      <p className="mb-2 text-xs text-muted">{time(event.timestamp)} · Record {event.record_id}{event.message_truncated ? ' · Message shortened by collection policy' : ''}</p>
+      <p className="mb-2 text-xs text-muted">{time(event.timestamp)} · Record {event.record_id}{event.message_truncated ? ' · Message shortened by collection policy' : ''}
+        {Math.abs(event.clock_skew_s ?? 0) > EVENT_SKEW_WARN_S && <span className="text-warning" title="The time is as the server recorded it; its clock was wrong when the event arrived, so the real time differs by about this much."> · Server clock {skewText(event.clock_skew_s ?? 0)}: time unreliable</span>}</p>
       <p className="whitespace-pre-wrap break-words text-sm">{event.message || 'Provider message unavailable'}</p>
       {Object.keys(event.fields).length > 0 && <details className="mt-2 text-xs"><summary className="cursor-pointer text-primary">Event fields</summary><dl className="mt-2 grid grid-cols-[minmax(100px,auto)_1fr] gap-x-3 gap-y-1">{Object.entries(event.fields).map(([k,v]) => <Fragment key={k}><dt className="text-muted">{k}</dt><dd className="break-all">{v}</dd></Fragment>)}</dl></details>}
     </div>)}

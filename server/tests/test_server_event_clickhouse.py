@@ -23,8 +23,10 @@ def isolated_ch():
     client.command("CREATE DATABASE IF NOT EXISTS zenplus")
     client.close()
     client=clickhouse_connect.get_client(host="127.0.0.1",port=18123,username="default",password="",database="zenplus")
-    sql=(Path(__file__).parents[2]/"scripts/migrate-170-server-event-details-clickhouse.sql").read_text()
-    client.command(sql.strip().rstrip(";"))
+    for name in ("migrate-170-server-event-details-clickhouse.sql", "migrate-221-event-details-clock-skew-clickhouse.sql"):
+        sql=(Path(__file__).parents[2]/"scripts"/name).read_text()
+        sql="\n".join(line for line in sql.splitlines() if not line.lstrip().startswith("--"))
+        client.command(sql.strip().rstrip(";"))
     yield client
     client.command("DROP DATABASE zenplus")
     client.close()
@@ -44,6 +46,21 @@ def test_replay_and_overlapping_policies_do_not_inflate_counts(isolated_ch):
     occurrences=events.query_occurrences(isolated_ch,sid,group,stamp-timedelta(minutes=1),stamp+timedelta(minutes=1),10,0)
     assert len(occurrences["items"])==10 and occurrences["has_more"]
     assert len({e["event_uid"] for e in occurrences["items"]})==10
+    assert all(g["max_clock_skew_s"]==0 for g in data["items"]) and all(e["clock_skew_s"]==0 for e in occurrences["items"])
+
+
+def test_event_times_from_a_wrong_clock_carry_the_offset(isolated_ch):
+    sid,aid=str(uuid4()),str(uuid4())
+    stamp=datetime.now(timezone.utc)-timedelta(hours=3)
+    rows=[{"event_time":stamp,"record_id":1,"event_id":4625,"provider":"Microsoft-Windows-Security-Auditing",
+           "log_name":"Security","level":"audit","message":"failed sign-in","clock_skew_s":-10801}]
+    events.insert_details(isolated_ch,aid,sid,rows)
+    data=events.query_groups(isolated_ch,sid,stamp-timedelta(minutes=1),stamp+timedelta(minutes=1),level=None,channel=None,search="",limit=5,offset=0)
+    assert data["items"][0]["max_clock_skew_s"]==10801
+    occurrences=events.query_occurrences(isolated_ch,sid,data["items"][0]["group_key"],stamp-timedelta(minutes=1),stamp+timedelta(minutes=1),5,0)
+    # The event keeps the server's own time; the offset is recorded beside it.
+    assert occurrences["items"][0]["clock_skew_s"]==-10801
+    assert abs((occurrences["items"][0]["timestamp"].replace(tzinfo=timezone.utc)-stamp).total_seconds())<1
     e=events.normalize(rows[0])
     assert rows_present(isolated_ch,"zenplus.host_event_details",["server_id","event_uid"],[[sid,e["event_uid"]]])
     assert not rows_present(isolated_ch,"zenplus.host_event_details",["server_id","event_uid"],[[sid,e["event_uid"]],[sid,"not-persisted"]])
@@ -64,7 +81,7 @@ def test_fleet_scale_group_query_uses_server_scope(isolated_ch):
     for sid in servers:
         for i in range(100):
             e=events.normalize({"event_time":stamp,"record_id":i+1,"event_id":7031,"provider":"SCM","log_name":"System","level":"error","message":"failed","fields":{"ServiceName":str(i%5)}})
-            row=[sid,agent,stamp,stamp,e["event_uid"],e["group_key"],"System","SCM",7031,i+1,"error",e["component"],"failed","{}",0]
+            row=[sid,agent,stamp,stamp,e["event_uid"],e["group_key"],"System","SCM",7031,i+1,"error",e["component"],"failed","{}",0,0]
             buffer.extend([row,row])
         if len(buffer)>=10000:flush()
     flush()

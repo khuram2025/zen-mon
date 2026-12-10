@@ -28,7 +28,10 @@ assert.deepEqual(r.filters, [
 ])
 assert.match(E.parseEventLogFilters('System').error, /Line 1/)
 assert.match(E.parseEventLogFilters('System: loud').error, /not a level/)
-assert.match(E.parseEventLogFilters('System: error\nsystem: warning').error, /Line 2: system is listed twice/)
+// One condition per line: a channel may be listed again (the appliance merges overlap before sending).
+assert.deepEqual(E.parseEventLogFilters('Application: error\napplication: warning | 825').filters, [
+  { channel: 'Application', levels: ['error'] }, { channel: 'application', levels: ['warning'], ids: [825] },
+])
 assert.match(E.parseEventLogFilters('System:').error, /at least one level/)
 assert.match(E.parseEventLogFilters('System: error | 0').error, /not an event ID/)
 
@@ -38,7 +41,11 @@ assert.deepEqual(E.parseEventLogFilters(text).filters, [{ channel: 'Security', l
 assert.deepEqual(E.parseEventLogFilters(E.DEFAULT_EVENT_LOG_TEXT).filters.map((f) => f.channel), ['System', 'Application'])
 
 assert.equal(E.eventLogSummary({ event_log_filters: [], feature_flags: {} }), 'Default (System, Application)')
-assert.equal(E.eventLogSummary({ event_log_filters: [{ channel: 'Security' }], feature_flags: {} }), 'Security')
+assert.equal(E.eventLogSummary({ event_log_filters: [{ channel: 'Security' }], feature_flags: {} }), 'Security', 'no mode = the filters replace the preset')
+assert.equal(E.eventLogSummary({ event_log_filters: [{ channel: 'Security' }, { channel: 'Security' }], feature_flags: {},
+  cardinality_limits: { event_profile: 2, event_filter_mode: 'add' } }), 'IIS web server + Security')
+assert.equal(E.eventFilterMode({}), 'replace')
+assert.equal(E.eventFilterMode({ event_filter_mode: 'add' }), 'add')
 assert.equal(E.eventLogSummary({ event_log_filters: [], feature_flags: { event_log: false } }), 'Off')
 assert.equal(E.eventLogSummary({ feature_flags: { event_log: false, collect_event_log: true } }), 'Default (System, Application)', 'the agent applies collect_event_log last')
 
@@ -48,6 +55,10 @@ assert(app.includes("import { AgentPoliciesPage } from '@/pages/servers/AgentPol
 const page = fs.readFileSync('src/pages/servers/AgentPoliciesPage.tsx', 'utf8')
 assert(page.includes('feature_flags: { ...s.other_flags, event_log: s.event_log_enabled }'), 'the switch writes the event_log flag and keeps other flags')
 assert(page.includes("event_log_filters: 'filters' in parsedEventLog ? parsedEventLog.filters : []"), 'filters are sent')
+assert(page.includes('event_filter_mode: s.event_filter_mode'), 'the add/replace choice is saved with the limits')
+assert(page.includes("event_filter_mode: 'add'") && page.includes('eventFilterMode(policy.cardinality_limits)'),
+  'new policies add to the preset; an existing policy keeps its stored mode (legacy = replace)')
+assert(page.includes("'/agent-policies/event-log-preview'"), 'the editor shows what agents will collect before saving')
 
 const tab = fs.readFileSync('src/pages/servers/detail/tabs/EventsTab.tsx', 'utf8')
 assert(tab.includes('useTimeRange()') && tab.includes('<TimeRangePicker'), 'the Events tab follows the page time range')
@@ -55,4 +66,4 @@ assert(tab.includes("isCustom ? { from: range.fromISO, to: range.toISO } : { hou
 assert(!tab.includes('Enable the event log collector'), 'no advice to flip a switch that did not exist')
 assert(!tab.includes('EVENT_WINDOWS'), 'no second, tab-only time window')
 
-console.log('Event log policy: channel editor parses and formats filters (blank = defaults), on/off is the event_log flag, list summary; the Events tab follows the page range and explains an empty period.')
+console.log('Event log policy: channel editor parses and formats filters (blank = preset, channels may repeat), add/replace mode, preview, on/off is the event_log flag, list summary; the Events tab follows the page range and explains an empty period.')

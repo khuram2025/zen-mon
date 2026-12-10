@@ -1491,6 +1491,11 @@ async def ingest_host_metric_batch(
         metric_rows, batch.sent_at, agent_id,
     )
 
+    # The offset travels with every event detail (migrate-221): event times stay
+    # the server's own clock, and the Events tab can mark those from a wrong one.
+    for row in by_kind.get("event_detail", []):
+        row["clock_skew_s"] = clock_skew_s
+
     # Keep blocking ClickHouse I/O off the API event loop. A storage/schema
     # failure is retryable and must not be reported as a final per-sample
     # rejection: the Windows agent deliberately acknowledges and removes every
@@ -1536,6 +1541,12 @@ async def ingest_host_metric_batch(
         except Exception as exc:
             logger.exception("Inventory metric upsert failed")
             raise HostMetricStorageError("inventory") from exc
+
+    # Which collectors delivered, and the errors the agent reports for them
+    # (app.services.agent_collection). Before health, which reads it.
+    from app.services import agent_collection
+    await agent_collection.record(
+        db, server_id, agent_collection.observe(by_kind, batch.inventory, batch.health))
 
     # Health is only authoritative when this batch contains an input used by
     # the health calculation.  An agent-health-only batch used to default the

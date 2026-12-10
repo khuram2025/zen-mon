@@ -17,7 +17,7 @@ def test_catalogue_keys_are_unique_and_complete():
     assert len(keys) == len(set(keys))
     for it in rec.CATALOGUE:
         assert it["severity"] in ("warning", "critical") and it["priority"] in ("P2", "P3")
-        assert it["family"] in ("service", "device", "server", "trap", "syslog")
+        assert it["family"] in ("service", "device", "server", "trap", "syslog", "monitoring")
     from app.api.v1.alert_rules import _CONDITION_METRICS
     import re
     from app.services import rule_conditions as rc
@@ -191,3 +191,14 @@ def test_accepting_the_server_depth_recommendations(api):
         "SELECT metric, operator, threshold, min_duration FROM alert_rules")}
     assert rows == {"host_swap_pct": ("gt", 80.0, 900), "host_fs_days_left": ("lt", 7.0, 3600),
                     "host_clock_skew_s": ("gt", 60.0, 600), "host_auto_service_stopped": ("gt", 0.0, 300)}
+
+
+def test_accepting_the_agent_coverage_recommendations(api):
+    for key in ("agent_enrolment_stalled", "agent_collector_failing"):
+        r = api.client.post(f"/api/v1/alert-rules/recommended/{key}/accept", json={})
+        assert r.status_code == 201, r.text
+    rows = api.db.query("SELECT metric, operator, threshold, trigger_on, priority, pack_key FROM alert_rules ORDER BY metric")
+    assert [tuple(r) for r in rows] == [
+        ("agent_collector_failing", ">=", 30, "any", "P3", "default:agent_collector_failing"),
+        ("agent_enrolment_stalled", ">=", 30, "any", "P3", "default:agent_enrolment_stalled"),
+    ]

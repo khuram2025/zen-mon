@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"zenplus-agent/internal/client"
+	"zenplus-agent/internal/selfupdate"
 )
 
 func writeAttempt(t *testing.T, dir string, a updateAttempt) {
@@ -51,12 +53,20 @@ func TestPreviousAttemptOutcomeAfterRestart(t *testing.T) {
 
 func TestRequestRefusesDowngradeAndRespectsCooldown(t *testing.T) {
 	dir := t.TempDir()
-	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
 		http.Error(w, `{"detail":"No full package published"}`, http.StatusNotFound)
 	}))
 	defer server.Close()
+	// Neither the appliance nor the public channel publishes the target. The
+	// real lookup would also ask the public update site; the test must not
+	// depend on that site, so the lookup is replaced and counted.
+	var requests atomic.Int32
+	previous := fetchPublishedVersion
+	fetchPublishedVersion = func(_ context.Context, _ *client.Client, _, flavor, version string) (selfupdate.Manifest, error) {
+		requests.Add(1)
+		return selfupdate.Manifest{}, fmt.Errorf("%w (%s %s): No full package published", selfupdate.ErrVersionUnavailable, flavor, version)
+	}
+	t.Cleanup(func() { fetchPublishedVersion = previous })
 	api, err := client.New(server.URL, "", true, "agent", "key")
 	if err != nil {
 		t.Fatal(err)

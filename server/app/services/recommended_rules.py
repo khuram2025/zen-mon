@@ -26,7 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 PACK_PREFIX = "default:"
 
 # Ordered as the page shows them. ``family`` decides which create path is used:
-# server metrics go through the host rule API, everything else the rule API.
+# server metrics go through the host rule API, everything else (device, service,
+# trap, syslog, monitoring gaps) the rule API.
 CATALOGUE: list[dict[str, Any]] = [
     {"key": "service_down", "family": "service", "name": "Service check down",
      "description": "Any service check confirmed down for 2 minutes (after its own retries). "
@@ -130,6 +131,19 @@ CATALOGUE: list[dict[str, Any]] = [
      "metric": "syslog", "operator": "<=", "threshold": 2, "trigger_on": "any",
      "min_duration": 0, "clear_duration": None, "severity": "critical", "priority": "P2",
      "recovery_alert": False, "cooldown": 900},
+    # Agent coverage (NemesIIS response plan, Phase 0; app.services.agent_collection).
+    {"key": "agent_enrolment_stalled", "family": "monitoring", "name": "Agent enrolment stalled",
+     "description": "An authorized agent has not finished enrolling 30 minutes after its last enrolment step. "
+                    "Agents awaiting authorization are not included.",
+     "metric": "agent_enrolment_stalled", "operator": ">=", "threshold": 30, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": True, "cooldown": 0},
+    {"key": "agent_collector_failing", "family": "monitoring", "name": "Agent collection failing",
+     "description": "One part of an online agent's collection (performance metrics, processes, services, "
+                    "Windows events or inventory) has reported an error or delivered nothing for 30 minutes.",
+     "metric": "agent_collector_failing", "operator": ">=", "threshold": 30, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": True, "cooldown": 0},
     # Combined rules (multi-condition rules phase 3): one alert naming both readings.
     {"key": "server_under_pressure", "family": "server", "name": "Server under pressure",
      "description": "CPU and memory both above 90% for 5 minutes on a server: one alert naming both readings.",

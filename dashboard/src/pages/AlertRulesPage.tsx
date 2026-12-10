@@ -28,6 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import {
   RULE_SOURCES, closesText, metricSpec, routingNote, ruleSource, templateIndex, timersText, triggerSummary,
   type RouteSourceLike, type RuleSource,
+  AGENT_GAP_METRICS,
 } from '@/components/forms/alertRuleCatalog'
 import { eventExpiryFromApi, expiryWindowLabel } from '@/features/escalation/eventExpiry'
 import { RecommendedRulesPanel } from '@/pages/alertRules/RecommendedRulesPanel'
@@ -66,7 +67,7 @@ function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<st
     return 'All sources'
   }
   if (family === 'netpath') return r.target ? `Probe ${r.target}` : 'All probes'
-  if (r.metric === 'agent_no_metrics') {
+  if (AGENT_GAP_METRICS.has(String(r.metric || ''))) {
     const group = r.group_id ? groupNames.get(r.group_id) || 'a group' : ''
     return group ? `Servers in ${group}` : r.scope_tag ? `Servers with tag ${r.scope_tag}` : 'All agent servers'
   }
@@ -208,7 +209,7 @@ export function AlertRulesPage() {
     [deviceList],
   )
   // Names for the agent metric gap rules scoped to a group.
-  const hasGapGroup = (rules || []).some((r) => r.metric === 'agent_no_metrics' && r.group_id)
+  const hasGapGroup = (rules || []).some((r) => AGENT_GAP_METRICS.has(String(r.metric || '')) && r.group_id)
   const { data: gapGroups } = useQuery({ queryKey: ['groups-tree'], queryFn: groupsApi.list, enabled: hasGapGroup && !hasGroupScoped, retry: false, staleTime: 60_000 })
   const allGroupNames = useMemo(() => new Map<string, string>([...(gapGroups || []).map((g) => [g.id, g.name] as [string, string]), ...groupNames]), [gapGroups, groupNames])
   // Channel names for the Notifies column.

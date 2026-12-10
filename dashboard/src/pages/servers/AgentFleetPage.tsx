@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, Ban, Bot, CheckCircle2, ChevronLeft, ChevronRight, Clock, CloudOff, CopyPlus,
   FileDown, HardDrive, Inbox, KeyRound, Plus, RefreshCw, Search, ShieldAlert, ShieldOff, Trash2,
-  UserCheck, Wifi, WifiOff, X,
+  ArrowUpCircle, Hourglass, Radar, UserCheck, Wifi, WifiOff, X,
 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiErrorMessage, formatBytes, relativeTime } from '@/lib/utils'
@@ -30,7 +30,7 @@ import { toast } from '@/components/ui/Toast'
 import { AgentStatusBadge, AuthorizationBadge, KpiTile, TagList } from '@/components/servers/shared'
 import { DownloadAgentDialog } from '@/components/servers/DownloadAgentDialog'
 import { LicenseCapacityNotice } from '@/components/license/LicenseCapacityNotice'
-import type { AgentItem, AgentPolicy, MonitoringProfile, UpdateRing } from '@/types/servers'
+import type { AgentCollector, AgentItem, AgentPolicy, MonitoringProfile, UpdateRing } from '@/types/servers'
 
 interface AgentFleetSummary {
   online: number
@@ -39,6 +39,13 @@ interface AgentFleetSummary {
   disabled: number
   pending_authorization: number
   registration_conflicts: number
+  /** Authorized agents still Enrolling past the limit (app.services.agent_collection). */
+  enrolment_stalled?: number
+  /** Agents older than the newest stable package of their platform. */
+  outdated?: number
+  /** Agents whose server has a collector reporting an error or delivering nothing. */
+  collection_problems?: number
+  latest_versions?: Record<string, string>
   total: number
   queue_depth: number
   spool_bytes: number
@@ -102,7 +109,50 @@ const STATUS_FILTERS = [
   { value: 'offline', label: 'Offline' },
   { value: 'disabled', label: 'Disabled' },
   { value: 'error', label: 'Error' },
+  { value: 'enrolling', label: 'Enrolling' },
+  { value: 'stalled', label: 'Enrolment stalled' },
 ]
+
+const COVERAGE_FILTERS = [
+  { value: 'all', label: 'All coverage' },
+  { value: 'collection', label: 'Collection problems' },
+  { value: 'outdated', label: 'Outdated agents' },
+]
+
+/** Collectors that need attention, one line each, for a tooltip. */
+function collectorProblems(collectors?: AgentCollector[]): string[] {
+  return (collectors || [])
+    .filter((c) => c.state === 'error' || c.state === 'late')
+    .map((c) => c.state === 'error'
+      ? `${c.label}: ${c.error || 'collection error'}`
+      : `${c.label}: no data since ${c.last_received_at ? relativeTime(c.last_received_at) : 'a while'}`)
+}
+
+/** A clickable count tile (warning tone when above zero). */
+function CoverageTile({ icon: Icon, label, value, sub, active, onClick }: {
+  icon: React.ComponentType<{ className?: string }>
+  label: string
+  value: number
+  sub: string
+  active: boolean
+  onClick: () => void
+}) {
+  if (value <= 0) return <KpiTile icon={Icon} label={label} value={0} sub={sub} />
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-lg border p-3 text-left transition-colors ${active ? 'border-warning bg-warning/15' : 'border-warning/40 bg-warning/10 hover:bg-warning/15'}`}
+    >
+      <div className="flex items-center gap-2 text-xs font-medium text-warning">
+        <Icon className="h-3.5 w-3.5" /> {label}
+      </div>
+      <div className="mt-1 text-xl font-semibold text-warning">{value}</div>
+      <div className="text-xs text-warning/80">{sub}</div>
+    </button>
+  )
+}
 
 const AUTHORIZATION_FILTERS = [
   { value: 'all', label: 'All authorization' },
@@ -155,6 +205,7 @@ export function AgentFleetPage() {
   const [platform, setPlatform] = useState('all')
   const [ring, setRing] = useState('all')
   const [authFilter, setAuthFilter] = useState('all')
+  const [coverage, setCoverage] = useState('all')
   const [page, setPage] = useState(1)
   const [deployOpen, setDeployOpen] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -218,7 +269,7 @@ export function AgentFleetPage() {
   }, [conflictTarget])
 
   const { data, isLoading, isError, error } = useQuery<AgentFleetResponse>({
-    queryKey: ['agent-fleet', q, status, platform, ring, authFilter, page, sort, order],
+    queryKey: ['agent-fleet', q, status, platform, ring, authFilter, coverage, page, sort, order],
     queryFn: async () =>
       (await api.get('/agent-fleet', {
         params: {
@@ -226,6 +277,8 @@ export function AgentFleetPage() {
           platform: platform === 'all' ? '' : platform,
           update_ring: ring === 'all' ? '' : ring,
           authorization: authFilter === 'all' ? '' : authFilter,
+          version: coverage === 'outdated' ? 'outdated' : '',
+          collection: coverage === 'collection' ? 'problem' : '',
           q,
           sort,
           order,
@@ -243,11 +296,11 @@ export function AgentFleetPage() {
     queryFn: async () => (await api.get('/agent-policies')).data.items,
   })
 
-  const items = useStableListRows(data?.items || [], row => row.id, selected.size > 0, JSON.stringify([q, status, platform, ring, authFilter, page, sort, order]))
+  const items = useStableListRows(data?.items || [], row => row.id, selected.size > 0, JSON.stringify([q, status, platform, ring, authFilter, coverage, page, sort, order]))
   const total = data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const hasFilters = q !== '' || status !== 'all' || platform !== 'all'
-    || ring !== 'all' || authFilter !== 'all'
+    || ring !== 'all' || authFilter !== 'all' || coverage !== 'all'
 
   // Fleet-wide KPIs from the backend summary — never from the visible page,
   // which is filtered and capped at PAGE_SIZE.
@@ -259,6 +312,9 @@ export function AgentFleetPage() {
   const queueBacklog = summary?.queue_depth ?? 0
   const spoolTotal = summary?.spool_bytes ?? 0
   const fleetTotal = summary?.total ?? total
+  const stalled = summary?.enrolment_stalled ?? 0
+  const outdated = summary?.outdated ?? 0
+  const collectionProblems = summary?.collection_problems ?? 0
 
   // ---- selection ----
   const toggleOne = (id: string) => setSelected((s) => {
@@ -512,6 +568,22 @@ export function AgentFleetPage() {
         <KpiTile icon={HardDrive} label="Spool size" value={formatBytes(spoolTotal)} sub="buffered on disk" />
       </div>
 
+      {/* Coverage: what the fleet is not collecting (NemesIIS plan, Phase 0). */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <CoverageTile icon={Hourglass} label="Enrolment stalled" value={stalled}
+          sub="authorized, still enrolling" active={status === 'stalled'}
+          onClick={() => { setStatus(status === 'stalled' ? 'all' : 'stalled'); setPage(1) }} />
+        <CoverageTile icon={Radar} label="Collection problems" value={collectionProblems}
+          sub="a collector failing or silent" active={coverage === 'collection'}
+          onClick={() => { setCoverage(coverage === 'collection' ? 'all' : 'collection'); setPage(1) }} />
+        <CoverageTile icon={ArrowUpCircle} label="Outdated agents" value={outdated}
+          sub={summary?.latest_versions && Object.keys(summary.latest_versions).length
+            ? `newest ${Object.entries(summary.latest_versions).map(([pl, v]) => `${pl} ${v}`).join(', ')}`
+            : 'older than the newest package'}
+          active={coverage === 'outdated'}
+          onClick={() => { setCoverage(coverage === 'outdated' ? 'all' : 'outdated'); setPage(1) }} />
+      </div>
+
       <Card>
         <CardContent className="space-y-3 pt-4">
           {/* filter bar */}
@@ -548,6 +620,12 @@ export function AgentFleetPage() {
               <SelectTrigger className="w-[190px]"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {AUTHORIZATION_FILTERS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Select value={coverage} onValueChange={(v) => { setCoverage(v); setPage(1) }}>
+              <SelectTrigger className="w-[180px]" aria-label="Coverage"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {COVERAGE_FILTERS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
@@ -721,6 +799,11 @@ export function AgentFleetPage() {
                           </span>
                         )}
                         <AgentUpdateBadge status={agent.update_status} version={agent.version} />
+                        {agent.version_state === 'outdated' && (
+                          <Badge variant="warning" className="ml-1" title={`The newest ${agent.platform} agent is ${agent.latest_version}. Older agents lack newer collection features.`}>
+                            Outdated
+                          </Badge>
+                        )}
                       </Td>
                       <Td>
                         <div className="flex items-center gap-1.5">
@@ -730,7 +813,17 @@ export function AgentFleetPage() {
                               <AlertTriangle className="h-3.5 w-3.5 text-warning" />
                             </span>
                           )}
-                          {Math.abs(agent.clock_skew_s || 0) > CLOCK_SKEW_WARN_S && (
+                          {agent.enrolment_stalled && (
+                            <Badge variant="warning" title={`Authorized but still enrolling${agent.enrolling_since ? ` since ${relativeTime(agent.enrolling_since)}` : ''}. Check that the agent can reach the appliance, and its log.`}>
+                              <Hourglass className="h-3 w-3" /> Stalled
+                            </Badge>
+                          )}
+                          {collectorProblems(agent.collectors).length > 0 && (
+                            <span title={`Collection problems:\n${collectorProblems(agent.collectors).join('\n')}`} aria-label="Collection problems">
+                              <Radar className="h-3.5 w-3.5 text-warning" />
+                            </span>
+                          )}
+                          {agent.clock_skew_at !== null && Math.abs(agent.clock_skew_s || 0) > CLOCK_SKEW_WARN_S && (
                             <span title={`Host clock is off by ${Math.round(Math.abs(agent.clock_skew_s) / 60)} min — metric timestamps are being corrected at ingest. Fix the host's clock/NTP.`}>
                               <Clock className="h-3.5 w-3.5 text-warning" />
                             </span>

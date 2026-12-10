@@ -27,7 +27,7 @@ export const RULE_SOURCES: ReadonlyArray<{ value: RuleSource; label: string; hin
   { value: 'device', label: 'Device / SNMP', hint: 'Reachability, latency, SNMP and template metrics, interfaces, F5 certificates' },
   { value: 'server', label: 'Server', hint: 'Agent CPU, memory, filesystems, services, processes, restarts' },
   { value: 'service', label: 'Service Check', hint: 'Service check status, certificate expiry, response time' },
-  { value: 'gap', label: 'Monitoring gap', hint: 'SNMP polls unanswered, agent sending no metrics' },
+  { value: 'gap', label: 'Monitoring gap', hint: 'SNMP polls unanswered, agent sending no metrics, enrolment stalled, collection failing' },
   { value: 'virtualization', label: 'Virtualisation', hint: 'ESXi hosts, datastores, vCenter and Prism alarms' },
   { value: 'udt', label: 'Device Tracker', hint: 'New, rogue, watched and moved endpoints, switch port usage' },
   { value: 'netpath', label: 'NetPath', hint: 'Path latency, loss, hops, route changes, unreachable targets' },
@@ -43,7 +43,9 @@ export const SOURCE_LABEL: Record<RuleSource, string> = Object.fromEntries(
 
 const SERVICE_METRICS = new Set(['service_tls_days', 'service_response_ms'])
 const VIRT_METRICS = new Set(['vm_host_disconnected', 'vm_datastore_pct', 'vm_alarm'])
-const GAP_METRICS = new Set(['snmp_unreachable', 'agent_no_metrics'])
+/** Agent monitoring gaps, scoped like agent servers (all, a group, a tag). */
+export const AGENT_GAP_METRICS = new Set(['agent_no_metrics', 'agent_enrolment_stalled', 'agent_collector_failing'])
+const GAP_METRICS = new Set(['snmp_unreachable', ...AGENT_GAP_METRICS])
 
 /** The family a stored rule belongs to (the wizard source it opens on; the rule list's filter). */
 export function ruleSource(r: { metric?: string | null; service_check_id?: string | null; service_check_group_id?: string | null; subject_type?: string | null }): RuleSource {
@@ -201,6 +203,12 @@ export const METRICS: ReadonlyArray<MetricSpec> = [
   { key: 'agent_no_metrics', label: 'Agent sends no metrics (minutes)', short: 'Agent sends no metrics', source: 'gap', kind: 'level', unit: ' min',
     operators: ['>', '>='], min: 1, max: 10080, single: true, clearLevel: false, defaults: { operator: '>=', threshold: 15 },
     hint: 'Minutes since the agent’s last host metric batch while it still sends heartbeats. A silent agent is the availability rules’ business.' },
+  { key: 'agent_enrolment_stalled', label: 'Agent enrolment stalled (minutes)', short: 'Agent enrolment stalled', source: 'gap', kind: 'level', unit: ' min',
+    operators: ['>', '>='], min: 1, max: 10080, single: true, clearLevel: false, defaults: { operator: '>=', threshold: 30 },
+    hint: 'Minutes an authorized agent has stayed Enrolling since its last enrolment step. Agents awaiting authorization wait for an administrator and are not included.' },
+  { key: 'agent_collector_failing', label: 'Agent collection failing (minutes)', short: 'Agent collection failing', source: 'gap', kind: 'level', unit: ' min',
+    operators: ['>', '>='], min: 1, max: 10080, single: true, clearLevel: false, defaults: { operator: '>=', threshold: 30 },
+    hint: 'Minutes one collector (performance metrics, processes, services, Windows events, inventory) has reported an error, or delivered nothing past its usual interval, while the agent is online. One alert per server and collector; collectors turned off in the policy are not judged.' },
   // Virtualisation.
   { key: 'vm_host_disconnected', label: 'ESXi host disconnected', short: 'Host disconnected', source: 'virtualization', kind: 'flag',
     fixed: { operator: '==', threshold: 1 },
@@ -451,7 +459,7 @@ export function scopeKeysFor(metric: string): ScopeKey[] {
   const source = ruleSource({ metric })
   if (source === 'appliance') return metricSpec(metric)?.target ? ['target'] : []
   if (source === 'virtualization') return ['target', 'device_id', 'scope_tag']
-  if (metric === 'agent_no_metrics') return ['group_id', 'scope_tag']
+  if (AGENT_GAP_METRICS.has(metric)) return ['group_id', 'scope_tag']
   if (metric === 'snmp_unreachable' || metric === 'f5_cert_days') return ['device_id', 'group_id', 'device_type', 'location', 'scope_tag']
   if (SERVICE_METRICS.has(metric)) return ['service_check_id', 'service_check_group_id', 'device_id', 'scope_tag']
   if (source === 'udt') return ['device_id', 'group_id', 'device_type', 'location']
@@ -793,7 +801,7 @@ export function stateRuleSummary(conds: Cond[], idx?: TemplateIndex): string | n
 
 export type DefaultRecommendation = {
   key: string
-  family: 'device' | 'service' | 'server' | 'trap' | 'syslog'
+  family: 'device' | 'service' | 'server' | 'trap' | 'syslog' | 'monitoring'
   name: string
   description: string
   metric: string

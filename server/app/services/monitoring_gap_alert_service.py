@@ -19,6 +19,20 @@ at a time (``alert_worker_lock``):
     ``METRIC_FRESH_S``. A silent heartbeat is the availability rules'
     business (no reading); an agent that never delivered host metrics (an
     APM-only install) has no reading either.
+``agent_enrolment_stalled``
+    Minutes an authorized, unrevoked agent has stayed ``enrolling`` since its
+    last enrolment step (``agents.enrolling_since``, migrate-220); 0 once it
+    left enrolment. An agent awaiting authorization has no reading (it waits
+    for an administrator, not for itself); nor has a revoked or disabled one.
+    One incident per agent (``gap:agent:<id>``): an agent may have no server yet.
+``agent_collector_failing``
+    Minutes one collector of an agent server (performance metrics, processes,
+    services, Windows events, inventory; app.services.agent_collection) has
+    reported an error, or has delivered nothing past its horizon, while the
+    heartbeat is current; 0 while it delivers. A collector turned off in the
+    policy, or that never delivered, has no reading; nor has a server whose
+    heartbeat is silent. One incident per server and collector
+    (``gap:server:<id>:collector:<name>``).
 
 A rule takes one condition ``<metric> > N`` or ``>= N`` (N in minutes, the
 gap that pages). Lifecycle, as for the other metric alerts in AGENTS.md: one
@@ -54,9 +68,13 @@ logger = logging.getLogger("zenplus.monitoring_gap_alerts")
 
 SNMP_UNREACHABLE = "snmp_unreachable"
 AGENT_NO_METRICS = "agent_no_metrics"
-METRICS = frozenset({SNMP_UNREACHABLE, AGENT_NO_METRICS})
+AGENT_ENROLMENT_STALLED = "agent_enrolment_stalled"
+AGENT_COLLECTOR_FAILING = "agent_collector_failing"
+METRICS = frozenset({SNMP_UNREACHABLE, AGENT_NO_METRICS, AGENT_ENROLMENT_STALLED, AGENT_COLLECTOR_FAILING})
 DEVICE_METRICS = frozenset({SNMP_UNREACHABLE})
-SERVER_METRICS = frozenset({AGENT_NO_METRICS})
+SERVER_METRICS = frozenset({AGENT_NO_METRICS, AGENT_ENROLMENT_STALLED, AGENT_COLLECTOR_FAILING})
+NOUNS = {SNMP_UNREACHABLE: "SNMP polling gap", AGENT_NO_METRICS: "Agent metrics gap",
+         AGENT_ENROLMENT_STALLED: "Agent enrolment stalled", AGENT_COLLECTOR_FAILING: "Agent collection failing"}
 
 EVAL_INTERVAL_S = 60
 DEFAULT_CLEAR_S = 300
@@ -169,6 +187,32 @@ def agent_reading(heartbeat_at, last_metric_at, now: datetime) -> Optional[float
     return age / 60.0
 
 
+def enrolment_reading(agent: dict, now: datetime) -> Optional[float]:
+    """Minutes an authorized agent has stayed enrolling (0 = enrolled), or None."""
+    if agent.get("revoked_at") is not None or agent.get("status") == "disabled":
+        return None
+    if agent.get("authorized_at") is None and not agent.get("api_key_hash"):
+        return None
+    if agent.get("status") != "enrolling":
+        return 0.0
+    since = _aware(agent.get("enrolling_since"))
+    if since is None:
+        return None
+    return max(0.0, (now - since).total_seconds() / 60.0)
+
+
+def collector_reading(entry: dict, heartbeat_at, now: datetime) -> Optional[float]:
+    """Minutes one collector has failed (0 = delivering), or None."""
+    from app.services import agent_collection
+    from app.services.server_availability import DOWN_AFTER_S
+    hb = _aware(heartbeat_at)
+    if hb is None or (now - hb).total_seconds() >= DOWN_AFTER_S:
+        return None
+    if entry.get("state") in ("off", "none"):
+        return None
+    return agent_collection.minutes_failing(entry, now)
+
+
 def gap_text(minutes: float) -> str:
     """"15 minutes", "1 minute", "3 hours", "2 days"."""
     m = int(max(0, minutes))
@@ -198,6 +242,20 @@ def sentence(metric: str, r: Reading, *, recovery: bool = False) -> str:
             return f"SNMP polling of {r.asset} is answered again"
         return (f"SNMP polling of {r.asset} has failed for {gap_text(r.value or 0)} while the "
                 f"device answers ping: check the SNMP credentials or ACL")
+    if metric == AGENT_ENROLMENT_STALLED:
+        if recovery:
+            return f"The agent on {r.asset} finished enrolling"
+        return (f"The agent on {r.asset} has been enrolling for {gap_text(r.value or 0)} after it was "
+                f"authorized: check that it can reach the appliance and the agent's log")
+    if metric == AGENT_COLLECTOR_FAILING:
+        label = r.context.get("collector_label") or "A collector"
+        if recovery:
+            return f"{label} on {r.asset} is delivering again"
+        if r.context.get("collector_error"):
+            return (f"{label} on {r.asset} has failed for {gap_text(r.value or 0)} while the agent is "
+                    f"online: {str(r.context['collector_error']).rstrip('. ')}")
+        return (f"{label} on {r.asset} has delivered nothing for {gap_text(r.value or 0)} while the "
+                f"agent is online: check the agent's policy and log")
     if recovery:
         return f"The agent on {r.asset} is sending metrics again"
     return (f"The agent on {r.asset} has sent no metrics for {gap_text(r.value or 0)} although it "
@@ -247,6 +305,33 @@ async def load_agent_servers(db: AsyncSession) -> dict[str, dict]:
                     "heartbeat_at": sig.heartbeat_at, "last_metric_at": last_metric,
                     "ping": sig.ping, "maintenance": sig.maintenance,
                     "groups": (groups.get(sid, set()) if groups is not None else None)}
+    return out
+
+
+_AGENTS_SQL = """
+SELECT a.id::text, a.server_id::text, COALESCE(s.display_name, s.hostname, a.hostname),
+       host(COALESCE(s.primary_ip, a.last_ip)), a.status, a.authorized_at, a.revoked_at,
+       a.api_key_hash IS NOT NULL, a.enrolling_since, a.tags, s.tags
+FROM agents a LEFT JOIN servers s ON s.id = a.server_id
+WHERE a.revoked_at IS NULL AND a.status <> 'disabled'
+"""
+
+
+async def load_enrolling_agents(db: AsyncSession) -> dict[str, dict]:
+    """Authorized agents with their enrolment state (key ``agent id``)."""
+    from app.services.tag_service import tag_set
+    rows = (await db.execute(text(_AGENTS_SQL))).all()
+    groups = None
+    if any(r[1] for r in rows):
+        from app.services.device_groups import membership
+        groups = await membership.load(db, "server")
+    out = {}
+    for aid, sid, name, ip, status, authorized_at, revoked_at, has_key, since, atags, stags in rows:
+        out[aid] = {"server_id": sid, "hostname": name or "agent", "ip": ip or "", "status": status,
+                    "authorized_at": authorized_at, "revoked_at": revoked_at,
+                    "api_key_hash": has_key, "enrolling_since": since,
+                    "tags": tag_set(stags) | tag_set(atags),
+                    "groups": (groups.get(sid, set()) if groups is not None and sid else set())}
     return out
 
 
@@ -374,7 +459,7 @@ async def _notify(db: AsyncSession, rule, metric: str, r: Reading, condition: di
     dur_sentence = f" Active for {duration}." if duration else ""
     incident = ap.incident_context(alert_id=alert_id, first_seen=first_seen, now=now,
                                    lifecycle="recovered" if recovery else "new")
-    noun = "SNMP polling gap" if metric == SNMP_UNREACHABLE else "Agent metrics gap"
+    noun = NOUNS.get(metric, "Monitoring gap")
     reading = "answered" if recovery and metric == SNMP_UNREACHABLE else (
         "reporting" if recovery else gap_text(r.value or 0))
     limit = gap_text(condition["threshold"])
@@ -403,6 +488,10 @@ async def _notify(db: AsyncSession, rule, metric: str, r: Reading, condition: di
     details = [("Alert rule", rule.name), ("Asset", r.asset)]
     if r.context.get("last_error") and not recovery:
         details.append(("Last SNMP error", r.context["last_error"]))
+    if r.context.get("collector_label"):
+        details.append(("Collector", r.context["collector_label"]))
+    if r.context.get("collector_error") and not recovery:
+        details.append(("Agent error", r.context["collector_error"]))
     details += [("Pages after", limit), ("Active for", duration or None)]
     sent = await dispatch_to_channels(db, rule.notify_channels or [], {
         "subject": subject, "body": body, "message": sms,
@@ -496,7 +585,8 @@ SELECT id, name, metric, operator, threshold, conditions, severity, min_duration
        profile_id, recovery_alert, email_subject, email_body, sms_template, recovery_email_subject,
        recovery_email_body, recovery_sms_template, schedule_start, schedule_end, schedule_days, {prio}
 FROM alert_rules
-WHERE enabled = true AND metric IN ('snmp_unreachable', 'agent_no_metrics')
+WHERE enabled = true AND metric IN ('snmp_unreachable', 'agent_no_metrics', 'agent_enrolment_stalled',
+                                     'agent_collector_failing')
 """
 
 
@@ -506,7 +596,7 @@ async def load_rules(db: AsyncSession) -> list:
 
 
 async def evaluate_monitoring_gap_rules(db: AsyncSession, *, now: Optional[datetime] = None) -> dict[str, int]:
-    """One pass over every enabled snmp_unreachable / agent_no_metrics rule."""
+    """One pass over every enabled monitoring gap rule (METRICS)."""
     now = now or datetime.now(timezone.utc)
     counts = {"rules": 0, "raised": 0, "resolved": 0}
     rules = await load_rules(db)
@@ -529,8 +619,20 @@ async def evaluate_monitoring_gap_rules(db: AsyncSession, *, now: Optional[datet
             devices = {}
         from app.services.device_templates import family as tfamily
         family = await tfamily.load(db)
-    if AGENT_NO_METRICS in metrics:
+    if metrics & SERVER_METRICS:
         servers = await load_agent_servers(db)
+    agents: dict[str, dict] = {}
+    if AGENT_ENROLMENT_STALLED in metrics:
+        try:
+            async with db.begin_nested():
+                agents = await load_enrolling_agents(db)
+        except Exception:
+            logger.warning("Agent enrolment state unavailable (migrate-220 not applied?); "
+                           "agent_enrolment_stalled rules wait", exc_info=True)
+    collectors: dict[str, list[dict]] = {}
+    if AGENT_COLLECTOR_FAILING in metrics and servers:
+        from app.services import agent_collection
+        collectors = await agent_collection.assess_servers(db, list(servers), now=now)
     from app.api.v1.alert_engine import _device_in_maintenance
     maintenance: dict[str, bool] = {}
 
@@ -556,6 +658,19 @@ async def evaluate_monitoring_gap_rules(db: AsyncSession, *, now: Optional[datet
                     hostname=dev["hostname"], ip=dev["ip"], device_id=did,
                     context={"last_error": dev["last_error"][:200] or None,
                              "consecutive_failures": dev["consecutive_failures"]}))
+        elif metric == AGENT_ENROLMENT_STALLED:
+            for aid, agent in agents.items():
+                sid = agent["server_id"]
+                if sid and servers.get(sid, {}).get("maintenance"):
+                    continue
+                if not server_rule_covers(rule, sid or "", agent):
+                    continue
+                if sid and excluded is not None and excluded.server(rule.id, sid):
+                    continue
+                readings.append(Reading(
+                    key=f"gap:agent:{aid}", value=enrolment_reading(agent, now),
+                    asset=server_asset(agent), hostname=agent["hostname"], ip=agent["ip"],
+                    server_id=sid, context={"agent_id": aid}))
         else:
             for sid, srv in servers.items():
                 if srv.get("ping") == "maintenance" or srv.get("maintenance") \
@@ -563,9 +678,18 @@ async def evaluate_monitoring_gap_rules(db: AsyncSession, *, now: Optional[datet
                     continue
                 if excluded is not None and excluded.server(rule.id, sid):
                     continue
-                readings.append(Reading(
-                    key=f"gap:server:{sid}", value=agent_reading(srv["heartbeat_at"], srv["last_metric_at"], now),
-                    asset=server_asset(srv), hostname=srv["hostname"], ip=srv["ip"], server_id=sid))
+                if metric == AGENT_NO_METRICS:
+                    readings.append(Reading(
+                        key=f"gap:server:{sid}", value=agent_reading(srv["heartbeat_at"], srv["last_metric_at"], now),
+                        asset=server_asset(srv), hostname=srv["hostname"], ip=srv["ip"], server_id=sid))
+                    continue
+                for entry in collectors.get(sid, []):
+                    readings.append(Reading(
+                        key=f"gap:server:{sid}:collector:{entry['collector']}",
+                        value=collector_reading(entry, srv["heartbeat_at"], now),
+                        asset=server_asset(srv), hostname=srv["hostname"], ip=srv["ip"], server_id=sid,
+                        context={"collector": entry["collector"], "collector_label": entry["label"],
+                                 "collector_error": (entry.get("error") or "")[:300] or None}))
         for r in readings:
             try:
                 await apply_reading(db, rule, metric, r, condition, now, counts)

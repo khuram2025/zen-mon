@@ -16,7 +16,7 @@ LEVELS = {"critical", "error", "warning", "information", "verbose", "audit"}
 CHANNEL_NAMES = {c.casefold():c for c in ("System", "Application", "Security", "Directory Service", "DNS Server", "DFS Replication")}
 EVENT_COLUMNS = ["server_id", "agent_id", "timestamp", "received_at", "event_uid", "group_key",
                  "log_name", "provider", "event_id", "record_id", "level", "component", "message",
-                 "fields", "message_truncated"]
+                 "fields", "message_truncated", "clock_skew_s"]
 
 
 def utc(value):
@@ -59,14 +59,27 @@ def normalize(row: dict) -> dict:
             "message_truncated": bool(row.get("message_truncated")) or len(str(row.get("message") or "")) > 8192}
 
 
+def _skew(value) -> int:
+    """The agent's clock offset carried by the batch (agent minus appliance, s), clamped to Int32."""
+    try:
+        return max(-2_147_483_648, min(2_147_483_647, int(value or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def insert_details(client, agent_id: str, server_id: str, rows: list[dict]) -> int:
     if len(rows) > 1000:
         raise ValueError("at most 1000 event details per envelope")
     received = datetime.now(timezone.utc)
-    events = {e["event_uid"]: e for e in (normalize(r) for r in rows)}
+    events = {}
+    for r in rows:
+        e = normalize(r)
+        e["clock_skew_s"] = _skew(r.get("clock_skew_s"))
+        events[e["event_uid"]] = e
     data = [[server_id, agent_id, e["timestamp"], received, e["event_uid"], e["group_key"],
              e["log_name"], e["provider"], e["event_id"], e["record_id"], e["level"], e["component"],
-             e["message"], json.dumps(e["fields"], ensure_ascii=False), int(e["message_truncated"])] for e in events.values()]
+             e["message"], json.dumps(e["fields"], ensure_ascii=False), int(e["message_truncated"]),
+             e["clock_skew_s"]] for e in events.values()]
     if data:
         client.insert("host_event_details", data, column_names=EVENT_COLUMNS)
     return len(rows)
@@ -271,7 +284,8 @@ def query_groups(client, sid: str, start: datetime, end: datetime, *, level: str
         params["search"] = search
     predicate = " AND ".join(where)
     rows = client.query(f"""SELECT group_key,log_name,provider,event_id,level,component,count(),
-        min(timestamp),max(timestamp),argMax(message,tuple(timestamp,received_at)),max(message_truncated)
+        min(timestamp),max(timestamp),argMax(message,tuple(timestamp,received_at)),max(message_truncated),
+        max(abs(clock_skew_s))
         FROM zenplus.host_event_details FINAL WHERE {predicate}
         GROUP BY group_key,log_name,provider,event_id,level,component
         ORDER BY max(timestamp) DESC,group_key LIMIT %(limit)s OFFSET %(offset)s""",
@@ -280,7 +294,7 @@ def query_groups(client, sid: str, start: datetime, end: datetime, *, level: str
         FROM zenplus.host_event_details FINAL WHERE {predicate} GROUP BY level""",
         parameters=params,settings=QUERY_SETTINGS).result_rows
     keys = ("group_key", "log_name", "provider", "event_id", "level", "component", "count",
-            "first_seen", "last_seen", "message", "message_truncated")
+            "first_seen", "last_seen", "message", "message_truncated", "max_clock_skew_s")
     return {"items": [dict(zip(keys,r)) for r in rows[:limit]], "has_more": len(rows)>limit,
             "total_events": sum(r[1] for r in totals), "total_groups": sum(r[2] for r in totals),
             "levels": {r[0]:r[1] for r in totals}, "channels": sorted({c for r in totals for c in r[3]}),
@@ -288,13 +302,13 @@ def query_groups(client, sid: str, start: datetime, end: datetime, *, level: str
 
 
 def query_occurrences(client, sid: str, group: str, start: datetime, end: datetime, limit: int, offset: int):
-    rows = client.query("""SELECT timestamp,record_id,event_id,provider,level,component,message,fields,message_truncated,event_uid
+    rows = client.query("""SELECT timestamp,record_id,event_id,provider,level,component,message,fields,message_truncated,event_uid,clock_skew_s
         FROM zenplus.host_event_details FINAL
         WHERE server_id=%(sid)s AND group_key=%(group)s AND timestamp >= %(start)s AND timestamp < %(end)s
         ORDER BY timestamp DESC,event_uid LIMIT %(limit)s OFFSET %(offset)s""",
         parameters={"sid":sid,"group":group,"start":start,"end":end,"limit":limit+1,"offset":offset},
         settings=QUERY_SETTINGS).result_rows
-    keys=("timestamp","record_id","event_id","provider","level","component","message","fields","message_truncated","event_uid")
+    keys=("timestamp","record_id","event_id","provider","level","component","message","fields","message_truncated","event_uid","clock_skew_s")
     items=[dict(zip(keys,r)) for r in rows[:limit]]
     for item in items:
         item["fields"]=json.loads(item["fields"])

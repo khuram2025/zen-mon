@@ -342,7 +342,7 @@ def _validate_monitoring_gap(rule: dict) -> None:
     forbidden = _GAP_SERVER_FORBIDDEN if c.get("metric") in gap.SERVER_METRICS else _GAP_DEVICE_FORBIDDEN
     if any(rule.get(k) for k in forbidden):
         raise HTTPException(status_code=422, detail=(
-            "Agent metric gap rules are scoped by group or tag" if c.get("metric") in gap.SERVER_METRICS
+            "Agent rules of this kind are scoped by server, group or tag" if c.get("metric") in gap.SERVER_METRICS
             else "SNMP unreachable rules are scoped by device, group, type, location or tag"))
 
 
@@ -495,9 +495,11 @@ _APPLIANCE_METRICS = "|".join(apl.APPLIANCE_METRICS)
 # (2 red, 1 yellow). One condition per rule.
 _VIRT_METRICS = "vm_host_disconnected|vm_datastore_pct|vm_alarm"
 # Monitoring gaps (migrate-202), evaluated by monitoring_gap_alert_service:
-# minutes a device's SNMP polls have gone unanswered while it answers ping, and
-# minutes an agent has sent no host metrics while it heartbeats.
-_GAP_METRICS = "snmp_unreachable|agent_no_metrics"
+# minutes a device's SNMP polls have gone unanswered while it answers ping,
+# minutes an agent has sent no host metrics while it heartbeats, and
+# (migrate-220) minutes an authorized agent has stayed enrolling or one of its
+# collectors has failed.
+_GAP_METRICS = "|".join(sorted(gap.METRICS))
 _CONDITION_METRICS = f"ping_status|rtt|packet_loss|jitter|service_status|{_NETWORK_METRICS}|{_APM_METRICS}|{_UDT_METRICS}|{_NETPATH_METRICS}|{_TPL_METRICS}|{_NETFLOW_METRICS}|{_SERVICE_LEVEL_METRICS}|{_APPLIANCE_METRICS}|{_VIRT_METRICS}|{_GAP_METRICS}"
 
 

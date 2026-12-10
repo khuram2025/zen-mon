@@ -35,7 +35,8 @@ def _get(rule: Any, key: str):
 
 def family(rule) -> str:
     metric = (_get(rule, "metric") or "").lower()
-    if metric.startswith("host_") or metric == "agent_no_metrics":
+    if metric.startswith("host_") or metric in ("agent_no_metrics", "agent_enrolment_stalled",
+                                                  "agent_collector_failing"):
         return "server"
     if metric.startswith("apm_"):
         return "apm"

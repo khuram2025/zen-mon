@@ -114,6 +114,8 @@ def test_wording():
 
 def test_agent_rules_are_server_rules():
     assert rs.family({"metric": "agent_no_metrics"}) == "server"
+    assert rs.family({"metric": "agent_enrolment_stalled"}) == "server"
+    assert rs.family({"metric": "agent_collector_failing"}) == "server"
     assert rs.family({"metric": "snmp_unreachable"}) == "device"
 
 
@@ -324,3 +326,90 @@ def test_rule_api_validates_gap_rules(pg_db):
         rid = r.json()["id"]
         assert c.put(f"/api/v1/alert-rules/{rid}", json={"operator": "<="}).status_code == 422
         assert c.put(f"/api/v1/alert-rules/{rid}", json={"threshold": 30}).status_code == 200
+
+
+# ── Agent coverage (migrate-220; app.services.agent_collection) ─────────────
+
+def test_enrolment_reading():
+    base = {"status": "enrolling", "revoked_at": None, "authorized_at": T0 - timedelta(hours=1),
+            "enrolling_since": T0 - timedelta(minutes=45)}
+    assert gap.enrolment_reading(base, T0) == 45
+    assert gap.enrolment_reading({**base, "status": "online"}, T0) == 0
+    assert gap.enrolment_reading({**base, "authorized_at": None}, T0) is None          # awaiting authorization
+    assert gap.enrolment_reading({**base, "authorized_at": None, "api_key_hash": True}, T0) == 45
+    assert gap.enrolment_reading({**base, "revoked_at": T0}, T0) is None
+    assert gap.enrolment_reading({**base, "status": "disabled"}, T0) is None
+
+
+def test_collector_reading():
+    hb = T0 - timedelta(seconds=20)
+    err = {"state": "error", "since": (T0 - timedelta(minutes=40)).isoformat()}
+    assert gap.collector_reading(err, hb, T0) == 40
+    assert gap.collector_reading({"state": "ok", "since": None}, hb, T0) == 0
+    assert gap.collector_reading({"state": "off"}, hb, T0) is None
+    assert gap.collector_reading({"state": "none"}, hb, T0) is None
+    assert gap.collector_reading(err, T0 - timedelta(minutes=10), T0) is None        # heartbeat silent
+
+
+@pytest.mark.asyncio
+async def test_agent_enrolment_stalled_lifecycle(pg_db, sent):
+    db = pg_db
+    srv = str(db.scalar("INSERT INTO servers (display_name, hostname, primary_ip, collection_mode) "
+                        "VALUES ('app-01', 'app-01', '192.0.2.31', 'agent') RETURNING id"))
+    stuck = str(db.scalar("INSERT INTO agents (agent_uid, server_id, hostname, status, authorized_at) "
+                          "VALUES ('uid-app-01', $1, 'app-01', 'enrolling', $2) RETURNING id", srv, T0))
+    db.execute("INSERT INTO agents (agent_uid, hostname, status) VALUES ('uid-pending', 'pending', 'enrolling')")
+    db.execute("UPDATE agents SET enrolling_since = $1", T0 - timedelta(minutes=45))
+    rule = add_rule(db, "agent_enrolment_stalled", 30, clear_duration=0)
+    assert (await run(db, T0))["raised"] == 1                       # the pending agent waits for an administrator
+    [(status, message, meta, did, sid)] = alerts(db, rule)
+    assert sid == srv and meta["gap_key"] == f"gap:agent:{stuck}" and meta["agent_id"] == stuck
+    assert message == ("The agent on Server app-01 (192.0.2.31) has been enrolling for 45 minutes after it was "
+                       "authorized: check that it can reach the appliance and the agent's log.")
+    db.execute("UPDATE agents SET status = 'online', last_heartbeat_at = $1 WHERE id = $2", T0, stuck)
+    assert (await run(db, T0 + timedelta(minutes=1)))["resolved"] == 1
+    assert sent[-1][1]["body"].startswith("The agent on Server app-01 (192.0.2.31) finished enrolling.")
+
+
+@pytest.mark.asyncio
+async def test_agent_collector_failing_lifecycle(pg_db, sent):
+    from app.services import agent_collection as ac
+    db = pg_db
+    srv = str(db.scalar("INSERT INTO servers (display_name, hostname, primary_ip, collection_mode) "
+                        "VALUES ('iis-01', 'iis-01', '192.0.2.41', 'agent') RETURNING id"))
+    db.execute("INSERT INTO agents (agent_uid, server_id, status, authorized_at, last_heartbeat_at) "
+               "VALUES ('uid-iis-01', $1, 'online', $2, $3)", srv, T0 - timedelta(days=1), T0 - timedelta(seconds=15))
+    db.execute("INSERT INTO agent_collector_state (server_id, collector, last_received_at, error, error_since) VALUES "
+               "($1, 'events', $2, 'System: The RPC server is unavailable.', $3), "
+               "($1, 'metrics', $2, NULL, NULL)", srv, T0 - timedelta(seconds=30), T0 - timedelta(minutes=35))
+    rule = add_rule(db, "agent_collector_failing", 30, clear_duration=0)
+    assert (await run(db, T0))["raised"] == 1
+    [(status, message, meta, did, sid)] = alerts(db, rule)
+    assert sid == srv and meta["gap_key"] == f"gap:server:{srv}:collector:events"
+    assert message == ("Windows events on Server iis-01 (192.0.2.41) has failed for 35 minutes while the agent is "
+                       "online: System: The RPC server is unavailable.")
+    [(_, ctx)] = sent
+    assert ("Collector", "Windows events") in ctx["details"]
+    assert ctx["headline_metric"]["label"] == "Agent collection failing"
+
+    # Events arrive again without an error: the reading drops to 0 and the incident resolves.
+    async with session(db) as s:
+        await ac.record(s, srv, ac.observe({"event_detail": [{}]}, None, None), now=T0 + timedelta(minutes=1))
+        await s.commit()
+    db.execute("UPDATE agents SET last_heartbeat_at = $1", T0 + timedelta(minutes=1))
+    assert (await run(db, T0 + timedelta(minutes=1)))["resolved"] == 1
+    assert sent[-1][1]["body"].startswith("Windows events on Server iis-01 (192.0.2.41) is delivering again.")
+
+
+def test_rule_api_accepts_agent_coverage_rules(pg_db):
+    db = pg_db
+    group = str(db.scalar("INSERT INTO device_groups (name) VALUES ('web') RETURNING id"))
+    sw = add_switch(db)
+    with api_client(db, role="admin", persist_user=True, username="admin-2") as c:
+        for metric in ("agent_enrolment_stalled", "agent_collector_failing"):
+            body = {"name": metric, "metric": metric, "operator": ">=", "threshold": 30,
+                    "severity": "warning", "notify_channels": []}
+            assert c.post("/api/v1/alert-rules", json=body).status_code == 201, metric
+            assert c.post("/api/v1/alert-rules", json={**body, "group_id": group}).status_code == 201
+            assert c.post("/api/v1/alert-rules", json={**body, "device_id": sw}).status_code == 422
+            assert c.post("/api/v1/alert-rules", json={**body, "operator": "<"}).status_code == 422

@@ -50,6 +50,8 @@ export interface ServerItem {
   /** Agent clock offset from the controller, in seconds. A non-zero value
    *  on every agent points at the controller's clock, not the hosts'. */
   agent_clock_skew_s?: number | null
+  /** When the offset was last measured; null = never measured (the offset reads 0 then). */
+  agent_clock_skew_at?: string | null
   created_at: string
   updated_at: string
 }
@@ -95,6 +97,19 @@ export interface TopPressureItem {
   value: number
   display_name?: string
   hostname?: string | null
+}
+
+/** One part of an agent's collection (app.services.agent_collection). */
+export interface AgentCollector {
+  collector: 'metrics' | 'processes' | 'services' | 'events' | 'inventory'
+  label: string
+  /** error: the agent reports an error; late: nothing past its horizon while online;
+   *  off: turned off in the policy; none: never delivered. */
+  state: 'ok' | 'error' | 'late' | 'off' | 'none'
+  since: string | null
+  last_received_at: string | null
+  error: string | null
+  late_after_s: number
 }
 
 export interface AgentItem {
@@ -173,6 +188,17 @@ export interface AgentItem {
   // monitoring profile, reported by agents 1.14.2+.
   package_flavor?: 'core' | 'full' | null
   monitoring_profile?: MonitoringProfile | null
+  /** When clock_skew_s was last measured; null = never measured. */
+  clock_skew_at?: string | null
+  /** When the agent entered (or last progressed in) enrolment; null unless Enrolling. */
+  enrolling_since?: string | null
+  /** Authorized, still Enrolling 15 minutes after its last enrolment step. */
+  enrolment_stalled?: boolean
+  /** Against the newest stable package for its platform; unknown without a version or package. */
+  version_state?: 'latest' | 'outdated' | 'unknown'
+  latest_version?: string | null
+  /** Collection health of the agent's server, one entry per collector. */
+  collectors?: AgentCollector[]
   tags: string[]
   created_at: string
   updated_at: string
