@@ -177,6 +177,11 @@ func (t *updateTracker) outcomeOfPreviousAttempt() *model.UpdateStatus {
 	return status
 }
 
+// fetchPublishedVersion finds the package of one exact version (the appliance,
+// then the public update channel). Tests replace it so they never depend on
+// the public update site being reachable.
+var fetchPublishedVersion = selfupdate.FetchPublishedVersion
+
 // Request starts an upgrade to target unless one is running or target is
 // already installed. A failed target is retried after the cooldown, or at
 // once when an operator asks explicitly (the upgrade_agent command).
@@ -191,7 +196,7 @@ func (t *updateTracker) Request(ctx context.Context, api *client.Client, channel
 		return err
 	}
 	return t.start(ctx, attempt, explicit, logf, func() (selfupdate.Manifest, error) {
-		return selfupdate.FetchPublishedVersion(ctx, api, channel, attempt.TargetFlavor, target)
+		return fetchPublishedVersion(ctx, api, channel, attempt.TargetFlavor, target)
 	}, func(m selfupdate.Manifest, logPath string) error {
 		return selfupdate.ApplyWithOptions(ctx, api, m, t.current, selfupdate.ApplyOptions{LogPath: logPath, IgnoreCooldown: explicit}, logf)
 	})
