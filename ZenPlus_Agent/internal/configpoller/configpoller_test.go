@@ -476,6 +476,8 @@ func TestApplyControllerConfigPreservesEventFiltersExactly(t *testing.T) {
 		{Channel: "System", Levels: []string{"Error", "Warning"}, IDs: []int{41, 6008}},
 		{Channel: "Application", Levels: []string{"Warning", "Critical"}, IDs: []int{1000}},
 		{Channel: "System", Levels: []string{"Error"}},
+		{Channel: "Security", Levels: []string{"audit"}, ExcludeIDs: []int{4624}, Provider: "Microsoft-Windows-Security-Auditing",
+			Field: &model.EventFieldMatch{Name: "TargetUserName", Value: "admin"}, Message: "denied"},
 	}}
 	next := applyControllerConfig(current, remote)
 
@@ -483,6 +485,8 @@ func TestApplyControllerConfigPreservesEventFiltersExactly(t *testing.T) {
 		{Channel: "System", Levels: []string{"Error", "Warning"}, IDs: []int{41, 6008}},
 		{Channel: "Application", Levels: []string{"Warning", "Critical"}, IDs: []int{1000}},
 		{Channel: "System", Levels: []string{"Error"}},
+		{Channel: "Security", Levels: []string{"audit"}, ExcludeIDs: []int{4624}, Provider: "Microsoft-Windows-Security-Auditing",
+			Field: &config.EventFieldMatch{Name: "TargetUserName", Value: "admin"}, Message: "denied"},
 	}
 	if next.Collectors.EventLog.Filters == nil || !reflect.DeepEqual(*next.Collectors.EventLog.Filters, want) {
 		t.Fatalf("filters = %#v, want %#v", next.Collectors.EventLog.Filters, want)
@@ -493,6 +497,8 @@ func TestApplyControllerConfigPreservesEventFiltersExactly(t *testing.T) {
 
 	remote.EventLogFilters[0].Levels[0] = "Critical"
 	remote.EventLogFilters[0].IDs[0] = 999
+	remote.EventLogFilters[3].Field.Value = "changed"
+	remote.EventLogFilters[3].ExcludeIDs[0] = 1
 	if !reflect.DeepEqual(*next.Collectors.EventLog.Filters, want) {
 		t.Fatal("local filters alias the controller response")
 	}

@@ -211,10 +211,11 @@ def brief(message: str | None) -> str:
 # ── Does the server collect it? ─────────────────────────────────────────────
 
 # Per server, whether its agent sends the events a rule matches.
-COVERAGE_STATES = ("yes", "level", "partly", "no", "unsupported", "not_windows", "no_agent")
+COVERAGE_STATES = ("yes", "level", "narrower", "partly", "no", "unsupported", "not_windows", "no_agent")
 COVERAGE_LABELS = {
     "yes": "Collected",
     "level": "Collected if the event's level is collected",
+    "narrower": "Collected only when the event also meets the policy filter's provider, field or message condition",
     "partly": "Only some of the event IDs are collected",
     "no": "Not collected by the agent policy",
     "unsupported": "Agent too old to send single events",
@@ -225,11 +226,26 @@ DETAILS_CAPABILITY = "event_details_v1"
 COVERAGE_LIST_MAX = 200
 
 
+def _narrower(f: dict, match: dict) -> bool:
+    """A filter condition the rule does not also require: the filter may leave
+    out some of the rule's events."""
+    if f.get("message"):
+        return True
+    provider = f.get("provider")
+    if provider and provider.casefold() != str(match.get("provider") or "").casefold():
+        return True
+    field = f.get("field")
+    return bool(field) and field != match.get("field")
+
+
 def collects(filters: list[dict], match: dict) -> str:
     """How the agent's effective event filters (``event_log_policy.config_filters``)
     cover a rule's events: "yes" every ID is named on the channel; "level" no ID
     is missing but some are only collected with whole levels (it depends on the
-    event's level); "partly" some IDs are not collected; "no" none is."""
+    event's level); "narrower" none is missing but some only through a filter
+    with a provider, field or message condition the rule does not share;
+    "partly" some IDs are not collected; "no" none is."""
+    rank = {"no": 0, "narrower": 1, "level": 2, "yes": 3}
     states = []
     for eid in match["event_ids"]:
         state = "no"
@@ -237,17 +253,19 @@ def collects(filters: list[dict], match: dict) -> str:
             if str(f.get("channel") or "").casefold() != match["channel"].casefold():
                 continue
             ids = f.get("ids") or []
-            if ids and eid in ids:
-                state = "yes"
-                break
-            if not ids:
-                state = "level"
+            if (ids and eid not in ids) or eid in (f.get("exclude_ids") or []):
+                continue
+            found = "narrower" if _narrower(f, match) else ("yes" if ids else "level")
+            if rank[found] > rank[state]:
+                state = found
         states.append(state)
     if all(s == "yes" for s in states):
         return "yes"
     if all(s == "no" for s in states):
         return "no"
-    return "partly" if "no" in states else "level"
+    if "no" in states:
+        return "partly"
+    return "narrower" if "narrower" in states else "level"
 
 
 _COVERAGE_SQL = """SELECT s.id::text AS id, COALESCE(s.display_name, s.hostname) AS name, s.tags,
@@ -309,15 +327,17 @@ async def coverage(db, match: dict, *, server_id=None, scope_tag=None, group_id=
             if agent_collection._flag_off(flags, "events") or flags.get("event_details") is False:
                 state = "no"
             else:
-                filters = event_log_policy.config_filters(_json(policy.get("event_log_filters"), []),
-                                                          _json(policy.get("cardinality_limits"), {}),
-                                                          detailed=True)
+                filters = event_log_policy.config_filters(
+                    _json(policy.get("event_log_filters"), []), _json(policy.get("cardinality_limits"), {}),
+                    detailed=True,
+                    conditions=event_log_policy.CONDITIONS_CAPABILITY in _capability_list(r["capabilities"]))
                 state = collects(filters, match)
         counts[state] += 1
         items.append({"server_id": r["id"], "name": r["name"], "state": state,
                       "label": COVERAGE_LABELS[state],
                       "policy": (policies.get(r["policy_id"] or "") or {}).get("name") if r["platform"] else None})
-    order = {s: i for i, s in enumerate(("no", "partly", "unsupported", "level", "no_agent", "not_windows", "yes"))}
+    order = {s: i for i, s in enumerate(("no", "partly", "unsupported", "narrower", "level", "no_agent", "not_windows",
+                                         "yes"))}
     items.sort(key=lambda i: (order[i["state"]], (i["name"] or "").lower()))
     return {"match": match, "label": describe(match), "servers": len(items), "counts": counts,
             "items": items[:COVERAGE_LIST_MAX], "truncated": len(items) > COVERAGE_LIST_MAX}

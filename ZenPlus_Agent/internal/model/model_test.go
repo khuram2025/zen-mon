@@ -8,7 +8,7 @@ import (
 )
 
 func TestAgentVersionAndCapabilitiesContract(t *testing.T) {
-	if AgentVersion != "1.15.0" {
+	if AgentVersion != "1.16.0" {
 		t.Fatalf("unexpected agent version %q", AgentVersion)
 	}
 	want := []string{
@@ -20,6 +20,7 @@ func TestAgentVersionAndCapabilitiesContract(t *testing.T) {
 		"clone_identity_assignment_v1",
 		"monitoring_profile_v1",
 		"collection_status_v1",
+		"event_filter_v2",
 	}
 	if !reflect.DeepEqual(AgentCapabilities, want) {
 		t.Fatalf("capabilities changed: got %v want %v", AgentCapabilities, want)

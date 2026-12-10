@@ -858,20 +858,16 @@ func eventLogQueries(cfg config.EventLogConfig) ([]eventLogQuery, error) {
 	window := int64(lookbackMinutes) * 60 * 1000
 	var queries []eventLogQuery
 	for _, filter := range filters {
+		if filter.Message != "" {
+			// A count cannot test the rendered message; only detailed events can.
+			continue
+		}
 		for _, level := range filter.Levels {
 			level = strings.ToLower(level)
 			q := eventLogQuery{Channel: filter.Channel, Level: level}
 			base := fmt.Sprintf("Level=%d and TimeCreated[timediff(@SystemTime) <= %d]", eventLogLevelValues[level], window)
-			if len(filter.IDs) == 0 {
-				q.XPaths = []string{fmt.Sprintf("*[System[%s]]", base)}
-			}
-			for start := 0; start < len(filter.IDs); start += eventIDsPerXPath {
-				end := min(start+eventIDsPerXPath, len(filter.IDs))
-				terms := make([]string, 0, end-start)
-				for _, id := range filter.IDs[start:end] {
-					terms = append(terms, fmt.Sprintf("EventID=%d", id))
-				}
-				q.XPaths = append(q.XPaths, fmt.Sprintf("*[System[%s and (%s)]]", base, strings.Join(terms, " or ")))
+			for _, part := range filterSystemPredicates(filter, base) {
+				q.XPaths = append(q.XPaths, eventXPath(part, filterDataPredicate(filter)))
 			}
 			queries = append(queries, q)
 		}
@@ -939,6 +935,12 @@ const (
 	maxEventLogIDsPerFilter    = 64
 	maxEventLogTotalLevels     = 128
 	maxEventLogTotalIDs        = 512
+	maxEventLogExcludeIDs      = 20
+	maxEventLogProviderBytes   = 256
+	maxEventLogFieldNameBytes  = 64
+	maxEventLogFieldValueBytes = 256
+	maxEventLogMessageRunes    = 128
+	minEventLogMessageRunes    = 3
 	maxEventLogChannelBytes    = 256
 	maxEventLogLevelBytes      = 32
 	maxWindowsEventIdentifier  = 2147483647
@@ -1026,6 +1028,13 @@ func validatedEventLogFilters(cfg config.EventLogConfig) ([]config.EventLogFilte
 			if id <= 0 || id > maxWindowsEventIdentifier {
 				return nil, fmt.Errorf("event-log filter %d event ID %d at position %d must be between 1 and %d", i+1, id, j+1, maxWindowsEventIdentifier)
 			}
+		}
+		if err := validateEventFilterConditions(filter); err != nil {
+			return nil, fmt.Errorf("event-log filter %d: %w", i+1, err)
+		}
+		totalIDs += len(filter.ExcludeIDs)
+		if totalIDs > maxEventLogTotalIDs {
+			return nil, fmt.Errorf("event-log policy has %d total event IDs; maximum is %d", totalIDs, maxEventLogTotalIDs)
 		}
 	}
 	return filters, nil

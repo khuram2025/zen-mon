@@ -18,7 +18,7 @@ export type EventCoverage = {
   items: { server_id: string; name: string; state: CoverageState; label: string; policy: string | null }[]
   truncated: boolean
 }
-export type CoverageState = 'yes' | 'level' | 'partly' | 'no' | 'unsupported' | 'not_windows' | 'no_agent'
+export type CoverageState = 'yes' | 'level' | 'narrower' | 'partly' | 'no' | 'unsupported' | 'not_windows' | 'no_agent'
 
 /** "3 of 5 Windows servers collect it; 2 do not (agent policy), 1 agent too old." */
 export function coverageHeadline(c: EventCoverage): string {
@@ -28,6 +28,7 @@ export function coverageHeadline(c: EventCoverage): string {
   if (!windows) return 'No Windows server with an agent in this scope.'
   const parts = [`${n.yes} of ${windows} Windows server${windows === 1 ? '' : 's'} collect${n.yes === 1 ? 's' : ''} it`]
   if (n.level) parts.push(`${n.level} only if the event's level is collected`)
+  if (n.narrower) parts.push(`${n.narrower} only when the event also meets a filter's provider, field or message condition`)
   if (n.partly) parts.push(`${n.partly} only some of the IDs`)
   if (n.no) parts.push(`${n.no} not at all (agent policy)`)
   if (n.unsupported) parts.push(`${n.unsupported} agent${n.unsupported === 1 ? '' : 's'} too old`)
@@ -58,7 +59,7 @@ function useCoverage(match: EventMatch | null, scope: Scope) {
 }
 
 const STATE_TONE: Record<CoverageState, string> = {
-  yes: 'text-success', level: 'text-muted', partly: 'text-warning', no: 'text-danger',
+  yes: 'text-success', level: 'text-muted', narrower: 'text-warning', partly: 'text-warning', no: 'text-danger',
   unsupported: 'text-warning', not_windows: 'text-muted', no_agent: 'text-muted',
 }
 

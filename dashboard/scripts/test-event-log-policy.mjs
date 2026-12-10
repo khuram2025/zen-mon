@@ -40,6 +40,28 @@ assert.equal(text, 'Security: information | 4625\nSystem: error')
 assert.deepEqual(E.parseEventLogFilters(text).filters, [{ channel: 'Security', levels: ['information'], ids: [4625] }, { channel: 'System', levels: ['error'] }])
 assert.deepEqual(E.parseEventLogFilters(E.DEFAULT_EVENT_LOG_TEXT).filters.map((f) => f.channel), ['System', 'Application'])
 
+// Conditions (Windows agent 1.16.0): provider, excluded IDs, one field, message text.
+const cond = E.parseEventLogFilters([
+  'System: information, error | 19, 20 | provider: Microsoft-Windows-WindowsUpdateClient',
+  'Security: audit | 4625 | field: TargetUserName = Administrator',
+  'Application: error | NOT 1000, 1001 | message: access denied; provider: MsiInstaller',
+].join('\n'))
+assert.deepEqual(cond.filters, [
+  { channel: 'System', levels: ['information', 'error'], ids: [19, 20], provider: 'Microsoft-Windows-WindowsUpdateClient' },
+  { channel: 'Security', levels: ['audit'], ids: [4625], field: { name: 'TargetUserName', value: 'Administrator' } },
+  { channel: 'Application', levels: ['error'], exclude_ids: [1000, 1001], message: 'access denied', provider: 'MsiInstaller' },
+])
+assert.deepEqual(E.parseEventLogFilters(E.formatEventLogFilters(cond.filters)).filters, cond.filters, 'format and parse round trip')
+assert.equal(E.formatEventLogFilter({ channel: 'System', levels: ['error'], provider: 'X' }), 'System: error |  | provider: X')
+assert(E.hasConditions(cond.filters[2]) && !E.hasConditions({ channel: 'System', levels: ['error'], ids: [1] }))
+assert.match(E.parseEventLogFilters("System: error | | provider: a'b").error, /provider/)
+assert.match(E.parseEventLogFilters('System: error | | field: bad name = x').error, /field: Name = value/)
+assert.match(E.parseEventLogFilters('System: error | | message: ab').error, /3 to 128/)
+assert.match(E.parseEventLogFilters('System: error | | colour: red').error, /not a condition/)
+assert.match(E.parseEventLogFilters('System: error | not').error, /after "not"/)
+assert.match(E.parseEventLogFilters('System: error | 1 | provider: X | extra').error, /at most/)
+assert.match(E.parseEventLogFilters(`System: error | not ${Array.from({ length: 21 }, (_, i) => i + 1).join(', ')}`).error, /at most 20/)
+
 assert.equal(E.eventLogSummary({ event_log_filters: [], feature_flags: {} }), 'Default (System, Application)')
 assert.equal(E.eventLogSummary({ event_log_filters: [{ channel: 'Security' }], feature_flags: {} }), 'Security', 'no mode = the filters replace the preset')
 assert.equal(E.eventLogSummary({ event_log_filters: [{ channel: 'Security' }, { channel: 'Security' }], feature_flags: {},
@@ -59,6 +81,10 @@ assert(page.includes('event_filter_mode: s.event_filter_mode'), 'the add/replace
 assert(page.includes("event_filter_mode: 'add'") && page.includes('eventFilterMode(policy.cardinality_limits)'),
   'new policies add to the preset; an existing policy keeps its stored mode (legacy = replace)')
 assert(page.includes("'/agent-policies/event-log-preview'"), 'the editor shows what agents will collect before saving')
+assert(page.includes("api.get('/agent-policies/event-templates')") && page.includes('disabled={!t.offered}'),
+  'templates are one click; high-volume ones are listed but cannot be added')
+assert(page.includes('preview.data.conditions') && page.includes('lines with conditions are left out'),
+  'the preview shows what agents before 1.16.0 collect without the conditioned lines')
 
 const tab = fs.readFileSync('src/pages/servers/detail/tabs/EventsTab.tsx', 'utf8')
 assert(tab.includes('useTimeRange()') && tab.includes('<TimeRangePicker'), 'the Events tab follows the page time range')
@@ -66,4 +92,4 @@ assert(tab.includes("isCustom ? { from: range.fromISO, to: range.toISO } : { hou
 assert(!tab.includes('Enable the event log collector'), 'no advice to flip a switch that did not exist')
 assert(!tab.includes('EVENT_WINDOWS'), 'no second, tab-only time window')
 
-console.log('Event log policy: channel editor parses and formats filters (blank = preset, channels may repeat), add/replace mode, preview, on/off is the event_log flag, list summary; the Events tab follows the page range and explains an empty period.')
+console.log('Event log policy: channel editor parses and formats filters (blank = preset, channels may repeat, conditions and exclusions), templates, add/replace mode, preview, on/off is the event_log flag, list summary; the Events tab follows the page range and explains an empty period.')

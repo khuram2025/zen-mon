@@ -25,7 +25,7 @@ import { Switch } from '@/components/ui/Switch'
 import { Textarea } from '@/components/ui/Textarea'
 import { toast } from '@/components/ui/Toast'
 import {
-  DEFAULT_EVENT_LOG_TEXT, eventFilterMode, eventLogSummary, formatEventLogFilters, parseEventLogFilters,
+  DEFAULT_EVENT_LOG_TEXT, eventFilterMode, eventLogSummary, formatEventLogFilter, formatEventLogFilters, parseEventLogFilters,
   type EventFilterMode, type EventLogFilter,
 } from '@/lib/eventLogFilters'
 import type { AgentPolicy, UpdateRing } from '@/types/servers'
@@ -285,7 +285,59 @@ const EMPTY_FORM: PolicyFormState = {
 const splitLines = (v: string) => v.split('\n').map((x) => x.trim()).filter(Boolean)
 const splitCommas = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean)
 
-type EventLogPreviewResult = { mode: EventFilterMode; detailed: EventLogFilter[]; summary: EventLogFilter[] }
+type EventLogPreviewResult = {
+  mode: EventFilterMode; conditions: EventLogFilter[]; detailed: EventLogFilter[]; summary: EventLogFilter[]
+}
+
+type EventTemplate = {
+  key: string; label: string; filter: EventLogFilter; volume: 'low' | 'moderate' | 'high'
+  requires: string[]; offered: boolean; note?: string | null
+}
+
+/** Event filter templates (GET /agent-policies/event-templates): one click adds the template's line. */
+function EventTemplatePicker({ text, onAdd }: { text: string; onAdd: (line: string) => void }) {
+  const [last, setLast] = useState<EventTemplate | null>(null)
+  const q = useQuery<{ templates: EventTemplate[] }>({
+    queryKey: ['agent-policies', 'event-templates'],
+    queryFn: async () => (await api.get('/agent-policies/event-templates')).data,
+    staleTime: 300_000,
+  })
+  const templates = q.data?.templates || []
+  if (!templates.length) return null
+  const present = new Set(text.split('\n').map((l) => l.trim().toLowerCase()))
+  return (
+    <div className="space-y-1">
+      <Select value="" onValueChange={(key) => {
+        const t = templates.find((x) => x.key === key)
+        if (!t) return
+        setLast(t)
+        const line = formatEventLogFilter(t.filter)
+        if (!present.has(line.toLowerCase())) onAdd(line)
+      }}>
+        <SelectTrigger aria-label="Add a security event template" className="sm:w-96">
+          <SelectValue placeholder="Add a security event template…" />
+        </SelectTrigger>
+        <SelectContent>
+          {templates.map((t) => (
+            <SelectItem key={t.key} value={t.key} disabled={!t.offered}>
+              {t.label}{t.offered ? (t.volume === 'moderate' ? ' · can be busy' : '') : ' · not offered here'}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      {last && (
+        <p className="text-2xs text-muted">
+          Added {last.label}. {last.note}
+          {last.requires.length > 0 && ' Collection Coverage shows servers where the prerequisite is missing.'}
+        </p>
+      )}
+      <p className="text-2xs text-muted">
+        Not offered: {templates.filter((t) => !t.offered).map((t) => t.label).join(', ')}. They would use up the event
+        budget; they are planned for the execution record stream.
+      </p>
+    </div>
+  )
+}
 
 /** What /agents/config will send for the form as it stands (POST /agent-policies/event-log-preview), a moment
  *  after the last keystroke. */
@@ -318,9 +370,15 @@ function EventLogPreview({ preview }: { preview: ReturnType<typeof useEventLogPr
     <div className="space-y-2 rounded-md bg-surface2/50 p-2">
       <div className="text-xs font-medium text-text">Agents will collect</div>
       <div>
-        <div className="text-2xs text-muted">Windows agent 1.14.4 or later (detailed events)</div>
-        <pre className="whitespace-pre-wrap font-mono text-2xs text-text">{formatEventLogFilters(preview.data.detailed)}</pre>
+        <div className="text-2xs text-muted">Windows agent 1.16.0 or later (detailed events and conditions)</div>
+        <pre className="whitespace-pre-wrap font-mono text-2xs text-text">{formatEventLogFilters(preview.data.conditions)}</pre>
       </div>
+      {formatEventLogFilters(preview.data.detailed) !== formatEventLogFilters(preview.data.conditions) && (
+        <div>
+          <div className="text-2xs text-muted">Windows agent 1.14.4 to 1.15 (lines with conditions are left out: these agents would collect more than asked)</div>
+          <pre className="whitespace-pre-wrap font-mono text-2xs text-text">{formatEventLogFilters(preview.data.detailed)}</pre>
+        </div>
+      )}
       <div>
         <div className="text-2xs text-muted">Older agents (event counts only, no audit level)</div>
         <pre className="whitespace-pre-wrap font-mono text-2xs text-text">{formatEventLogFilters(preview.data.summary)}</pre>
@@ -539,7 +597,7 @@ function PolicyFormDialog({
               {s.event_log_enabled && (
                 <FormField
                   label="Channels"
-                  hint={'One condition per line: "Channel: levels", optionally "| event IDs"; a channel may have several lines. Security audit events use the audit level (for example Security: audit | 4625, 4740).'}
+                  hint={'One condition per line: "Channel: levels", optionally "| event IDs" (or "| not IDs" to leave some out) and, for Windows agent 1.16.0 or later, "| provider: …; field: Name = value; message: text". A channel may have several lines. Security audit events use the audit level (for example Security: audit | 4625, 4740).'}
                 >
                   <Textarea
                     rows={3}
@@ -549,6 +607,8 @@ function PolicyFormDialog({
                     placeholder={`${DEFAULT_EVENT_LOG_TEXT}\nSecurity: audit | 4625, 4740`}
                     aria-invalid={!!eventLogError}
                   />
+                  <EventTemplatePicker text={s.event_log_text}
+                    onAdd={(line) => setS((cur) => ({ ...cur, event_log_text: cur.event_log_text.trim() ? `${cur.event_log_text.trimEnd()}\n${line}` : line }))} />
                 </FormField>
               )}
               {s.event_log_enabled && ownFilters.length > 0 && (

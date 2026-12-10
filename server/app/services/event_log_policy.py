@@ -30,10 +30,22 @@ by another. So no two queries overlap: the summary counts of agents without
 detailed events are never doubled, and no two detailed queries share a
 bookmark. A list that was already free of overlap is sent unchanged, so the
 agents' bookmarks stay valid.
+
+Conditions (agent 1.16.0, capability ``event_filter_v2``; see
+``docs/event-filter-templates.md``): a filter may also name a ``provider``,
+``exclude_ids`` (not with ``ids``), one EventData ``field`` (exact) and
+``message`` text (contained, ignoring case; detailed events only). The agent
+puts provider, exclusions and field into its query and tests the message after
+reading. Older agents would ignore the conditions and collect more than asked,
+so ``config_filters`` sends filters with conditions only to agents with the
+capability and leaves them out for the rest. Filters with conditions are never
+merged with plain ones; one is dropped only when a plain filter already takes
+its channel and level whole.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 DEFAULT_LEVELS = ["critical", "error", "warning"]
@@ -58,9 +70,78 @@ MAX_TOTAL_IDS = 512
 MAX_CHANNEL_BYTES = 256
 MAX_EVENT_ID = 2_147_483_647
 
+MAX_EXCLUDE_IDS = 20
+MAX_PROVIDER_BYTES = 256
+MAX_FIELD_NAME_BYTES = 64
+MAX_FIELD_VALUE_BYTES = 256
+MESSAGE_CHARS = (3, 128)
+CONDITIONS_CAPABILITY = "event_filter_v2"
+CONDITION_KEYS = ("provider", "exclude_ids", "field", "message")
+_FIELD_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+
 FILTER_MODES = ("add", "replace")
 # The mode of a policy saved before the mode existed: its own filters alone.
 LEGACY_MODE = "replace"
+
+
+def _literal(value: Any, what: str, channel: str, limit: int) -> str:
+    """A value the agent puts inside a single-quoted XPath literal."""
+    text_value = str(value if value is not None else "").strip()
+    if not text_value:
+        raise ValueError(f"{what} for {channel} is empty")
+    if len(text_value.encode()) > limit:
+        raise ValueError(f"{what} for {channel} is longer than {limit} bytes")
+    if any(c in "'\"" or not c.isprintable() for c in text_value):
+        raise ValueError(f"{what} for {channel} may not contain quotes or control characters")
+    return text_value
+
+
+def _ids(raw: Any, what: str, channel: str) -> list[int]:
+    ids: list[int] = []
+    for v in raw or []:
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"{what} {v!r} for {channel} is not a number") from None
+        if not 1 <= n <= MAX_EVENT_ID:
+            raise ValueError(f"{what} {n} for {channel} is out of range")
+        if n not in ids:
+            ids.append(n)
+    return ids
+
+
+def _conditions(f: dict, channel: str, has_ids: bool) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if f.get("provider") not in (None, ""):
+        out["provider"] = _literal(f["provider"], "Provider", channel, MAX_PROVIDER_BYTES)
+    exclude = _ids(f.get("exclude_ids"), "Excluded event ID", channel)
+    if exclude:
+        if has_ids:
+            raise ValueError(f"{channel}: use event IDs or excluded event IDs, not both")
+        if len(exclude) > MAX_EXCLUDE_IDS:
+            raise ValueError(f"{channel} has more than {MAX_EXCLUDE_IDS} excluded event IDs")
+        out["exclude_ids"] = exclude
+    field = f.get("field")
+    if field not in (None, {}):
+        if not isinstance(field, dict):
+            raise ValueError(f"The field condition for {channel} must be a name and a value")
+        name = str(field.get("name") or "").strip()
+        if not name or len(name) > MAX_FIELD_NAME_BYTES or not _FIELD_NAME.match(name):
+            raise ValueError(f"Field name {name!r} for {channel} must be 1 to {MAX_FIELD_NAME_BYTES} letters, "
+                             "digits, '_', '.' or '-'")
+        out["field"] = {"name": name, "value": _literal(field.get("value"), f"The value of {name}", channel,
+                                                         MAX_FIELD_VALUE_BYTES)}
+    if f.get("message") not in (None, ""):
+        message = str(f["message"]).strip()
+        lo, hi = MESSAGE_CHARS
+        if not lo <= len(message) <= hi or any(not c.isprintable() for c in message):
+            raise ValueError(f"Message text for {channel} must be {lo} to {hi} printable characters")
+        out["message"] = message
+    return out
+
+
+def has_conditions(f: dict) -> bool:
+    return any(f.get(k) for k in CONDITION_KEYS)
 
 
 def validated_filters(raw: Iterable[Any] | None) -> list[dict[str, Any]]:
@@ -92,20 +173,12 @@ def validated_filters(raw: Iterable[Any] | None) -> list[dict[str, Any]]:
             raise ValueError(f"Event-log channel {channel} has no levels")
         if len(levels) > MAX_LEVELS_PER_FILTER:
             raise ValueError(f"Event-log channel {channel} has more than {MAX_LEVELS_PER_FILTER} levels")
-        ids: list[int] = []
-        for v in f.get("ids") or []:
-            try:
-                n = int(v)
-            except (TypeError, ValueError):
-                raise ValueError(f"Event ID {v!r} for {channel} is not a number") from None
-            if not 1 <= n <= MAX_EVENT_ID:
-                raise ValueError(f"Event ID {n} for {channel} is out of range")
-            if n not in ids:
-                ids.append(n)
+        ids = _ids(f.get("ids"), "Event ID", channel)
         if len(ids) > MAX_IDS_PER_FILTER:
             raise ValueError(f"Event-log channel {channel} has more than {MAX_IDS_PER_FILTER} event IDs")
+        conditions = _conditions(f, channel, bool(ids))
         total_levels += len(levels)
-        total_ids += len(ids)
+        total_ids += len(ids) + len(conditions.get("exclude_ids", []))
         if total_levels > MAX_TOTAL_LEVELS:
             raise ValueError(f"At most {MAX_TOTAL_LEVELS} event-log levels in all")
         if total_ids > MAX_TOTAL_IDS:
@@ -113,6 +186,7 @@ def validated_filters(raw: Iterable[Any] | None) -> list[dict[str, Any]]:
         item: dict[str, Any] = {"channel": channel, "levels": levels}
         if ids:
             item["ids"] = ids
+        item.update(conditions)
         out.append(item)
     return out
 
@@ -137,7 +211,14 @@ def normalized(filters: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     filter takes that level whole, else the event IDs of all filters for it,
     in first-seen order. Levels with the same IDs share one filter, split at
     the agent's per-filter limits. Order follows first appearance, so a list
-    without overlap comes back as it was."""
+    without overlap comes back as it was.
+
+    Filters with conditions follow the plain ones, never merged with them:
+    identical ones share their levels, and a level a plain filter takes whole
+    on that channel is left out (those events are collected already)."""
+    filters = list(filters)
+    conditioned = [f for f in filters if has_conditions(f)]
+    filters = [f for f in filters if not has_conditions(f)]
     channels: dict[str, dict[str, Any]] = {}
     for f in filters:
         ch = channels.setdefault(f["channel"].lower(), {"name": f["channel"], "levels": {}})
@@ -167,6 +248,23 @@ def normalized(filters: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                 for j in range(0, len(ids), MAX_IDS_PER_FILTER):
                     out.append({"channel": ch["name"], "levels": list(chunk),
                                 "ids": list(ids[j:j + MAX_IDS_PER_FILTER])})
+    whole = {(ch_key, lv) for ch_key, ch in channels.items() for lv, ids in ch["levels"].items() if ids is None}
+    merged: dict[tuple, dict[str, Any]] = {}
+    for f in conditioned:
+        field = f.get("field") or {}
+        key = (f["channel"].lower(), tuple(f.get("ids") or ()), f.get("provider", "").lower(),
+               tuple(sorted(f.get("exclude_ids") or ())), field.get("name", ""), field.get("value", ""),
+               f.get("message", "").lower())
+        levels = [lv for lv in f["levels"] if (f["channel"].lower(), lv) not in whole]
+        if not levels:
+            continue
+        if key in merged:
+            merged[key]["levels"].extend(lv for lv in levels if lv not in merged[key]["levels"])
+        else:
+            merged[key] = dict(f, levels=list(levels))
+    for f in merged.values():
+        for i in range(0, len(f["levels"]), MAX_LEVELS_PER_FILTER):
+            out.append(dict(f, levels=f["levels"][i:i + MAX_LEVELS_PER_FILTER]))
     return out
 
 
@@ -194,13 +292,18 @@ def effective_filters(stored: Iterable[Any] | None, profile: int | None = None,
     return normalized(own)
 
 
-def config_filters(stored: Iterable[Any] | None, limits: dict | None, *, detailed: bool) -> list[dict[str, Any]]:
+def config_filters(stored: Iterable[Any] | None, limits: dict | None, *, detailed: bool,
+                   conditions: bool = False) -> list[dict[str, Any]]:
     """The exact list /agents/config sends one agent. Agents without detailed
     events get the defaults as their preset and no ``audit`` level (they
-    cannot read it); never an empty list (the agent would query nothing)."""
+    cannot read it); agents without ``event_filter_v2`` (``conditions``) get no
+    filter with conditions (they would collect more than asked); never an empty
+    list (the agent would query nothing)."""
     limits = limits if isinstance(limits, dict) else {}
     profile = int(limits.get("event_profile", 0) or 0) if detailed else None
     filters = effective_filters(stored, profile, filter_mode(limits))
+    if not (conditions and detailed):
+        filters = [f for f in filters if not has_conditions(f)] or effective_filters([], profile)
     if not detailed:
         filters = [dict(f, levels=[lv for lv in f["levels"] if lv != "audit"])
                    for f in filters if any(lv != "audit" for lv in f["levels"])]

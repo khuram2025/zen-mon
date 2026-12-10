@@ -44,7 +44,7 @@ Unknown.
 | Policy applied | `config_apply_error`; else the policy revision the agent last fetched (`agents.config_fetched_policy_id/_at`, written by `GET /agents/config`, a 304 counts) against the effective policy (the agent's policy, else the platform baseline). A change has 15 minutes to be fetched before it is Late. Unknown until the agent fetches once after the upgrade |
 | Performance metrics, Processes, Windows events, Services, Software inventory | Phase 0 `agent_collector_state`, refined by the agent's own status: an error the agent reports for a collector makes it Error even before a batch arrives; event channels that do not exist make Windows events Attention |
 | Clock offset | `agents.clock_skew_s/_at` (Unknown until measured, Error beyond 120 s); a time source that is not synchronized is Attention |
-| Event prerequisites | Windows agents 1.15.0+ |
+| Event prerequisites | Windows agents 1.15.0+. A missing prerequisite that the agent's effective event filters need is Error (those filters can never return an event, e.g. Sysmon events without Sysmon; `event_templates.needed_prerequisites`, `docs/event-filter-templates.md`); any other missing one is Attention |
 | Data loss | Agents 1.15.0+: collections lost in the last 24 hours |
 
 ## What the agent reports (1.15.0, `collection_status_v1`)

@@ -360,6 +360,9 @@ async def _config_etag_for_agent(agent_row: dict, db: AsyncSession) -> tuple[str
     if SYSTEMD_SERVICES_CAPABILITY in _capability_list(agent_row.get("capabilities")):
         # Appended only when present, so other agents keep their ETag.
         parts.append(SYSTEMD_SERVICES_CAPABILITY)
+    if event_log_policy.CONDITIONS_CAPABILITY in _capability_list(agent_row.get("capabilities")):
+        # An upgraded agent must fetch again to receive the filters with conditions.
+        parts.append(event_log_policy.CONDITIONS_CAPABILITY)
     etag = _sha256("|".join(parts))
     return etag, dict(policy)
 
@@ -1111,7 +1114,9 @@ async def get_config(
     supports_details = "event_details_v1" in _capability_list(agent.get("capabilities"))
     detailed = supports_details and agent.get("platform") == "windows"
     limits = _obj("cardinality_limits")
-    filters = event_log_policy.config_filters(_arr("event_log_filters"), limits, detailed=detailed)
+    filters = event_log_policy.config_filters(
+        _arr("event_log_filters"), limits, detailed=detailed,
+        conditions=event_log_policy.CONDITIONS_CAPABILITY in _capability_list(agent.get("capabilities")))
     flags = _obj("feature_flags")
     flags["event_details"] = detailed and flags.get("event_details", True)
     if supports_details and agent.get("platform") != "windows":

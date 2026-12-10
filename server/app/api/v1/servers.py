@@ -2524,8 +2524,9 @@ async def preview_event_log_filters(
     user: User = Depends(require_permission("servers.view")),
 ):
     """What /agents/config would send for these filters and limits: to agents
-    with detailed events (Windows agent 1.14.4 or later) and to older agents.
-    Read-only; the policy editor shows it before saving."""
+    with filter conditions (Windows agent 1.16.0 or later), to agents with
+    detailed events (1.14.4 or later; lines with conditions left out) and to
+    older agents. Read-only; the policy editor shows it before saving."""
     try:
         event_log_policy.validated_limits(data.cardinality_limits)
         event_log_policy.check_policy(data.event_log_filters, data.cardinality_limits)
@@ -2533,9 +2534,19 @@ async def preview_event_log_filters(
         raise HTTPException(422, str(exc)) from exc
     return {
         "mode": event_log_policy.filter_mode(data.cardinality_limits),
+        "conditions": event_log_policy.config_filters(data.event_log_filters, data.cardinality_limits,
+                                                      detailed=True, conditions=True),
         "detailed": event_log_policy.config_filters(data.event_log_filters, data.cardinality_limits, detailed=True),
         "summary": event_log_policy.config_filters(data.event_log_filters, data.cardinality_limits, detailed=False),
     }
+
+
+@policies_router.get("/event-templates")
+async def event_filter_templates(user: User = Depends(require_permission("servers.view"))):
+    """Event filter templates the policy editor adds with one click
+    (``app.services.event_templates``); high-volume ones are listed, not offered."""
+    from app.services import event_templates
+    return {"templates": event_templates.catalogue(), "volumes": list(event_templates.VOLUMES)}
 
 
 @policies_router.get("/{policy_id}", response_model=AgentPolicyResponse)
