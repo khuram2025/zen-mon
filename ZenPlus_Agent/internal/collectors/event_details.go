@@ -18,7 +18,10 @@ import (
 
 // A bookmark belongs to the exact query, not just the channel: adding a role
 // or changing filters must not inherit a position from a narrower query.
-type detailQuery struct{ Channel, XPath, Key string }
+// System and Data are the query's predicates (XPath is built from them) so the
+// first read can add its time window to System; Message is the filter's
+// message condition, matched after reading.
+type detailQuery struct{ Channel, XPath, Key, System, Data, Message string }
 type detailEvent struct {
 	Data     map[string]any
 	Bookmark string
@@ -56,20 +59,20 @@ func detailQueries(cfg config.EventLogConfig) ([]detailQuery, error) {
 				levelValue = 0
 			}
 			base := fmt.Sprintf("Level=%d", levelValue)
-			if len(f.IDs) == 0 {
-				queries = append(queries, detailQuery{Channel: f.Channel, XPath: "*[System[" + base + "]]"})
-			}
-			for start := 0; start < len(f.IDs); start += eventIDsPerXPath {
-				terms := []string{}
-				for _, id := range f.IDs[start:min(start+eventIDsPerXPath, len(f.IDs))] {
-					terms = append(terms, fmt.Sprintf("EventID=%d", id))
-				}
-				queries = append(queries, detailQuery{Channel: f.Channel, XPath: "*[System[" + base + " and (" + strings.Join(terms, " or ") + ")]]"})
+			data := filterDataPredicate(f)
+			for _, system := range filterSystemPredicates(f, base) {
+				queries = append(queries, detailQuery{Channel: f.Channel, XPath: eventXPath(system, data),
+					System: system, Data: data, Message: f.Message})
 			}
 		}
 	}
 	for i := range queries {
-		sum := sha256.Sum256([]byte(queries[i].Channel + "\x00" + queries[i].XPath))
+		key := queries[i].Channel + "\x00" + queries[i].XPath
+		if queries[i].Message != "" {
+			// A different message condition is a different query: its own position.
+			key += "\x00message\x00" + strings.ToLower(queries[i].Message)
+		}
+		sum := sha256.Sum256([]byte(key))
 		queries[i].Key = hex.EncodeToString(sum[:])
 	}
 	return queries, nil
@@ -122,10 +125,16 @@ func collectEventDetails(ctx context.Context, cfg config.EventLogConfig, cursors
 				missing = appendOnce(missing, q.Channel)
 			}
 		}
-		accepted := 0
+		accepted, filtered := 0, 0
 		for _, event := range read.Events {
 			uid, _ := event.Data["event_uid"].(string)
 			if seen[uid] {
+				result.EventCursors[q.Key] = event.Bookmark
+				continue
+			}
+			if !messageMatches(q.Message, event.Data["message"]) {
+				// Read and passed over: the position moves on, nothing is sent.
+				filtered++
 				result.EventCursors[q.Key] = event.Bookmark
 				continue
 			}
@@ -148,6 +157,9 @@ func collectEventDetails(ctx context.Context, cfg config.EventLogConfig, cursors
 			status["last_event_at"] = event.Data["event_time"]
 		}
 		status["collected"] = accepted
+		if q.Message != "" {
+			status["filtered"] = filtered
+		}
 		statuses = append(statuses, status)
 	}
 	result.Inventory["event_collection"] = map[string]any{"queries": statuses, "bytes": usedBytes, "events": maxEvents - remaining, "max_events": maxEvents, "max_bytes": maxBytes, "interval_s": max(60, cfg.IntervalSeconds), "checked_at": time.Now().UTC().Format(time.RFC3339)}

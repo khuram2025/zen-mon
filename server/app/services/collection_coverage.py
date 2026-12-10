@@ -30,7 +30,7 @@ import json
 import logging
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -382,7 +382,41 @@ def clock_cell(row: dict, status: Optional[dict]) -> dict:
     return cell("ok", measured, note or f"{skew:+.0f} s")
 
 
-def prerequisites_cell(row: dict, status: Optional[dict], now: datetime) -> dict:
+def needed_prerequisites(row: dict) -> list[str]:
+    """Prerequisites the agent's effective event filters depend on
+    (``event_templates.needed_prerequisites``); none while event collection is off."""
+    from app.services import event_log_policy, event_templates
+
+    if row.get("platform") not in (None, "windows"):
+        return []
+    flags = _json_obj(row.get("feature_flags"))
+    if agent_collection._flag_off(flags, "events"):
+        return []
+    caps = _caps(row.get("capabilities"))
+    raw = row.get("event_log_filters")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = []
+    filters = event_log_policy.config_filters(
+        raw if isinstance(raw, list) else [], _json_obj(row.get("cardinality_limits")),
+        detailed="event_details_v1" in caps, conditions=event_log_policy.CONDITIONS_CAPABILITY in caps)
+    return event_templates.needed_prerequisites(filters)
+
+
+def _json_obj(value) -> dict:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def prerequisites_cell(row: dict, status: Optional[dict], now: datetime, needed: Iterable[str] = ()) -> dict:
+    """Error when a prerequisite the policy's event filters need is missing
+    (those filters can never return an event); attention for any other missing one."""
     if row.get("platform") not in (None, "windows"):
         return cell("na")
     if CAPABILITY not in _caps(row.get("capabilities")):
@@ -395,6 +429,12 @@ def prerequisites_cell(row: dict, status: Optional[dict], now: datetime) -> dict
     unknown = [PREREQUISITES[p["key"]] for p in prereqs if p["state"] == "unknown"]
     if (now - checked).total_seconds() > HOST_CHECK_STALE_S:
         return cell("unknown", checked, "last check is out of date")
+    needed = set(needed)
+    blocking = [PREREQUISITES[p["key"]] for p in prereqs if p["state"] == "missing" and p["key"] in needed]
+    if blocking:
+        others = [m for m in missing if m not in blocking]
+        return cell("error", checked, "the policy collects events that need: " + ", ".join(blocking)
+                    + (" (missing; also missing: " + ", ".join(others) + ")" if others else " (missing)"))
     if missing:
         return cell("warning", checked, "missing: " + ", ".join(missing))
     if unknown:
@@ -431,7 +471,8 @@ SELECT DISTINCT ON (s.id)
        COALESCE(p.metric_interval_s, fb.metric_interval_s) AS metric_interval_s,
        COALESCE(p.upload_interval_s, fb.upload_interval_s) AS upload_interval_s,
        COALESCE(p.feature_flags, fb.feature_flags) AS feature_flags,
-       COALESCE(p.cardinality_limits, fb.cardinality_limits) AS cardinality_limits
+       COALESCE(p.cardinality_limits, fb.cardinality_limits) AS cardinality_limits,
+       CASE WHEN p.id IS NULL THEN fb.event_log_filters ELSE p.event_log_filters END AS event_log_filters
 FROM agents a
 JOIN servers s ON s.id = a.server_id
 LEFT JOIN agent_policies p ON p.id = a.policy_id
@@ -456,7 +497,7 @@ def build_row(row: dict, states: dict, latest: dict, recent: Optional[dict], now
              "version": version_cell(row, latest), "policy": policy_cell(row, now)}
     cells.update(collector_cells(row, assessed, status))
     cells["clock"] = clock_cell(row, status)
-    cells["prerequisites"] = prerequisites_cell(row, status, now)
+    cells["prerequisites"] = prerequisites_cell(row, status, now, needed_prerequisites(row))
     cells["data_loss"] = data_loss_cell(row, status, recent)
     if row.get("status") == "disabled":
         cells = {m: (c if m in ("heartbeat", "version") else cell("off", None, "agent disabled"))

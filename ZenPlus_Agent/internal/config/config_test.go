@@ -240,6 +240,8 @@ func TestEventLogFiltersRoundTripExactly(t *testing.T) {
 	want := []EventLogFilter{
 		{Channel: "System", Levels: []string{"Error", "Warning"}, IDs: []int{41, 6008}},
 		{Channel: "Microsoft-Windows-PowerShell/Operational", Levels: []string{"Information"}, IDs: []int{4103, 4104}},
+		{Channel: "Security", Levels: []string{"audit"}, Provider: "Microsoft-Windows-Security-Auditing", ExcludeIDs: []int{4624},
+			Field: &EventFieldMatch{Name: "TargetUserName", Value: "admin"}, Message: "denied"},
 	}
 	cfg.Collectors.EventLog.Filters = &want
 	cfg.Collectors.EventLog.Channels = nil

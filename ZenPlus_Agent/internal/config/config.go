@@ -119,6 +119,19 @@ type EventLogFilter struct {
 	Channel string   `yaml:"channel" json:"channel"`
 	Levels  []string `yaml:"levels" json:"levels"`
 	IDs     []int    `yaml:"ids,omitempty" json:"ids,omitempty"`
+	// Conditions (event_filter_v2, agent 1.16.0). Provider, excluded IDs and
+	// the field are part of the event log query; Message is matched (case
+	// insensitive, contained) against the rendered message of detailed events.
+	Provider   string           `yaml:"provider,omitempty" json:"provider,omitempty"`
+	ExcludeIDs []int            `yaml:"exclude_ids,omitempty" json:"exclude_ids,omitempty"`
+	Field      *EventFieldMatch `yaml:"field,omitempty" json:"field,omitempty"`
+	Message    string           `yaml:"message,omitempty" json:"message,omitempty"`
+}
+
+// EventFieldMatch is an exact match on one named EventData field.
+type EventFieldMatch struct {
+	Name  string `yaml:"name" json:"name"`
+	Value string `yaml:"value" json:"value"`
 }
 
 type SpoolConfig struct {

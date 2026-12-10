@@ -44,6 +44,7 @@ list `/agents/config` sends) and says whether the events are collected:
 | --- | --- |
 | Collected | Every event ID is named on the channel |
 | Collected if the event's level is collected | The channel is collected for whole levels; it depends on the event's level |
+| Collected only when the event also meets the policy filter's provider, field or message condition | The ID is collected only through a filter with a condition the rule does not share (`docs/event-filter-templates.md`); excluded IDs count as not collected |
 | Only some of the event IDs are collected | At least one ID is not collected |
 | Not collected by the agent policy | None is, or the policy turns event collection off |
 | Agent too old to send single events | The agent lacks `event_details_v1` |

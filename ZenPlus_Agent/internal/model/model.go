@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const AgentVersion = "1.15.0"
+const AgentVersion = "1.16.0"
 
 var AgentCapabilities = []string{
 	"event_details_v1",
@@ -23,6 +23,11 @@ var AgentCapabilities = []string{
 	// collector status, data loss counters, missing event channels,
 	// prerequisites and the time source).
 	"collection_status_v1",
+	// event_filter_v2: event-log filters may also name a provider, excluded
+	// event IDs, one EventData field and message text. The appliance sends
+	// such filters only to agents with this flag (older agents would ignore
+	// the conditions and collect more than asked).
+	"event_filter_v2",
 }
 
 type Metric struct {
@@ -262,9 +267,19 @@ type AgentConfigResponse struct {
 }
 
 type EventLogFilter struct {
-	Channel string   `json:"channel" yaml:"channel"`
-	Levels  []string `json:"levels" yaml:"levels"`
-	IDs     []int    `json:"ids,omitempty" yaml:"ids,omitempty"`
+	Channel    string           `json:"channel" yaml:"channel"`
+	Levels     []string         `json:"levels" yaml:"levels"`
+	IDs        []int            `json:"ids,omitempty" yaml:"ids,omitempty"`
+	Provider   string           `json:"provider,omitempty" yaml:"provider,omitempty"`
+	ExcludeIDs []int            `json:"exclude_ids,omitempty" yaml:"exclude_ids,omitempty"`
+	Field      *EventFieldMatch `json:"field,omitempty" yaml:"field,omitempty"`
+	Message    string           `json:"message,omitempty" yaml:"message,omitempty"`
+}
+
+// EventFieldMatch is an exact match on one named EventData field.
+type EventFieldMatch struct {
+	Name  string `json:"name" yaml:"name"`
+	Value string `json:"value" yaml:"value"`
 }
 
 type ResultsResponse struct {

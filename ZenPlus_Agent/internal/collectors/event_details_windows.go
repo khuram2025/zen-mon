@@ -61,7 +61,11 @@ func formatDetailedMessage(event uintptr, provider string) string {
 func openDetailedQuery(q detailQuery, initial bool) (uintptr, error) {
 	query := q.XPath
 	if initial {
-		query = strings.TrimSuffix(query, "]]") + " and TimeCreated[timediff(@SystemTime) <= 300000]]]"
+		if q.System != "" {
+			query = eventXPath(q.System+" and TimeCreated[timediff(@SystemTime) <= 300000]", q.Data)
+		} else {
+			query = strings.TrimSuffix(query, "]]") + " and TimeCreated[timediff(@SystemTime) <= 300000]]]"
+		}
 	}
 	c, err := windows.UTF16PtrFromString(q.Channel)
 	if err != nil {

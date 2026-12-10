@@ -381,9 +381,15 @@ func applyControllerConfig(current config.Config, remote model.AgentConfigRespon
 		filters := make([]config.EventLogFilter, len(remote.EventLogFilters))
 		for i, filter := range remote.EventLogFilters {
 			filters[i] = config.EventLogFilter{
-				Channel: filter.Channel,
-				Levels:  cloneStrings(filter.Levels),
-				IDs:     cloneInts(filter.IDs),
+				Channel:    filter.Channel,
+				Levels:     cloneStrings(filter.Levels),
+				IDs:        cloneInts(filter.IDs),
+				Provider:   filter.Provider,
+				ExcludeIDs: cloneInts(filter.ExcludeIDs),
+				Message:    filter.Message,
+			}
+			if filter.Field != nil {
+				filters[i].Field = &config.EventFieldMatch{Name: filter.Field.Name, Value: filter.Field.Value}
 			}
 		}
 		next.Collectors.EventLog.Filters = &filters
