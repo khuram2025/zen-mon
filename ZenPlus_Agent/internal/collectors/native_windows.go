@@ -353,9 +353,8 @@ func countEvents(q eventLogQuery) (int, []int, error) {
 			evtQueryChannelPath|evtQueryReverseDirection)
 		if results == 0 {
 			if errors.Is(callErr, errorEvtChannelNotFound) {
-				// Get-WinEvent -ErrorAction SilentlyContinue reported an
-				// absent channel as zero events; keep that behaviour.
-				return 0, nil, nil
+				// Absent, not empty: reported as a collection error.
+				return 0, nil, channelNotFound(q.Channel)
 			}
 			return count, sample, fmt.Errorf("query %s: %w", q.Channel, callErr)
 		}

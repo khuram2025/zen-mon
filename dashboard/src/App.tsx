@@ -85,6 +85,7 @@ import { ServerInventoryPage } from '@/pages/servers/ServersPage'
 import { VirtualizationPage } from '@/pages/VirtualizationPage'
 import { ServerDetailPage } from '@/pages/servers/detail/ServerDetailPage'
 import { AgentFleetPage } from '@/pages/servers/AgentFleetPage'
+import { CollectionCoveragePage } from '@/pages/servers/CollectionCoveragePage'
 import { AgentPoliciesPage } from '@/pages/servers/AgentPoliciesPage'
 import { BaselinesPage } from '@/pages/servers/BaselinesPage'
 import { NetflowForensicsPage } from '@/pages/netflow'
@@ -191,6 +192,7 @@ export default function App() {
         <Route path="virtualization" element={<VirtualizationPage />} />
         <Route path="servers/:id" element={<ServerDetailPage />} />
         <Route path="server-agents" element={<AgentFleetPage />} />
+        <Route path="collection-coverage" element={<CollectionCoveragePage />} />
         <Route path="agent-policies" element={<AgentPoliciesPage />} />
         <Route path="server-baselines" element={<BaselinesPage />} />
         <Route path="server-baselines/:baselineId" element={<BaselineDetailPage />} />

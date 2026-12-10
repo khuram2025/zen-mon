@@ -44,7 +44,7 @@ export const SOURCE_LABEL: Record<RuleSource, string> = Object.fromEntries(
 const SERVICE_METRICS = new Set(['service_tls_days', 'service_response_ms'])
 const VIRT_METRICS = new Set(['vm_host_disconnected', 'vm_datastore_pct', 'vm_alarm'])
 /** Agent monitoring gaps, scoped like agent servers (all, a group, a tag). */
-export const AGENT_GAP_METRICS = new Set(['agent_no_metrics', 'agent_enrolment_stalled', 'agent_collector_failing'])
+export const AGENT_GAP_METRICS = new Set(['agent_no_metrics', 'agent_enrolment_stalled', 'agent_collector_failing', 'agent_data_lost'])
 const GAP_METRICS = new Set(['snmp_unreachable', ...AGENT_GAP_METRICS])
 
 /** The family a stored rule belongs to (the wizard source it opens on; the rule list's filter). */
@@ -209,6 +209,9 @@ export const METRICS: ReadonlyArray<MetricSpec> = [
   { key: 'agent_collector_failing', label: 'Agent collection failing (minutes)', short: 'Agent collection failing', source: 'gap', kind: 'level', unit: ' min',
     operators: ['>', '>='], min: 1, max: 10080, single: true, clearLevel: false, defaults: { operator: '>=', threshold: 30 },
     hint: 'Minutes one collector (performance metrics, processes, services, Windows events, inventory) has reported an error, or delivered nothing past its usual interval, while the agent is online. One alert per server and collector; collectors turned off in the policy are not judged.' },
+  { key: 'agent_data_lost', label: 'Agent data lost (collections in the last hour)', short: 'Agent data lost', source: 'gap', kind: 'level', unit: ' collections',
+    operators: ['>', '>='], min: 1, max: 10080, single: true, clearLevel: false, defaults: { operator: '>=', threshold: 1 },
+    hint: 'Collections the agent dropped before they reached the appliance in the last hour: over the payload limit, spool full, deleted unsent by the spool limit, or refused by the appliance. Agents 1.15.0 and later; older agents have no reading.' },
   // Virtualisation.
   { key: 'vm_host_disconnected', label: 'ESXi host disconnected', short: 'Host disconnected', source: 'virtualization', kind: 'flag',
     fixed: { operator: '==', threshold: 1 },

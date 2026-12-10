@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -45,6 +46,18 @@ type Store struct {
 	indexMu    sync.Mutex
 	index      map[uint64]recordMeta
 	indexBytes int64
+
+	// Loss counters since the store was opened (the agent's collection
+	// status): queued batches deleted unsent by the age or size limit, and
+	// batches moved to quarantine (refused by the appliance for good).
+	prunedBatches      atomic.Uint64
+	quarantinedBatches atomic.Uint64
+}
+
+// LossCounts returns the batches pruned unsent and quarantined since the
+// store was opened.
+func (s *Store) LossCounts() (pruned, quarantined uint64) {
+	return s.prunedBatches.Load(), s.quarantinedBatches.Load()
 }
 
 type Record struct {
@@ -272,6 +285,7 @@ func (s *Store) enqueue(batchID string, payload []byte, maxBytes int64, cursors 
 	if err == nil {
 		s.indexAdd(seq, recordMeta{size: rec.Size, createdAt: rec.CreatedAt})
 		s.indexRemove(pruned...)
+		s.prunedBatches.Add(uint64(len(pruned)))
 	}
 	return seq, err
 }
@@ -498,6 +512,7 @@ func (s *Store) Quarantine(key uint64, now time.Time, lastError string) error {
 	}
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
+	moved := false
 	err := s.db.Update(func(tx *bolt.Tx) error {
 		active := tx.Bucket(bucketBatches)
 		quarantine := tx.Bucket(bucketQuarantine)
@@ -538,10 +553,14 @@ func (s *Store) Quarantine(key uint64, now time.Time, lastError string) error {
 		if err := active.Delete(encodedKey); err != nil {
 			return err
 		}
+		moved = true
 		return pruneQuarantine(tx, now.UTC(), 0)
 	})
 	if err == nil {
 		s.indexRemove(key)
+		if moved {
+			s.quarantinedBatches.Add(1)
+		}
 	}
 	return err
 }
@@ -668,6 +687,7 @@ func (s *Store) Prune(maxAge time.Duration, maxBytes int64) error {
 	})
 	if err == nil {
 		s.indexRemove(removed...)
+		s.prunedBatches.Add(uint64(len(removed)))
 	}
 	return err
 }

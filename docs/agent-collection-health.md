@@ -12,7 +12,9 @@ whole role preset. This page describes what replaced each of those.
 Code: `server/app/services/agent_collection.py` (collectors, enrolment,
 versions), `monitoring_gap_alert_service.py` (rules),
 `event_log_policy.py` (event filters). Schema: `migrate-220` (PostgreSQL),
-`migrate-221` (ClickHouse).
+`migrate-221` (ClickHouse). Phase 1 part 2 adds the agent's own view of
+each collector, data loss, missing channels, event prerequisites and the time
+source, and the Servers › Collection Coverage page: `docs/collection-coverage.md`.
 
 ## Collectors
 
@@ -92,7 +94,8 @@ the upgrade read 0.
 Two monitoring gap metrics (`docs/monitoring-gap-alerts.md`):
 `agent_enrolment_stalled` and `agent_collector_failing`, both offered as
 recommended rules (≥ 30 minutes, warning, P3; nothing is created until an
-operator accepts one).
+operator accepts one). `agent_data_lost` (Phase 1 part 2,
+`docs/collection-coverage.md`) counts collections the agent dropped.
 
 ## Event filters and the role preset
 

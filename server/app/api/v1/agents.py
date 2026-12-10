@@ -7,7 +7,6 @@ this module hosts the per-host agent runtime endpoints:
     POST  /api/v1/agents/heartbeat        keep-alive + status
     GET   /api/v1/agents/config           fetch signed policy config (ETag aware)
     POST  /api/v1/agents/results/host     batched host metric upload
-    POST  /api/v1/agents/events           status events
     POST  /api/v1/agents/diagnostics      diagnostics bundle metadata
     GET   /api/v1/agents/packages/manifest  latest package per channel
     POST  /api/v1/agents/commands/poll    poll for queued commands
@@ -53,7 +52,6 @@ from app.schemas.agent import (
     AgentDiagnosticsUpload,
     AgentEnrollRequest,
     AgentEnrollResponse,
-    AgentEventsBatch,
     AgentHeartbeatRequest,
     AgentHeartbeatResponse,
     AgentPackagesManifest,
@@ -62,7 +60,7 @@ from app.schemas.agent import (
     NetworkCaptureUpload,
 )
 from app.services import license_capacity, package_digest
-from app.services import event_log_policy, storage_backpressure
+from app.services import collection_coverage, event_log_policy, storage_backpressure
 from app.services.agent_package_names import (
     FLAVOR_FULL,
     FLAVOR_PATTERN,
@@ -962,6 +960,9 @@ async def heartbeat(
             "ip": client_ip, "id": agent["id"],
         },
     )
+    if data.collection is not None:
+        # Agents 1.15.0+: the agent's own collection status (collection_coverage).
+        await collection_coverage.record_status(db, agent, data.collection)
     # Roll server.last_seen.
     if agent.get("server_id"):
         await _sync_server_identity(
@@ -1048,6 +1049,24 @@ async def heartbeat(
 
 # ── Config ───────────────────────────────────────────────────────────
 
+async def _record_config_fetch(db: AsyncSession, agent: dict, policy) -> None:
+    """When the agent last fetched its configuration and which policy revision
+    it got (collection coverage, "Policy applied"). Never fails the fetch."""
+    try:
+        async with db.begin_nested():
+            await db.execute(
+                text("""UPDATE agents SET config_fetched_at = NOW(),
+                                          config_fetched_policy_id = :pid,
+                                          config_fetched_policy_at = :pat
+                        WHERE id = :id"""),
+                {"pid": policy.get("id"), "pat": policy.get("updated_at"), "id": agent["id"]},
+            )
+        await db.commit()
+    except Exception:
+        logger.warning("config fetch not recorded for agent %s", agent.get("id"), exc_info=True)
+        await db.rollback()
+
+
 @router.get("/config", response_model=AgentConfigResponse)
 async def get_config(
     request: Request,
@@ -1058,6 +1077,7 @@ async def get_config(
 ):
     agent = await _authenticate(x_agent_id, _strip_bearer(authorization), db)
     etag, policy = await _config_etag_for_agent(agent, db)
+    await _record_config_fetch(db, agent, policy)
 
     if if_none_match and if_none_match.strip('"') == etag:
         return Response(status_code=304)
@@ -1337,21 +1357,6 @@ async def post_results(
         ok=True, accepted=accepted, rejected=rejected, duplicates=0,
         errors=response_errors,
     )
-
-
-# ── Events ───────────────────────────────────────────────────────────
-
-@router.post("/events")
-async def post_events(
-    data: AgentEventsBatch,
-    db: AsyncSession = Depends(get_db),
-    x_agent_id: str = Header(default=""),
-    authorization: str = Header(default=""),
-):
-    agent = await _authenticate(x_agent_id, _strip_bearer(authorization), db)
-    # Simple noop v1: write to logger; events ingestion expanded later.
-    logger.info("agent.events agent=%s count=%d", agent["id"], len(data.events))
-    return {"ok": True, "accepted": len(data.events)}
 
 
 # ── Diagnostics ──────────────────────────────────────────────────────

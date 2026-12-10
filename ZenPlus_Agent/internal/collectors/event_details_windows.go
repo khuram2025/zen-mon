@@ -73,6 +73,9 @@ func openDetailedQuery(q detailQuery, initial bool) (uintptr, error) {
 	}
 	h, _, callErr := procEvtQuery.Call(0, uintptr(unsafe.Pointer(c)), uintptr(unsafe.Pointer(x)), evtQueryChannelPath)
 	if h == 0 {
+		if errors.Is(callErr, errorEvtChannelNotFound) {
+			return 0, channelNotFound(q.Channel)
+		}
 		return 0, callErr
 	}
 	return h, nil

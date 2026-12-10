@@ -325,15 +325,17 @@ def _validate_monitoring_gap(rule: dict) -> None:
     if len(items) != 1 or items[0].get("metric") != rule.get("metric", items[0].get("metric")):
         raise HTTPException(status_code=422, detail="Monitoring gap rules take a single condition")
     c = items[0]
+    # agent_data_lost counts collections lost in an hour; the others are minutes.
+    unit = "collections" if c.get("metric") == gap.AGENT_DATA_LOST else "minutes"
     if (c.get("operator") or "").strip() not in gap.OPERATORS:
-        raise HTTPException(status_code=422, detail="Use > or >= minutes for a monitoring gap")
+        raise HTTPException(status_code=422, detail=f"Use > or >= {unit} for a monitoring gap")
     try:
         minutes = float(c.get("threshold"))
     except (TypeError, ValueError):
-        raise HTTPException(status_code=422, detail="The gap in minutes is required") from None
+        raise HTTPException(status_code=422, detail=f"The gap in {unit} is required") from None
     if not 1 <= minutes <= gap.MAX_MINUTES:
         raise HTTPException(status_code=422,
-                            detail=f"The gap must be between 1 and {gap.MAX_MINUTES} minutes")
+                            detail=f"The gap must be between 1 and {gap.MAX_MINUTES} {unit}")
     if c.get("reset_threshold") is not None:
         raise HTTPException(status_code=422,
                             detail="A monitoring gap clears when data returns; it takes no clear level")

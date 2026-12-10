@@ -1,0 +1,81 @@
+// Collection coverage page (GET /agent-fleet/coverage): filters, CSV export, the sidebar entry, and the
+// agent_data_lost rule in the wizard catalogue. NemesIIS response plan, Phase 1 part 2.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { build } from 'esbuild'
+
+const src = path.join(process.cwd(), 'src')
+const aliasPlugin = {
+  name: 'app-alias',
+  setup(b) {
+    b.onResolve({ filter: /^@\// }, (args) => b.resolve(`./${args.path.slice(2)}`, { resolveDir: src, kind: args.kind }))
+  },
+}
+
+async function load(contents) {
+  const out = await build({
+    stdin: { contents, resolveDir: process.cwd(), loader: 'ts' },
+    bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022',
+    plugins: [aliasPlugin], logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString('base64')}`)
+}
+
+const C = await load(`export * from './src/pages/servers/collectionCoverage'`)
+const K = await load(`export * from './src/components/forms/alertRuleCatalog'`)
+
+const cell = (state, detail = null) => ({ state, at: null, detail })
+const MODULES = ['heartbeat', 'enrolment', 'version', 'policy', 'metrics', 'processes', 'events', 'services',
+  'inventory', 'clock', 'prerequisites', 'data_loss']
+const row = (name, overrides = {}, extra = {}) => ({
+  server_id: name, server_name: name, ip: '10.0.0.1', agent_id: `a-${name}`, platform: 'windows', version: '1.15.0',
+  policy: 'Windows Baseline', status_reported_at: null, time_source: null, prerequisites: [], overall: 'ok',
+  cells: Object.fromEntries(MODULES.map((m) => [m, overrides[m] || cell('ok')])), ...extra,
+})
+const rows = [
+  row('web-01', { events: cell('error', 'System: The RPC server is unavailable') }, { overall: 'problem' }),
+  row('db-01', { prerequisites: cell('warning', 'missing: Sysmon') }, { overall: 'attention' }),
+  row('app-01', { clock: cell('unknown', 'not measured yet') }, { overall: 'attention' }),
+  row('lin-01', { events: cell('na'), prerequisites: cell('na') }, { platform: 'linux' }),
+]
+
+const f = (patch) => C.filterRows(rows, { ...C.EMPTY_FILTER, ...patch }).map((r) => r.server_name)
+assert.deepEqual(f({}), ['web-01', 'db-01', 'app-01', 'lin-01'])
+assert.deepEqual(f({ state: 'problem' }), ['web-01'], 'error or late in any module')
+assert.deepEqual(f({ state: 'attention' }), ['db-01', 'app-01'], 'attention or unknown')
+assert.deepEqual(f({ module: 'events', state: 'error' }), ['web-01'])
+assert.deepEqual(f({ module: 'clock', state: 'error' }), [], 'a module filter looks only at that module')
+assert.deepEqual(f({ module: 'events', state: 'na' }), ['lin-01'])
+assert.deepEqual(f({ platform: 'linux' }), ['lin-01'])
+assert.deepEqual(f({ q: 'DB-' }), ['db-01'])
+assert.equal(C.STATE_TONE.unknown === 'success', false, 'unknown is never shown as OK')
+
+const modules = MODULES.map((key) => ({ key, label: key }))
+const csv = C.coverageCsv([row('=cmd|calc', { events: cell('error', 'a, "quoted" error') })], modules)
+const [header, line] = csv.trim().split('\r\n')
+assert(header.startsWith('Server,IP address,Platform,Agent version,Policy,Overall,heartbeat,heartbeat detail,heartbeat time'))
+assert(line.startsWith("'=cmd|calc,"), 'a formula-like value is neutralised')
+assert(line.includes('Error,"a, ""quoted"" error"'), 'commas and quotes are escaped')
+
+// Sidebar, route, API.
+const nav = fs.readFileSync('src/components/layout/navigation.ts', 'utf8')
+assert(nav.includes("to: '/collection-coverage', label: 'Collection Coverage'") && /collection-coverage'[^\n]*permission: 'servers\.view'/.test(nav),
+  'the sidebar entry declares servers.view')
+const app = fs.readFileSync('src/App.tsx', 'utf8')
+assert(app.includes('path="collection-coverage" element={<CollectionCoveragePage />}'))
+const page = fs.readFileSync('src/pages/servers/CollectionCoveragePage.tsx', 'utf8')
+assert(page.includes("api.get('/agent-fleet/coverage')"))
+assert(!/text-\[\d+px\]/.test(page), 'rem type scale only')
+const catalog = JSON.parse(fs.readFileSync('../server/app/core/page_catalog.json', 'utf8'))
+assert(JSON.stringify(catalog).includes('/collection-coverage'), 'page catalog regenerated')
+
+// The data loss rule.
+const spec = K.METRIC_SPECS ? K.METRIC_SPECS.find((m) => m.key === 'agent_data_lost') : null
+const catalogSrc = fs.readFileSync('src/components/forms/alertRuleCatalog.ts', 'utf8')
+assert(spec || catalogSrc.includes("key: 'agent_data_lost'"), 'agent_data_lost is in the wizard catalogue')
+assert(K.AGENT_GAP_METRICS.has('agent_data_lost'))
+const wiz = fs.readFileSync('src/components/forms/AlertRuleWizardDialog.tsx', 'utf8')
+assert(wiz.includes("'agent_collector_failing', 'agent_data_lost'].includes(rule.metric)"), 'a saved data loss rule opens as a gap rule')
+
+console.log('Collection coverage: filters by module and state (unknown never OK), CSV export escapes formulas and quotes, sidebar entry with servers.view and page catalog, agent_data_lost in the wizard.')

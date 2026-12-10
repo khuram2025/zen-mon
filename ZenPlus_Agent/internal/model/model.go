@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-const AgentVersion = "1.14.5"
+const AgentVersion = "1.15.0"
 
 var AgentCapabilities = []string{
 	"event_details_v1",
@@ -19,6 +19,10 @@ var AgentCapabilities = []string{
 	// set_monitoring_profile: switch between server monitoring and APM,
 	// installing or removing the APM components as needed.
 	"monitoring_profile_v1",
+	// collection_status_v1: the heartbeat carries a Collection block (per
+	// collector status, data loss counters, missing event channels,
+	// prerequisites and the time source).
+	"collection_status_v1",
 }
 
 type Metric struct {
@@ -78,6 +82,68 @@ type Heartbeat struct {
 	PackageFlavor string `json:"package_flavor,omitempty"`
 	// MonitoringProfile is infrastructure, apm or combined.
 	MonitoringProfile string `json:"monitoring_profile,omitempty"`
+	// Collection is absent from agents before 1.15.0 (collection_status_v1).
+	Collection *CollectionStatus `json:"collection,omitempty"`
+}
+
+// CollectionStatus is the agent's own account of its collection: what each
+// collector last did, what data it lost and why, event channels that do not
+// exist, host settings that data depends on, and the time source.
+type CollectionStatus struct {
+	Collectors      map[string]CollectorStatus `json:"collectors"`
+	Losses          LossCounters               `json:"losses"`
+	MissingChannels []string                   `json:"missing_channels"`
+	// Prerequisites and TimeSource are checked every 15 minutes; CheckedAt is
+	// when. Nil CheckedAt: not checked yet.
+	Prerequisites []Prerequisite `json:"prerequisites"`
+	TimeSource    *TimeSource    `json:"time_source,omitempty"`
+	CheckedAt     *time.Time     `json:"checked_at,omitempty"`
+}
+
+// CollectorStatus covers one collector since the agent started.
+type CollectorStatus struct {
+	LastRun     *time.Time `json:"last_run,omitempty"`
+	LastSuccess *time.Time `json:"last_success,omitempty"`
+	LastError   string     `json:"last_error,omitempty"`
+	ErrorSince  *time.Time `json:"error_since,omitempty"`
+	DurationMS  int64      `json:"duration_ms"`
+	Runs        uint64     `json:"runs"`
+	Failures    uint64     `json:"failures"`
+}
+
+// LossCounters count data the agent collected and never delivered, since
+// Since (the agent's start). Each count is batches (one collection each).
+type LossCounters struct {
+	Since time.Time `json:"since"`
+	// PayloadTooLarge: a collection over the payload limit, dropped.
+	PayloadTooLarge uint64 `json:"payload_too_large"`
+	// SpoolFull: a collection the spool refused (full or failing), dropped.
+	// Windows event details are kept behind their checkpoint and re-read.
+	SpoolFull uint64 `json:"spool_full"`
+	// Pruned: queued batches deleted unsent by the spool's age or size limit.
+	Pruned uint64 `json:"pruned"`
+	// Quarantined: batches the appliance refused for good.
+	Quarantined uint64     `json:"quarantined"`
+	LastLossAt  *time.Time `json:"last_loss_at,omitempty"`
+	LastLoss    string     `json:"last_loss,omitempty"`
+}
+
+// Prerequisite is one host setting collected data depends on. State is ok,
+// missing or unknown (could not be read); the agent never changes it.
+type Prerequisite struct {
+	Key    string `json:"key"`
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// TimeSource is where the host takes its time from. Synchronized and
+// LastSync are nil when they could not be read.
+type TimeSource struct {
+	Source       string     `json:"source,omitempty"`
+	Type         string     `json:"type,omitempty"`
+	Synchronized *bool      `json:"synchronized,omitempty"`
+	LastSync     *time.Time `json:"last_sync,omitempty"`
+	Detail       string     `json:"detail,omitempty"`
 }
 
 type APMGatewayStatus struct {

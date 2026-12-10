@@ -419,6 +419,10 @@ class AgentHeartbeatRequest(BaseModel):
     # Absent from agents before 1.14.2.
     package_flavor: Optional[PackageFlavor] = None
     monitoring_profile: Optional[MonitoringProfile] = None
+    # Agents 1.15.0+ (collection_status_v1): per collector status, data loss
+    # counters, missing channels, prerequisites, time source. Validated and
+    # bounded by app.services.collection_coverage.validate_status.
+    collection: Optional[Dict[str, Any]] = None
 
 
 class AgentHeartbeatResponse(BaseModel):
@@ -502,11 +506,6 @@ class AgentResultsResponse(BaseModel):
     duplicates: int = 0
     backpressure: Optional[Dict[str, Any]] = None
     errors: List[str] = Field(default_factory=list)
-
-
-class AgentEventsBatch(BaseModel):
-    agent_id: str
-    events: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class AgentDiagnosticsUpload(BaseModel):

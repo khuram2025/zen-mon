@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -91,6 +92,8 @@ func collectEventDetails(ctx context.Context, cfg config.EventLogConfig, cursors
 	seen := map[string]bool{}
 	result.EventCursors = map[string]string{}
 	statuses := []map[string]any{}
+	missing := []string{}
+	defer func() { setMissingChannels(missing) }()
 	for i, q := range queries {
 		// Keep only active query keys; policy changes cannot grow state forever.
 		if old := cursors[q.Key]; old != "" {
@@ -115,6 +118,9 @@ func collectEventDetails(ctx context.Context, cfg config.EventLogConfig, cursors
 		if readErr != nil {
 			status["error"] = truncateUTF8(readErr.Error(), 256)
 			result.Errors["event_log:"+q.Channel] = readErr.Error()
+			if errors.Is(readErr, ErrChannelNotFound) {
+				missing = appendOnce(missing, q.Channel)
+			}
 		}
 		accepted := 0
 		for _, event := range read.Events {
