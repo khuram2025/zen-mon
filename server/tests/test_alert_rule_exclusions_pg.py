@@ -195,7 +195,7 @@ def test_rules_for_a_device_show_shared_and_own_rules_with_their_exclusion(world
     items = {i["id"]: i for i in out["items"]}
     assert set(items) == {down, tagged, own}
     assert items[down]["shared"] and items[down]["active"] and items[down]["excluded"] is None
-    assert items[down]["scope"]["label"] == "All devices and servers"
+    assert items[down]["scope"]["label"] == "All devices"
     assert items[tagged]["active"] is False and items[tagged]["excluded"]["asset_id"] == dev
     assert items[own]["shared"] is False and items[own]["active"] is True
     assert [i["id"] for i in out["items"]][-1] == own          # shared rules first
@@ -228,14 +228,16 @@ def test_pinned_and_non_applicable_rules_cannot_be_excluded(world):
     assert db.scalar("SELECT count(*) FROM alert_rule_exclusions") == 0
 
 
-def test_device_down_can_be_excluded_for_a_server_it_covers(world):
+def test_device_down_is_a_device_rule_and_not_excluded_for_servers(world):
+    # A silent agent is Agent offline, never Device Down (server_availability):
+    # there is nothing of Device Down's to turn off for a server.
     db = world.db
     srv = add_server(db, "db-01")
     down = add_rule(db, "Device Down", "ping_status", operator="eq", trigger="down")
     with manager(db) as c:
         assert c.post(f"/api/v1/alert-rules/{down}/exclusions",
-                      json={"asset_kind": "server", "asset_id": srv}).status_code == 200
-        assert c.get(f"/api/v1/alert-rules/{down}/exclusions").json()["kinds"] == ["device", "server"]
+                      json={"asset_kind": "server", "asset_id": srv}).status_code == 422
+        assert c.get(f"/api/v1/alert-rules/{down}/exclusions").json()["kinds"] == ["device"]
 
 
 def test_only_rule_managers_change_exclusions_and_only_for_assets_they_see(world):
@@ -356,12 +358,12 @@ async def test_server_rules_skip_the_excluded_server(world, monkeypatch):
 
     monkeypatch.setattr(has, "dispatch_to_channels", dispatch)
     quiet, loud = add_server(db, "lab-01"), add_server(db, "prod-01")
-    down = add_rule(db, "Device Down", "ping_status", operator="eq", trigger="down")
+    offline = add_rule(db, "Agent offline", "host_agent_offline")
     memory = str(db.scalar(
         "INSERT INTO alert_rules (name, metric, operator, threshold, severity, min_duration,"
         " recovery_alert, notify_channels) VALUES ('Memory', 'host_memory_pct', 'gt', 90, 'warning', 0,"
         " true, $1::jsonb) RETURNING id", [CHANNEL]))
-    exclude(db, down, server=quiet)
+    exclude(db, offline, server=quiet)
     exclude(db, memory, server=quiet)
 
     def history(metric, since, until):
@@ -372,8 +374,8 @@ async def test_server_rules_skip_the_excluded_server(world, monkeypatch):
     async with session(db) as s:          # both agents silent for 400 s, memory at 97 %
         await has.evaluate_host_rules(s, now=T0 + 400)
     rows = sorted(db.query("SELECT rule_id::text, server_id::text FROM alerts WHERE status = 'active'"))
-    assert rows == sorted([(down, loud), (memory, loud)])
-    assert {ctx["rule_id"] for ctx in sent} == {down, memory}
+    assert rows == sorted([(offline, loud), (memory, loud)])
+    assert {ctx["rule_id"] for ctx in sent} == {offline, memory}
 
 
 @pytest.mark.asyncio
@@ -414,7 +416,7 @@ def test_udt_and_syslog_scope_respect_exclusions():
     ({"metric": "trap"}, {"device"}),
     ({"metric": "syslog"}, {"device"}),
     ({"metric": "udt_new_endpoint"}, {"device"}),
-    ({"metric": "ping_status", "trigger_on": "down"}, {"device", "server"}),
+    ({"metric": "ping_status", "trigger_on": "down"}, {"device"}),
     ({"metric": "ping_status", "trigger_on": "down", "group_id": "g"}, {"device"}),
     ({"metric": "service_status"}, set()),
     ({"metric": "netflow_bandwidth_bps"}, set()),

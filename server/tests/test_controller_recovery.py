@@ -38,7 +38,7 @@ def test_reconnected_agent_uses_normal_threshold_during_fleet_recovery():
 @pytest.mark.asyncio
 async def test_healthy_fleet_reconnects_silently_and_disconnected_host_pages_once(world):
     w = world
-    add_rule(w, "ping_status", name="Device Down")
+    add_rule(w, "host_agent_offline", name="Agent offline")
     healthy = [add_server(w, f"healthy-{i}", heartbeat=T0 - 900) for i in range(20)]
     down = add_server(w, "disconnected", heartbeat=T0 - 900)
     recovery(w, now=T0 + 200)
@@ -69,7 +69,7 @@ async def test_healthy_fleet_reconnects_silently_and_disconnected_host_pages_onc
 @pytest.mark.asyncio
 async def test_real_outage_after_reconnect_does_not_wait_for_fleet_grace(world):
     w = world
-    add_rule(w, "ping_status")
+    add_rule(w, "host_agent_offline")
     sid = add_server(w, "fails-again", heartbeat=T0 + 10)
     recovery(w, now=T0 + 191)
     await run(w, T0 + 191)
@@ -79,7 +79,7 @@ async def test_real_outage_after_reconnect_does_not_wait_for_fleet_grace(world):
 @pytest.mark.asyncio
 async def test_existing_incident_is_preserved_and_only_recovers_on_fresh_heartbeat(world):
     w = world
-    add_rule(w, "ping_status")
+    add_rule(w, "host_agent_offline")
     sid = add_server(w, "existing", heartbeat=T0 - 500)
     await run(w, T0 - 1)
     assert len(w.sent) == 1
@@ -95,7 +95,7 @@ async def test_existing_incident_is_preserved_and_only_recovers_on_fresh_heartbe
 @pytest.mark.asyncio
 async def test_last_moment_heartbeat_cancels_send_and_suppresses_unseen_recovery(world, monkeypatch):
     w = world
-    add_rule(w, "ping_status")
+    add_rule(w, "host_agent_offline")
     sid = add_server(w, "just-reconnected", heartbeat=T0 - 500)
     original = has.create_server_alert
     async def reconnect_before_commit(db, *args, **kwargs):
@@ -253,7 +253,7 @@ async def test_startup_does_not_silently_bypass_failed_registration(monkeypatch)
 @pytest.mark.asyncio
 async def test_expired_controller_deadline_pages_one_controller_incident_not_the_fleet(world):
     w = world
-    add_rule(w, "ping_status")
+    add_rule(w, "host_agent_offline")
     sid = add_server(w, "healthy-but-unobserved", heartbeat=T0 - 900)
     state = recovery(w, ready=None, now=T0, deadline=T0 - 1)
     await run(w, T0)

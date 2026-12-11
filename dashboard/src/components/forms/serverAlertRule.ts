@@ -35,7 +35,7 @@ export function serverRuleCondition(r: { metric: string; operator?: string | nul
   }
   if (kind === 'flag') {
     const after = Math.max(Number(r.min_duration) || DEFAULT_SILENCE_SECONDS, MIN_SILENCE_SECONDS)
-    return `Agent silent for ${after >= 120 ? `${Math.round(after / 60)} min` : `${after}s`}, server still answers ping`
+    return `Agent silent for ${after >= 120 ? `${Math.round(after / 60)} min` : `${after}s`}`
   }
   const op = OP_SYMBOL[String(r.operator || '')] || r.operator || '>'
   const spec = serverMetric(r.metric)
@@ -170,33 +170,6 @@ export function serverAutoReset(operator: string, threshold: number, metric?: st
   if ((op === '>' || op === '>=') && threshold - 2 >= 0) return threshold - 2
   if ((op === '<' || op === '<=') && threshold + 2 <= 100) return threshold + 2
   return null
-}
-
-const PING_CMP: Record<string, (v: number, t: number) => boolean> = {
-  eq: (v, t) => v === t, '==': (v, t) => v === t, neq: (v, t) => v !== t, '!=': (v, t) => v !== t,
-  lt: (v, t) => v < t, '<': (v, t) => v < t, lte: (v, t) => v <= t, '<=': (v, t) => v <= t,
-  gt: (v, t) => v > t, '>': (v, t) => v > t, gte: (v, t) => v >= t, '>=': (v, t) => v >= t,
-}
-
-function firesOnDownOnly(operator: unknown, threshold: unknown): boolean {
-  const cmp = PING_CMP[String(operator || '').trim().toLowerCase()]
-  const t = Number(threshold)
-  return !!cmp && Number.isFinite(t) && cmp(0, t) && !cmp(1, t)
-}
-
-/**
- * Whether a ping-status rule fires on "goes down", so that, left unscoped, it also pages for agent servers. Mirrors
- * server_availability.is_down_rule: trigger "down", or an "any" rule whose only conditions are ping_status == 0 (the
- * seeded Device Down). The device/group/type/location scope is the caller's to check.
- */
-export function downRuleCoversServers(r: { metric?: string; trigger_on?: string | null; conditions?: any[] | null; operator?: unknown; threshold?: unknown }): boolean {
-  if (r.metric !== 'ping_status') return false
-  const trigger = String(r.trigger_on || 'any').toLowerCase()
-  if (trigger === 'down') return true
-  if (trigger !== 'any') return false
-  const conds = Array.isArray(r.conditions) ? r.conditions : []
-  if (conds.length) return conds.every((c: any) => c?.metric === 'ping_status' && firesOnDownOnly(c.operator, c.threshold))
-  return firesOnDownOnly(r.operator, r.threshold)
 }
 
 /**
