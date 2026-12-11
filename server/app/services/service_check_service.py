@@ -1688,9 +1688,11 @@ def _collect_confirmed(checks, maintenance, start, end, zone):
     """Confirmed availability per check over [start, end): a percentage, or
     per-day rows when `zone` is given. Runs off the event loop (history scan)."""
     from app.core.database import get_clickhouse_client
-    from app.services.service_availability import read_fleet_segments, summarize, daily_summaries
+    from app.services.service_availability import read_fleet_confirmed_runs, summarize, daily_summaries
     values = {}
-    for cid, segments, _, observed_start in read_fleet_segments(get_clickhouse_client(), checks, start, end):
+    # Totals only, so raw samples come back merged into runs: a first 30-day
+    # read moves a few rows per check and day instead of every probe.
+    for cid, segments, _, observed_start in read_fleet_confirmed_runs(get_clickhouse_client(), checks, start, end):
         excluded = maintenance.get(cid)
         if zone is None:
             values[cid] = _finite(summarize(segments, observed_start, end, excluded)["uptime_pct"])
