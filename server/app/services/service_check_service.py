@@ -8,6 +8,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import scoping
+from app.core.database import release_connection, to_thread_released
 from app.services import tag_service
 from app.services import list_ordering as ordering
 
@@ -351,7 +352,7 @@ async def status_since_for(checks, now: datetime) -> dict[str, datetime]:
         }).result_rows
 
     try:
-        rows = await asyncio.to_thread(query)
+        rows = await to_thread_released(query)
     except Exception:
         logging.getLogger(__name__).warning("service status-since lookup failed", exc_info=True)
         return {}
@@ -1377,11 +1378,11 @@ async def get_service_sla(
             db, [sc], observed_start, observed_end)).get(str(sc.id), [])
     # History reads and segment building are blocking: run them off the event loop,
     # each in a worker thread with that thread's own client.
-    segments, sample_count = await asyncio.to_thread(
+    segments, sample_count = await to_thread_released(
         lambda: read_segments(get_clickhouse_client(), check_id, observed_start, observed_end, interval))
     probe_availability = summarize(segments, observed_start, observed_end, excluded)
     if basis == "confirmed":
-        segments = await asyncio.to_thread(
+        segments = await to_thread_released(
             lambda: read_confirmed_segments(get_clickhouse_client(), check_id, observed_start, observed_end, segments))
     availability = summarize(segments, observed_start, observed_end, excluded)
     uptime_pct = availability["uptime_pct"]
@@ -1480,10 +1481,10 @@ async def get_service_sla(
         # The transition establishes recovery; subsequent missing results can still
         # break that streak. Bound the evidence to retained raw observations.
         streak_from = max(streak_start, as_of - timedelta(days=29))
-        streak_segments, _ = await asyncio.to_thread(
+        streak_segments, _ = await to_thread_released(
             lambda: read_segments(get_clickhouse_client(), check_id, streak_from, as_of, interval))
         if basis == "confirmed":
-            streak_segments = await asyncio.to_thread(
+            streak_segments = await to_thread_released(
                 lambda: read_confirmed_segments(get_clickhouse_client(), check_id, streak_from, as_of, streak_segments))
         streak_start = continuous_up_start(streak_segments, as_of)
     uptime_streak_sec = (as_of - streak_start).total_seconds() if streak_start else None
@@ -1661,13 +1662,13 @@ async def get_confirmed_uptime_all(
 
     if days is None:
         maintenance = await maintenance_in(start, end)
-        values = await asyncio.to_thread(_collect_confirmed, checks, maintenance, start, end, None)
+        values = await to_thread_released(_collect_confirmed, checks, maintenance, start, end, None)
     else:
         # Finished calendar days do not change, so they are scanned once and
         # kept (_closed_days); only today is read on every request.
         today = end.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         today_maint = await maintenance_in(today, end)
-        today_values = await asyncio.to_thread(_collect_confirmed, checks, today_maint, today, end, zone)
+        today_values = await to_thread_released(_collect_confirmed, checks, today_maint, today, end, zone)
         closed = {}
         if start < today:
             closed = await _closed_days(
@@ -1724,7 +1725,7 @@ async def _closed_days(key, checks, maintenance_for, start, end, zone, use_cache
 
     async def compute():
         maintenance = await maintenance_for()
-        return await asyncio.to_thread(_collect_confirmed, checks, maintenance, start, end, zone)
+        return await to_thread_released(_collect_confirmed, checks, maintenance, start, end, zone)
 
     if not use_cache:
         return await compute()
@@ -1767,6 +1768,7 @@ async def _closed_days(key, checks, maintenance_for, start, end, zone, use_cache
                     _closed_days_put(key, fut.result())
 
             scan.add_done_callback(_finished)
+    await release_connection()
     return await asyncio.shield(scan)
 
 

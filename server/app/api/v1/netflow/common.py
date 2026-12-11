@@ -742,6 +742,9 @@ async def run_query(sql: str, params: dict | None = None, *, budget_s: float = B
         # Like asyncio.to_thread (context carried into the thread), on NetFlow's
         # own pool. A query still queued when the budget runs out is cancelled
         # before it starts.
+        # The request's database connection goes back to the pool while
+        # ClickHouse works (when its transaction has only read).
+        await _database.release_connection()
         ctx = contextvars.copy_context()
         job = asyncio.get_running_loop().run_in_executor(
             _nf_pool(budget_s), ctx.run, _run_sync, sql, params, budget_s, query_id, label)
