@@ -1,21 +1,25 @@
-"""Server availability: one Up/Down answer per agent server.
+"""Server availability: what a silent agent means, per agent server.
 
 A server can be watched two ways: its agent's heartbeat, and ICMP when the
 server is also a ping-monitored device (linked by ``servers.device_id`` or by
-the same IP). Before this module only the device path could page: "Device
-Down" read ``ping_status`` from the poller, so a server watched only by its
-agent went down without a rule noticing, and the staleness sweep's built-in
-*agent offline* alert had no rule, no channel and no escalation policy.
+the same IP). The heartbeat proves the agent is running and can reach the
+appliance; only the independent check (ping) can say whether the server
+itself is reachable. A late heartbeat is therefore never evidence that the
+server is down: it is *Agent offline*, with reachability either confirmed by
+ping or unknown.
 
 ``judge`` combines the signals into one state per server:
 
-==============  =================  =====================================
+==============  =================  ===========================================
 heartbeat       ping device        state
-==============  =================  =====================================
+==============  =================  ===========================================
 current         any                ``up``
-silent          none / unknown     ``down``           (Device Down rules)
-silent          up / degraded      ``agent_offline``  (Agent offline rules)
-silent          down               ``device_down``    (the device path pages)
+silent          up / degraded      ``agent_offline``         (Agent offline)
+silent          none / unknown     ``reachability_unknown``  (Agent offline,
+                                                               reachability
+                                                               unknown)
+silent          down               ``device_down``    (the device path pages
+                                                       its confirmed Down)
 silent          maintenance        ``maintenance``    (nobody pages)
 silent          any, server in     ``maintenance``    (nobody pages)
                 a maintenance
@@ -24,7 +28,16 @@ silent          none / unknown,    ``upstream_down``  (nobody pages: the
                 parent device                          parent's own alert
                 down                                   is the root cause)
 never seen      any                ``unknown``
-==============  =================  =====================================
+==============  =================  ===========================================
+
+Device Down is the device path's business: the linked ping device's own
+confirmed status (``down_confirm_checks``, device_status_machine). Up to
+1.25.51 an unscoped Device Down rule also paged an agent server whose
+heartbeat was silent and that ping could not vouch for; a field report showed
+1,094 such alerts in a day on servers that kept delivering metrics, with no
+reachability evidence at all. Device Down rules are still read here, but only
+to close server incidents those versions opened: a server that reports again,
+or answers ping, resolves them; nothing opens a new one.
 
 A parent device is one a ``topology_dependencies`` row names for the server
 (``child_server_id``, migrate-203; enabled and suppressing). It counts as down
@@ -40,13 +53,12 @@ on a couple of late heartbeats (the agent beats every 30 s).
 Which rules apply to a server is decided here too, so the evaluator and the
 staleness sweep's fallback agree:
 
-* ``host_agent_offline`` rules: every agent server, or the rule's one server.
+* ``host_agent_offline`` rules: every agent server, or the rule's one server,
+  narrowed by ``scope_tag``. They own both silent states.
 * ``ping_status`` rules that fire on *down* — ``trigger_on = 'down'``, or an
   'any' rule whose only condition is ``ping_status == 0`` (the seeded Device
-  Down) — whose scope is not tied to a device (no device, group, type or
-  location filter): every agent server, narrowed by ``scope_tag`` like
-  devices are. These are the "Device Down" rules, and they now cover servers
-  as well as devices.
+  Down) — whose scope is not tied to a device: read only to close legacy
+  server incidents (see above).
 """
 
 from __future__ import annotations
@@ -115,7 +127,9 @@ def judge(signals: ServerSignals, now: float, after_s: int, recovery=None) -> st
         return "agent_offline"
     if signals.upstream:
         return "upstream_down"
-    return "down"
+    # No independent reachability result: the agent is offline, and whether
+    # the server is up is unknown. Never "down" on heartbeat silence alone.
+    return "reachability_unknown"
 
 
 _CMP = {
@@ -164,7 +178,9 @@ def _selects_down(rule: Any) -> bool:
 
 
 def is_down_rule(rule: Any) -> bool:
-    """A ping_status rule that fires on down and is not tied to a device."""
+    """A ping_status rule that fires on down and is not tied to a device
+    (an unscoped Device Down). It no longer pages agent servers; the server
+    evaluator reads it only to close incidents earlier versions opened."""
     if (_get(rule, "metric") or "") != "ping_status":
         return False
     if not _selects_down(rule):
@@ -193,20 +209,38 @@ def rule_covers(rule: Any, signals: ServerSignals) -> bool:
     return True
 
 
+SILENT_STATES = ("agent_offline", "reachability_unknown")
+
+
 def breach_for(rule: Any, state: str) -> Optional[bool]:
     """True raises (or continues), False resolves, None leaves things as they
     are: a state this rule does not own neither opens nor clears it."""
     if state == "up":
         return False
     if (_get(rule, "metric") or "") == AGENT_OFFLINE_METRIC:
-        if state == "agent_offline":
+        if state in SILENT_STATES:
             return True
         return None
-    if state == "down":
-        return True
+    # A Device Down rule never opens a server incident on heartbeat silence.
+    # One opened by an earlier version closes once the server reports again
+    # or ping proves it answers; while reachability is unknown it is left as
+    # it is (unknown neither raises nor clears).
     if state == "agent_offline":
-        # Ping proves the host answers: whatever is wrong, it is not down.
         return False
+    return None
+
+
+def reachability(state: str, signals: ServerSignals) -> Optional[str]:
+    """What is known about reaching the server while its agent is silent:
+    ``answers_ping``, ``unknown`` (no ping check, or no current result) or
+    ``down`` (the device path's confirmed Down). None while the agent
+    reports."""
+    if state == "agent_offline":
+        return "answers_ping"
+    if state == "reachability_unknown":
+        return "unknown"
+    if state == "device_down":
+        return "down"
     return None
 
 
@@ -217,9 +251,11 @@ def describe(rule: Any, state: str, signals: ServerSignals, after_s: int) -> str
         return "agent reporting again"
     if state == "agent_offline":
         return f"agent unresponsive for over {mins} min; server still answers ping (possible agent failure or system hang; cause unconfirmed)"
-    if state == "down":
-        how = "ping not monitored" if signals.ping is None else "ping status unknown"
-        return f"agent silent for over {mins} min; {how}"
+    if state == "reachability_unknown":
+        how = ("no ping check is configured for this server" if signals.ping is None
+               else "its ping check has no current result")
+        return (f"agent silent for over {mins} min; reachability unknown: {how}, "
+                f"so whether the server is up is not known")
     if state == "upstream_down":
         return (f"agent silent for over {mins} min; upstream {signals.upstream_name or 'device'} "
                 f"is {signals.upstream}")
@@ -340,11 +376,12 @@ def covered(rules: Iterable, signals: ServerSignals, state: str) -> bool:
     A server in maintenance is never paged for."""
     if state in ("maintenance", "monitoring_interrupted", "upstream_down"):
         return True
-    if state == "agent_offline":
+    if state in SILENT_STATES:
         def wanted(r):
             return (_get(r, "metric") or "") == AGENT_OFFLINE_METRIC
-    elif state in ("down", "device_down"):
-        # A device that is down is paged by the same Device Down rules.
+    elif state == "device_down":
+        # The linked ping device is confirmed down: the device path's Device
+        # Down rules page for the device.
         wanted = is_down_rule
     else:
         return False

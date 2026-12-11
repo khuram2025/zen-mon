@@ -23,7 +23,6 @@ every other asset it applies to.
 | Device rules: status (Device Down, degraded, any change), SNMP/template metrics, interface rules, traps, syslog | devices (controller-managed FortiSwitch/FortiAP children are devices) |
 | Device Tracker (`udt_*`) | the reporting switch (a device) |
 | Server rules (`host_*`: CPU, memory, filesystem, disk, service/process down, agent offline, restart, shutdown) | servers |
-| An unscoped Device Down rule | devices **and** agent servers (it pages for both) |
 | Service checks, APM, NetFlow, path probes | not per device/server — no exclusions |
 
 A rule pinned to the asset (its own rule) is enabled, disabled or deleted as
@@ -43,12 +42,14 @@ pairs:
   SNMP traps from a known device;
 * `network_events` — syslog rules;
 * `udt_alert_service` — Device Tracker events and port capacity;
-* `host_alert_service.evaluate_host_rules` — every server rule, including the
-  Device Down rule's server availability coverage.
+* `host_alert_service.evaluate_host_rules` — every server rule, including
+  Agent offline. Device Down is a device rule only: a silent agent is Agent
+  offline, never Down (`docs/server-availability.md`), so it cannot be excluded
+  for a server (422).
 
 An excluded availability rule still counts as covering the server for the
-staleness sweep (`server_availability.covered`), so excluding "Device Down" or
-"Agent offline" for a server does not make the built-in, unrouted *agent
+staleness sweep (`server_availability.covered`), so excluding "Agent offline"
+for a server does not make the built-in, unrouted *agent
 offline* alert appear in its place.
 
 ## Open incidents

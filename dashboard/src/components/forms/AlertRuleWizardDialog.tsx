@@ -69,7 +69,6 @@ import {
   DEFAULT_SILENCE_SECONDS,
   MIN_SILENCE_SECONDS,
   SERVER_METRICS,
-  downRuleCoversServers,
   serverAutoReset,
   serverMetric,
   serverOperators,
@@ -1703,10 +1702,10 @@ export function AlertRuleWizardDialog({
                       {serverKind === 'event' && <p className="text-xs text-muted">Notifies when the agent reports a new OS boot, restart request or shutdown, with the time it happened. A further restart while the alert is open updates the same alert. Historical backfill does not page. Shutdown evidence may arrive after the next boot.</p>}
                       {serverKind === 'flag' && (
                         <p className="text-xs text-muted">
-                          Fires when a server&apos;s agent stops reporting but the server still answers ping: the server is up and
-                          its monitoring is lost. This needs the server to be ping-monitored as well (a device with the same IP,
-                          or linked to it). A server that is silent and does not answer ping, or has no ping monitoring, is
-                          paged by <span className="font-medium text-text">Device Down</span> instead.
+                          Fires when a server&apos;s agent stops sending heartbeats. The alert says whether the server still
+                          answers ping or its reachability is unknown (no ping monitoring). A late heartbeat never makes a
+                          server Down: <span className="font-medium text-text">Device Down</span> pages only when the server&apos;s
+                          ping-monitored device (a device with the same IP, or linked to it) is confirmed down.
                         </p>
                       )}
                       {(serverKind === 'pct' || serverKind === 'svc' || serverKind === 'proc' || serverKind === 'auto') && (
@@ -2047,7 +2046,7 @@ export function AlertRuleWizardDialog({
                       }}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="all">{downCoversServers(s) ? 'All devices and servers' : 'All devices'}</SelectItem>
+                          <SelectItem value="all">All devices</SelectItem>
                           <SelectItem value="device">Specific device</SelectItem>
                           <SelectItem value="group">Device group</SelectItem>
                           <SelectItem value="type">Device type</SelectItem>
@@ -2057,13 +2056,6 @@ export function AlertRuleWizardDialog({
                         </SelectContent>
                       </Select>
                     </FormField>
-                    {downCoversServers(s) && (scopeMode === 'all' || scopeMode === 'tag') && (
-                      <p className="rounded-lg border border-border bg-surface2/40 px-3 py-2 text-xs text-muted">
-                        This rule also pages for agent-monitored servers{scopeMode === 'tag' ? ' carrying the tag' : ''}: a server whose
-                        agent stops reporting, and that ping cannot show is up, counts as down. Limiting it to a device, group,
-                        type or location makes it a device-only rule.
-                      </p>
-                    )}
                     {scopeMode === 'device' && (
                       <FormField label="Device">
                         <Select value={s.device_id || '__pick__'} onValueChange={(v) => setS({ ...s, device_id: v === '__pick__' ? '' : v })}>
@@ -2544,15 +2536,6 @@ export function AlertRuleWizardDialog({
       </div>
     </div>
   )
-}
-
-/** A device rule that, left unscoped, also pages for agent servers (the Device Down rules). */
-function downCoversServers(s: WizardState): boolean {
-  const first = s.conditions[0]
-  return s.source === 'device' && downRuleCoversServers({
-    metric: first?.metric, trigger_on: s.trigger_on,
-    conditions: s.conditions.length > 1 ? s.conditions : null, operator: first?.operator, threshold: first?.threshold,
-  })
 }
 
 function SectionTitle({ title, hint }: { title: string; hint?: string }) {

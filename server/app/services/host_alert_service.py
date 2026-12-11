@@ -40,11 +40,13 @@ condition's own hold. Conditions may read the server's linked device
 (``on: device``). Combined rules hold every sample (no rolling average). See
 docs/multi-condition-rules.md.
 
-Availability (server_availability): ``host_agent_offline`` rules, and the
-device-wide "Device Down" rules (``ping_status`` triggered on down), are
-judged here against each server's agent heartbeat and linked ping device, so
-one Down rule pages for devices and servers alike. The staleness sweep's
-built-in agent-offline alert is now only a fallback for uncovered servers.
+Availability (server_availability): ``host_agent_offline`` rules are judged
+here against each server's agent heartbeat and linked ping device. A silent
+agent is Agent offline, with reachability confirmed by ping or unknown; it is
+never Device Down, which only the linked device's confirmed status raises.
+Unscoped "Device Down" rules are still read to close server incidents that
+earlier versions opened. The staleness sweep's built-in agent-offline alert
+is only a fallback for servers no Agent offline rule covers.
 """
 
 from __future__ import annotations
@@ -927,6 +929,11 @@ async def _notify_rule(db: AsyncSession, rule, hostname: str, *, value: float | 
         status_detail = f"service {dimension or target} " + ("is running again" if is_recovery else "has stopped")
     elif target and rule.metric == "host_process_down":
         status_detail = f"process {target} " + ("is running again" if is_recovery else "is not running")
+    elif rule.metric == sa.AGENT_OFFLINE_METRIC and detail:
+        # Whether ping still answers or reachability is unknown: the event
+        # sentence says which ("...: agent silent for over 3 min;
+        # reachability unknown: no ping check is configured ...").
+        status_detail = detail
     elif dimension and rule.metric == hdm.AUTO_SERVICE_STOPPED:
         status_detail = (f"automatic service {dimension} "
                          + ("is running again" if is_recovery else "has stopped unexpectedly"))
@@ -1292,7 +1299,8 @@ async def _evaluate_availability(db: AsyncSession, rule, signals: dict, opened: 
                 await _stamp_state(db, incident.id, {"data_state": "unknown",
                                    "monitoring_state": state})
             continue
-        extra = {"availability": state, "down_after_s": after_s}
+        extra = {"availability": state, "down_after_s": after_s,
+                 "reachability": sa.reachability(state, sig)}
         held = breach and sa.predates_paging(sig, since)
         if held:
             # Silent since before paging began: recorded, never sent (the

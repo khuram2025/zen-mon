@@ -224,7 +224,7 @@ async def test_server_availability_reads_a_server_window_as_maintenance(pg_db):
     now = datetime.now(UTC).timestamp()
     assert signals[srv].maintenance and one[srv].maintenance and not signals[other].maintenance
     assert sa.judge(signals[srv], now, 180) == "maintenance"
-    assert sa.judge(signals[other], now, 180) == "down"
+    assert sa.judge(signals[other], now, 180) == "reachability_unknown"
     # Nobody pages a server in maintenance, built-in fallback included.
     assert sa.covered([], signals[srv], "maintenance")
 

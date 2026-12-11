@@ -163,7 +163,9 @@ METRICS: dict[str, dict] = {
                           "state_label": {"down": "Monitored process not running",
                                           "up": "Monitored process running"}},
     # Server availability (server_availability.py). host_unreachable phrases a
-    # Device Down rule firing for an agent server: it is not a stored metric.
+    # Device Down rule's server incident: it is not a stored metric. Since
+    # heartbeat silence alone no longer opens one, it only words the recovery
+    # of an incident an earlier version opened.
     "host_unreachable": {"noun": "Server availability", "healthy": 1.0, "subject": "the server",
                          "lasted": "Not reporting for",
                          "narrative": {"down": "has stopped reporting: its agent is silent and no ping "
@@ -175,11 +177,14 @@ METRICS: dict[str, dict] = {
                                          "up": "Server reachable"}},
     "host_agent_offline": {"noun": "Server agent", "subject": "the server",
                            "lasted": "Agent silent for",
-                           "narrative": {"down": "still answers ping, but its monitoring agent has stopped reporting",
+                           # Agent silence says nothing about reachability:
+                           # the evaluator's detail says whether ping answers
+                           # or reachability is unknown.
+                           "narrative": {"down": "has stopped reporting: its monitoring agent is silent",
                                          "up": "has its monitoring agent reporting again"},
-                           "state": {"down": "loses its agent while still answering ping",
+                           "state": {"down": "stops sending agent heartbeats",
                                      "up": "has its agent reporting again"},
-                           "state_label": {"down": "Agent offline (server still answers ping)",
+                           "state_label": {"down": "Agent offline (heartbeat silent)",
                                            "up": "Agent reporting"}},
 
     "host_restart": {"noun": "Server restart", "subject": "the server", "event": True,

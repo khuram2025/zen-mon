@@ -390,9 +390,10 @@ async def sweep_stale(db: AsyncSession) -> dict[str, int]:
     servers_n = len(servers_stale.fetchall())
 
     # The built-in alert has no rule, so no channel or escalation policy: it is
-    # only raised for a server no availability rule pages for (Device Down
-    # covers a server that cannot be reached, Agent offline one that still
-    # answers ping — see server_availability).
+    # only raised for a server no Agent offline rule pages for (a silent
+    # agent is Agent offline whether ping answers or reachability is unknown;
+    # a linked ping device that is down is the device path's — see
+    # server_availability).
     from app.services import server_availability as sa
     rules = await sa.covering_rules(db) if offline_rows else []
     signals = await sa.load_signals(db) if rules else {}

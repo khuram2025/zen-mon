@@ -17,7 +17,7 @@ import { INTERFACE_METRIC_KEYS, roleLabel, ruleTakesOverrides } from '@/componen
 import { exclusionBadge } from '@/components/alerts/exclusionModel'
 import { toast } from '@/components/ui/Toast'
 import { NETFLOW_METRIC_BY_KEY, formFromRule, isNetflowMetric, summarizeNetflowForm, type NetflowMetric } from '@/components/forms/netflowAlertRule'
-import { downRuleCoversServers, isServerMetric, serverRuleCopy, serverScopeLabel } from '@/components/forms/serverAlertRule'
+import { isServerMetric, serverRuleCopy, serverScopeLabel } from '@/components/forms/serverAlertRule'
 import { groupsApi } from '@/pages/groups/api'
 import { effectivePriority, policyForPriority, ruleEscalationSummary, ruleRouteSource } from '@/features/escalation/model'
 import { usePolicies } from '@/features/escalation/api'
@@ -97,8 +97,6 @@ function scopeLabel(r: any, serverNames: Map<string, string>, groupNames: Map<st
   if (r.scope_tag) return `#${r.scope_tag}`
   if (r.device_id) return deviceNames?.get(r.device_id) ? `Device ${deviceNames.get(r.device_id)}` : 'Device'
   if (r.metric === 'trap') return 'Traps'
-  // An unscoped Device Down rule also pages for agent servers (server_availability.is_down_rule).
-  if (downRuleCoversServers(r)) return 'All + servers'
   return selectionSummary(r.interface_scope || {}) ? 'Selected interfaces' : 'All'
 }
 
