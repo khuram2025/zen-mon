@@ -17,6 +17,7 @@ Design system
 - Print-grade matplotlib figures rendered at their exact physical size.
 """
 
+import asyncio
 import io
 import warnings
 import logging
@@ -2423,7 +2424,7 @@ async def _build_executive_summary(pdf: ZenPlusReport, db: AsyncSession,
     alerts = await _fetch_alerts(db, start, end, filtered_device_ids)
     maint = await _fetch_device_maintenance_windows(db, start, end)
     ping_rows = _exclude_maintenance_samples(
-        _fetch_ping_metrics(start, end, filtered_device_ids), maint)
+        await asyncio.to_thread(_fetch_ping_metrics, start, end, filtered_device_ids), maint)
 
     pdf.add_page()
     pdf.section_title(
@@ -2569,10 +2570,10 @@ async def _build_device_health(pdf: ZenPlusReport, db: AsyncSession,
     devices = await _fetch_devices(db, device_ids, group_ids)
     filtered_device_ids = [str(d["id"]) for d in devices] if devices else device_ids
     ping_rows = _exclude_maintenance_samples(
-        _fetch_ping_metrics(start, end, filtered_device_ids),
+        await asyncio.to_thread(_fetch_ping_metrics, start, end, filtered_device_ids),
         await _fetch_device_maintenance_windows(db, start, end),
     )
-    status_log = _fetch_device_status_log(start, end, filtered_device_ids)
+    status_log = await asyncio.to_thread(_fetch_device_status_log, start, end, filtered_device_ids)
 
     pdf.add_page()
     pdf.section_title(
@@ -2693,8 +2694,8 @@ async def _build_service_health(pdf: ZenPlusReport, db: AsyncSession,
                                 start: datetime, end: datetime):
     services = await _fetch_service_checks(db)
     svc_ids = [str(s["id"]) for s in services]
-    svc_rows = _fetch_service_metrics(start, end, svc_ids)
-    svc_log = _fetch_service_status_log(start, end, svc_ids)
+    svc_rows = await asyncio.to_thread(_fetch_service_metrics, start, end, svc_ids)
+    svc_log = await asyncio.to_thread(_fetch_service_status_log, start, end, svc_ids)
 
     pdf.add_page()
     pdf.section_title(

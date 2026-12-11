@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID
@@ -777,11 +778,17 @@ async def test_service_check(
         elif check.check_type == "tcp":
             host = check.target_host
             port = check.target_port or 80
-            sock = socket.socket(connect_family, socket.SOCK_STREAM)
-            sock.settimeout(check.timeout)
-            sock.connect((manual or host, port))
+            def _tcp_connect():
+                sock = socket.socket(connect_family, socket.SOCK_STREAM)
+                try:
+                    sock.settimeout(check.timeout)
+                    sock.connect((manual or host, port))
+                finally:
+                    sock.close()
+
+            # Blocking connect: off the event loop, so the API keeps serving meanwhile.
+            await asyncio.to_thread(_tcp_connect)
             elapsed = (time.monotonic() - start) * 1000
-            sock.close()
             result["response_time_ms"] = round(elapsed, 1)
             result["status"] = "up"
             result["details"]["connected"] = True
@@ -789,18 +796,22 @@ async def test_service_check(
         elif check.check_type == "tls":
             host = check.target_host
             port = check.target_port or 443
-            import asyncio
             from app.services.probe_trust import load_probe_trust
             from app.services.probe_tls import verified_context
             # A manual address changes only where the connection goes: the certificate is verified for the name.
             ctx = await asyncio.to_thread(verified_context, host, port, max(1, min(int(check.timeout or 10), 60)), await load_probe_trust(db), "auto", manual)
-            sock = socket.socket(connect_family, socket.SOCK_STREAM)
-            sock.settimeout(check.timeout)
-            wrapped = ctx.wrap_socket(sock, server_hostname=host)
-            wrapped.connect((manual or host, port))
+            def _tls_connect():
+                sock = socket.socket(connect_family, socket.SOCK_STREAM)
+                sock.settimeout(check.timeout)
+                wrapped = ctx.wrap_socket(sock, server_hostname=host)
+                try:
+                    wrapped.connect((manual or host, port))
+                    return wrapped.getpeercert()
+                finally:
+                    wrapped.close()
+
+            cert = await asyncio.to_thread(_tls_connect)
             elapsed = (time.monotonic() - start) * 1000
-            cert = wrapped.getpeercert()
-            wrapped.close()
             result["response_time_ms"] = round(elapsed, 1)
             result["status"] = "up"
             result["details"]["connected"] = True
@@ -816,7 +827,8 @@ async def test_service_check(
             import subprocess
             count = int((check.config or {}).get("count", 1)) or 1
             count = max(1, min(count, 10))
-            proc = subprocess.run(
+            proc = await asyncio.to_thread(
+                subprocess.run,
                 ["ping", "-c", str(count), "-W", str(max(1, check.timeout)), manual or check.target_host],
                 capture_output=True, text=True, timeout=check.timeout + 5,
             )
@@ -852,14 +864,14 @@ async def test_service_check(
                 resolver = dns.resolver.Resolver()
                 resolver.lifetime = check.timeout
                 resolver.timeout = check.timeout
-                answers = resolver.resolve(check.target_host, record_type)
+                answers = await asyncio.to_thread(resolver.resolve, check.target_host, record_type)
                 values = [str(a).rstrip('.') for a in answers]
             except ImportError:
                 # Fallback: basic A-record resolution with stdlib when dnspython isn't present.
                 if record_type not in ("A", "AAAA"):
                     raise RuntimeError("dnspython not installed; only A/AAAA fallback supported")
                 family = _sock.AF_INET if record_type == "A" else _sock.AF_INET6
-                infos = _sock.getaddrinfo(check.target_host, None, family=family)
+                infos = await asyncio.to_thread(_sock.getaddrinfo, check.target_host, None, family=family)
                 values = sorted({info[4][0] for info in infos})
 
             elapsed = (time.monotonic() - start) * 1000
@@ -936,11 +948,11 @@ async def test_service_check(
 
     # Write metric to ClickHouse for chart / timeline data
     try:
-        from app.core.database import get_clickhouse_client
-        ch = get_clickhouse_client()
+        from app.core.database import ThreadedClickHouse, get_clickhouse_client
+        ch = ThreadedClickHouse(get_clickhouse_client)
         is_up_val = 1 if result["status"] == "up" else 0
         status_code = result["details"].get("status_code")
-        ch.insert(
+        await ch.insert(
             "service_metrics",
             [[
                 str(check_id),
@@ -962,7 +974,6 @@ async def test_service_check(
                 "tls_valid", "content_matched", "error_message", "poller_id",
             ],
         )
-        ch.close()
     except Exception:
         pass  # Don't fail the test response if CH write fails
 

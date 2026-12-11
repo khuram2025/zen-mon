@@ -1044,41 +1044,46 @@ async def system_health():
     checks = {}
     checks["api"] = "ok"
 
-    try:
-        result = subprocess.run(
-            ["pg_isready", "-h", "127.0.0.1", "-p", "5432"],
-            capture_output=True, text=True, timeout=5,
-        )
-        checks["postgresql"] = "ok" if result.returncode == 0 else "error"
-    except Exception:
-        checks["postgresql"] = "error"
-
-    try:
-        import httpx as _httpx
-        r = _httpx.get("http://127.0.0.1:8123/ping", timeout=3)
-        checks["clickhouse"] = "ok" if r.status_code == 200 else "error"
-    except Exception:
-        checks["clickhouse"] = "error"
-
-    try:
-        result = subprocess.run(
-            ["redis-cli", "-h", "127.0.0.1", "ping"],
-            capture_output=True, text=True, timeout=5,
-        )
-        out = result.stdout.strip()
-        checks["redis"] = "ok" if out == "PONG" or "NOAUTH" in out else "error"
-    except Exception:
-        checks["redis"] = "error"
-
-    for svc in ["zenplus-api", "zenplus-poller", "nginx"]:
+    def _probe_local_services() -> None:
+        # pg_isready, the ClickHouse ping, redis-cli and systemctl all block;
+        # they run in a worker thread so the API keeps answering meanwhile.
         try:
             result = subprocess.run(
-                ["systemctl", "is-active", svc],
+                ["pg_isready", "-h", "127.0.0.1", "-p", "5432"],
                 capture_output=True, text=True, timeout=5,
             )
-            checks[svc] = result.stdout.strip()
+            checks["postgresql"] = "ok" if result.returncode == 0 else "error"
         except Exception:
-            checks[svc] = "unknown"
+            checks["postgresql"] = "error"
+
+        try:
+            import httpx as _httpx
+            r = _httpx.get("http://127.0.0.1:8123/ping", timeout=3)
+            checks["clickhouse"] = "ok" if r.status_code == 200 else "error"
+        except Exception:
+            checks["clickhouse"] = "error"
+
+        try:
+            result = subprocess.run(
+                ["redis-cli", "-h", "127.0.0.1", "ping"],
+                capture_output=True, text=True, timeout=5,
+            )
+            out = result.stdout.strip()
+            checks["redis"] = "ok" if out == "PONG" or "NOAUTH" in out else "error"
+        except Exception:
+            checks["redis"] = "error"
+
+        for svc in ["zenplus-api", "zenplus-poller", "nginx"]:
+            try:
+                result = subprocess.run(
+                    ["systemctl", "is-active", svc],
+                    capture_output=True, text=True, timeout=5,
+                )
+                checks[svc] = result.stdout.strip()
+            except Exception:
+                checks[svc] = "unknown"
+
+    await asyncio.to_thread(_probe_local_services)
 
     checks["snmp_encryption"] = "ok" if snmp_crypto_is_configured() else "error"
 

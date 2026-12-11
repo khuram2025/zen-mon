@@ -18,7 +18,7 @@ from app.api.v1.netflow import access as nf_access
 from app.api.v1.netflow.common import RAW, table_ref
 from app.api.v1.netflow.sql import EXPORTER, IF_IN, IF_OUT, VOLUME_GUARD, display
 from app.core import page_access, scoping
-from app.core.database import get_clickhouse_client, get_db
+from app.core.database import ThreadedClickHouse, get_clickhouse_client, get_db
 from app.core.permissions import SUPERUSER_PERMISSION
 from app.core.security import get_current_user, get_role_page_access, get_role_permissions, require_permission
 from app.models.user import User
@@ -1831,8 +1831,8 @@ async def links_live(
             params.update(start=start, end=end, idx=sorted({idx for _, idx in flow_keys}))
             where = f"timestamp >= %(start)s AND timestamp < %(end)s AND {exp_sql} AND {VOLUME_GUARD}"
             try:
-                client = get_clickhouse_client()
-                res = client.query(
+                client = ThreadedClickHouse(get_clickhouse_client)
+                res = await client.query(
                     f"""
                     SELECT {display(EXPORTER)} AS exporter,
                            ifindex,
@@ -1890,8 +1890,8 @@ async def links_live(
         did_list = sorted({d for d, _ in snmp_keys})
         sidx_list = sorted({i for _, i in snmp_keys})
         try:
-            client = get_clickhouse_client()
-            res = client.query(
+            client = ThreadedClickHouse(get_clickhouse_client)
+            res = await client.query(
                 """
                 SELECT toString(device_id) AS device_id, if_index,
                        argMax(in_bps, timestamp)  AS in_bps,
@@ -2027,8 +2027,8 @@ async def nodes_live(
     metrics_by_device: dict[str, dict] = {}
     if device_ids:
         try:
-            client = get_clickhouse_client()
-            res = client.query(
+            client = ThreadedClickHouse(get_clickhouse_client)
+            res = await client.query(
                 """
                 SELECT device_id, metric_key, argMax(value, timestamp) AS val
                 FROM zenplus.snmp_metrics

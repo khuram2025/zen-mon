@@ -468,8 +468,10 @@ async def evaluate_apm_rules(db: AsyncSession) -> dict[str, int]:
         max(r.min_duration or 0, DEFAULT_WINDOW_S)
         for r in rules if r.metric in RUM_PULL_METRICS
     }
-    red_fleet_cache = {w: _service_fleet(w) for w in red_windows}
-    rum_fleet_cache = {w: _rum_fleet(w) for w in rum_windows}
+    # Fleet reads are blocking ClickHouse queries: run them off the event loop,
+    # which this evaluator shares with the API's requests.
+    red_fleet_cache = {w: await asyncio.to_thread(_service_fleet, w) for w in red_windows}
+    rum_fleet_cache = {w: await asyncio.to_thread(_rum_fleet, w) for w in rum_windows}
 
     raised = resolved = 0
     for rule in rules:

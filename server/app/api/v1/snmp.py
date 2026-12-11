@@ -905,8 +905,8 @@ async def list_traps(
     Pulls from ClickHouse zenplus.snmp_traps. Returns a plain list the
     UI can render as-is.
     """
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     where = ["timestamp >= now() - INTERVAL %(hours)s HOUR"]
     params: dict = {"hours": hours, "limit": limit}
@@ -925,7 +925,7 @@ async def list_traps(
         LIMIT %(limit)s
     """
     try:
-        res = client.query(sql, parameters=params)
+        res = await client.query(sql, parameters=params)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"clickhouse query failed: {e}")
 
