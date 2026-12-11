@@ -154,8 +154,9 @@ async def ingest_profile(
             body.service_version, body.profile_type, body.duration_nano, sample_count,
             body.encoding, profile_data, body.trace_id, body.span_id, body.attributes,
             int(event_ms / 1000 // 300 * 300)]]
+    # The client is thread-local: take it inside the worker thread, never the loop's.
     await asyncio.to_thread(
-        _ch().insert, "apm_profiles", row, column_names=PROFILE_COLUMNS, database="zenplus"
+        lambda: _ch().insert("apm_profiles", row, column_names=PROFILE_COLUMNS, database="zenplus")
     )
     return {"partialSuccess": {}, "acceptedProfiles": 1}
 

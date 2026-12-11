@@ -1,3 +1,4 @@
+import asyncio
 import threading
 
 import clickhouse_connect
@@ -72,3 +73,33 @@ def get_ch_client():
         )
         _ch_threadlocal.client = c
     return c
+
+
+class ThreadedClickHouse:
+    """Awaitable ClickHouse calls for ``async def`` code.
+
+    ``clickhouse_connect`` is blocking: a query made directly in a coroutine
+    stops the API worker's event loop until ClickHouse answers, so every other
+    request on that worker (and every background loop in it) waits as well,
+    whatever it reads. Each call here runs in a worker thread and takes that
+    thread's own client from ``getter`` (thread-local clients must not be shared
+    across threads). Pass the getter the caller already uses, so a module that
+    resolves ``get_clickhouse_client`` by name keeps doing so (tests rely on it).
+    """
+
+    __slots__ = ("_getter",)
+
+    def __init__(self, getter=None):
+        self._getter = getter or get_ch_client
+
+    async def query(self, *args, **kwargs):
+        getter = self._getter
+        return await asyncio.to_thread(lambda: getter().query(*args, **kwargs))
+
+    async def command(self, *args, **kwargs):
+        getter = self._getter
+        return await asyncio.to_thread(lambda: getter().command(*args, **kwargs))
+
+    async def insert(self, *args, **kwargs):
+        getter = self._getter
+        return await asyncio.to_thread(lambda: getter().insert(*args, **kwargs))

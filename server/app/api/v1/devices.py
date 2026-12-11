@@ -244,8 +244,8 @@ async def dashboard_uptime_stats(
     ``device_id`` narrows the same calculation to one device (the device page
     reads its headline this way instead of the whole fleet).
     """
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     def naive_utc(ts: datetime) -> datetime:
         return ts.astimezone(timezone.utc).replace(tzinfo=None) if ts.tzinfo else ts
@@ -287,7 +287,7 @@ async def dashboard_uptime_stats(
         if scope is not None and not params["ids"]:
             break
         try:
-            result = client.query(_ping_uptime_sql(table, where), parameters=params)
+            result = await client.query(_ping_uptime_sql(table, where), parameters=params)
             if len(result.result_rows) > 0:
                 for row in result.result_rows:
                     up, total = float(row[1] or 0), float(row[2] or 0)
@@ -330,7 +330,7 @@ async def dashboard_uptime_stats(
                 params[f"s{i}"] = r.s.astimezone(timezone.utc).replace(tzinfo=None)
                 params[f"e{i}"] = r.e.astimezone(timezone.utc).replace(tzinfo=None)
             try:
-                mres = client.query(
+                mres = await client.query(
                     _ping_uptime_sql(chosen_table, " OR ".join(conds)),
                     parameters=params,
                 )
@@ -510,11 +510,11 @@ async def current_metrics(
     last 15 minutes. Used by the devices list to show real CPU/memory
     instead of synthesizing them on the client.
     """
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     try:
-        res = client.query(
+        res = await client.query(
             """
             SELECT device_id, metric_key,
                    argMax(value, timestamp) AS val,
@@ -983,15 +983,15 @@ async def get_device_ping_series(
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
     end = datetime.now(timezone.utc)
     start = end - timedelta(minutes=minutes)
 
     bucket_seconds = max(30, (minutes * 60) // 60)
     table = "ping_metrics" if minutes <= 360 else "ping_metrics_5m"
     try:
-        res = client.query(
+        res = await client.query(
             f"""
             SELECT toStartOfInterval(timestamp, INTERVAL %(bs)s SECOND) AS ts,
                    avg(rtt_ms)      AS rtt_ms,
@@ -1100,7 +1100,7 @@ async def get_device_interface_error_totals(
     out_discards}}``; an interface without two samples in the window is absent
     (unknown, not zero). A ClickHouse failure is a 503, never zeros."""
     import logging
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
 
     def _delta(col: str, prev: str) -> str:
         return f"sum(if(rn > 1, greatest(toInt64({col}) - toInt64({prev}), 0), 0))"
@@ -1128,7 +1128,7 @@ async def get_device_interface_error_totals(
         HAVING samples > 1
     """
     try:
-        res = get_clickhouse_client().query(sql, parameters={"id": str(device_id), "hours": hours})
+        res = await ThreadedClickHouse(get_clickhouse_client).query(sql, parameters={"id": str(device_id), "hours": hours})
         rows = list(res.result_rows)
     except Exception:
         logging.getLogger(__name__).warning("interface error totals query failed for %s", device_id, exc_info=True)
@@ -1341,8 +1341,8 @@ async def get_device_snmp_metrics(
     the window back (``now - offset - hours`` to ``now - offset``) for the
     Performance tab's previous-period comparison; the bucket follows ``hours``.
     """
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     # Pick a table + bucket based on window. Some upgraded appliances have an
     # empty 5m SNMP rollup even though raw samples exist, so larger windows
@@ -1412,7 +1412,7 @@ async def get_device_snmp_metrics(
               "offset_hours": offset_hours}
     for sql in sql_candidates:
         try:
-            candidate = client.query(sql, parameters=params)
+            candidate = await client.query(sql, parameters=params)
         except Exception as e:
             last_error = e
             continue
@@ -1446,8 +1446,8 @@ async def get_device_snmp_if_metrics(
     width is chosen to keep response payloads reasonable while preserving
     enough resolution for the chart.
     """
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     # Bucket width: raw for short windows, then progressively coarser.
     if hours <= 6:
@@ -1490,7 +1490,7 @@ async def get_device_snmp_if_metrics(
         """
 
     try:
-        res = client.query(sql, parameters=params)
+        res = await client.query(sql, parameters=params)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"clickhouse query failed: {e}")
 
@@ -1514,8 +1514,8 @@ async def get_interface_detail_metrics(
     user: User = Depends(get_current_user),
 ):
     """Detailed per-interface metrics including traffic, errors, discards, packets."""
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     # Bucket from the raw 30-day-retention table; rollups are unreliable.
     #
@@ -1589,7 +1589,7 @@ async def get_interface_detail_metrics(
     params = {"id": str(device_id), "if": if_index, "hours": hours}
 
     try:
-        res = client.query(sql, parameters=params)
+        res = await client.query(sql, parameters=params)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"clickhouse query failed: {e}")
 
@@ -1636,10 +1636,10 @@ async def get_device_traps(
     user: User = Depends(get_current_user),
 ):
     """Recent SNMP traps for this device, sourced from ClickHouse."""
-    from app.core.database import get_clickhouse_client
-    client = get_clickhouse_client()
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
+    client = ThreadedClickHouse(get_clickhouse_client)
     try:
-        res = client.query(
+        res = await client.query(
             """
             SELECT toString(source_ip), trap_oid, trap_name, severity, message,
                    bindings, toUnixTimestamp64Milli(timestamp)

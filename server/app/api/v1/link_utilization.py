@@ -325,16 +325,16 @@ async def list_links(
     user: User = Depends(get_current_user),
 ):
     """Rank monitored interfaces by SNMP utilization and health across the fleet."""
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
 
-    client = get_clickhouse_client()
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     # Pass 1: bps stats + aggregate-only health for every interface (see the
     # two-tier note above _health_cheap_columns).
     ch_params: dict = {}
     window = _window_filter(hours, from_time, to_time, ch_params)
     try:
-        ch = client.query(
+        ch = await client.query(
             f"""
             SELECT
                 device_id,
@@ -386,7 +386,7 @@ async def list_links(
     # Pass 2: exact deltas + flap counts for the few flagged interfaces.
     if needs_precise:
         try:
-            precise = client.query(
+            precise = await client.query(
                 _health_precise_sql(window, _pairs_sql(needs_precise)),
                 parameters=ch_params,
             )
@@ -483,7 +483,7 @@ async def list_links(
         nf_window = _window_filter(hours, from_time, to_time, nf_params)
         scope = f" AND {vis_sql}" if vis_sql else ""
         try:
-            nf = client.query(
+            nf = await client.query(
                 f"""
                 SELECT {display(EXPORTER)} AS ip, ifindex
                 FROM {table_ref(INTERFACE_5M)}
@@ -907,7 +907,7 @@ async def link_detail(
     user: User = Depends(get_current_user),
 ):
     """Per-link drill-down: SNMP traffic/errors + optional NetFlow overlay."""
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
 
     await _require_device_visible(db, user, device_id)
     inv = (await db.execute(text("""
@@ -922,7 +922,7 @@ async def link_detail(
         raise HTTPException(404, "interface not found")
 
     speed = effective_speed(inv[4], None, inv[3]) or 0
-    client = get_clickhouse_client()
+    client = ThreadedClickHouse(get_clickhouse_client)
     bucket = _bucket_seconds(hours)
     did = str(device_id)
 
@@ -986,7 +986,7 @@ async def link_detail(
         """
 
     try:
-        snmp_res = client.query(snmp_sql, parameters=params)
+        snmp_res = await client.query(snmp_sql, parameters=params)
     except Exception as e:
         raise HTTPException(500, f"snmp query failed: {e}")
 
@@ -1022,7 +1022,7 @@ async def link_detail(
             f"lagInFrame({col}) OVER w AS p_{alias}" for col, alias in _COUNTER_COLUMNS
         )
         cols = ", ".join(col for col, _ in _COUNTER_COLUMNS)
-        agg = client.query(
+        agg = await client.query(
             f"""
             SELECT avg(in_bps) AS in_avg, max(in_bps) AS in_max,
                    argMax(in_bps, timestamp) AS in_cur,
@@ -1117,7 +1117,7 @@ async def link_detail(
             # The inner aliases must not shadow `bytes`: aliasing sum(bytes) AS
             # bytes made the outer sum() resolve to sum(sum(bytes)), which
             # ClickHouse rejects with ILLEGAL_AGGREGATION.
-            nf_ts = client.query(
+            nf_ts = await client.query(
                 f"""
                 SELECT ts, sum(bucket_in_bps) AS in_bps, sum(bucket_out_bps) AS out_bps,
                        sum(bucket_bytes) AS bytes
@@ -1155,7 +1155,7 @@ async def link_detail(
             # Grouped on the address value, rendered afterwards: toString()
             # per row inside GROUP BY is the latency cliff the NetFlow API
             # avoids everywhere.
-            talkers = client.query(
+            talkers = await client.query(
                 f"""
                 SELECT {display('addr')} AS ip, sum(bytes) AS total_bytes,
                        sum(packets) AS total_packets, count() AS flows
@@ -1182,7 +1182,7 @@ async def link_detail(
             # names an interface by exporter + ifIndex, so a deep link must
             # name the exporter that saw the traffic -- the device's
             # management address need not be a flow exporter at all (X-19).
-            protos = client.query(
+            protos = await client.query(
                 f"""
                 SELECT {display(EXPORTER)} AS exporter, protocol, sum(bytes) AS total_bytes
                 FROM {table_ref(RAW)}
