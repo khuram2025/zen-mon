@@ -117,7 +117,7 @@ async def test_fleet_report_scopes_checks_and_keeps_no_data_unknown(monkeypatch)
         yield 'empty', [], 0, start
 
     monkeypatch.setattr(database, 'get_clickhouse_client', lambda: None)
-    monkeypatch.setattr(service_availability, 'read_fleet_segments', read)
+    monkeypatch.setattr(service_availability, 'read_fleet_confirmed_runs', read)
     result = await service.get_confirmed_uptime_all(DB(), visible_tags=['team-a'], use_cache=False)
     assert result['checks'] == {'visible': 100, 'empty': None}
     assert result['availability_basis'] == 'confirmed'

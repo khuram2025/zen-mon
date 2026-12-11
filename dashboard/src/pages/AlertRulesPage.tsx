@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { Switch } from '@/components/ui/Switch'
 import { Table, THead, TBody, Tr, Th, Td } from '@/components/ui/Table'
+import { Skeleton } from '@/components/ui/Skeleton'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { AlertRuleWizardDialog } from '@/components/forms/AlertRuleWizardDialog'
 import { AlertMessagePreviewDialog } from '@/components/alerts/AlertMessagePreviewDialog'
@@ -469,7 +470,15 @@ export function AlertRulesPage() {
                   </Tr>
                   )
                 })}
-                {(!rules || rules.length === 0) && !isError && (
+                {/* Pending is not empty: say "No alert rules yet" only once the list has answered. */}
+                {rules === undefined && !isError && [0, 1, 2, 3].map((i) => (
+                  <Tr key={`loading-${i}`} aria-busy="true">
+                    <Td colSpan={9} className="py-2">
+                      <Skeleton className="h-6 w-full" />
+                    </Td>
+                  </Tr>
+                ))}
+                {rules !== undefined && rules.length === 0 && !isError && (
                   <Tr>
                     <Td colSpan={9} className="py-12 text-center text-muted">
                       No alert rules yet. Click &quot;Create alert&quot; to open the wizard, or accept a recommended rule.

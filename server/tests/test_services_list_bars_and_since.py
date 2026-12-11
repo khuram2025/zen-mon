@@ -38,7 +38,7 @@ def _setup(monkeypatch):
     async def maint(db, rows, start, end):
         return {}
     monkeypatch.setattr(database, "get_clickhouse_client", lambda: None)
-    monkeypatch.setattr(service_availability, "read_fleet_segments", read)
+    monkeypatch.setattr(service_availability, "read_fleet_confirmed_runs", read)
     monkeypatch.setattr(service_maintenance, "intervals_for_checks", maint)
     return scans
 

@@ -691,6 +691,34 @@ def _kill_query(query_id: str) -> None:
         logger.debug("netflow: KILL QUERY %s failed", query_id, exc_info=True)
 
 
+# Flow queries run in NetFlow's own thread pools, not the event loop's default
+# executor. That executor also carries every other blocking call of the API
+# (ClickHouse reads of the device, service and map pages, history scans, probe
+# tests); a NetFlow page opens a dozen widgets with several queries each, and on
+# a busy flow table those queries alone used to fill it, so unrelated pages
+# waited in its queue. Page queries and background work (detection, healing,
+# exports: budgets above BUDGET_FORENSICS) get separate pools, so a long
+# background query never holds a thread a page widget needs. ClickHouse clients
+# are thread-local, so these threads keep their own sessions.
+NF_INTERACTIVE_THREADS = 8
+NF_BACKGROUND_THREADS = 4
+_nf_pools: dict[str, concurrent.futures.ThreadPoolExecutor] = {}
+_nf_pools_lock = threading.Lock()
+
+
+def _nf_pool(budget_s: float) -> concurrent.futures.ThreadPoolExecutor:
+    kind = "interactive" if budget_s <= BUDGET_FORENSICS else "background"
+    pool = _nf_pools.get(kind)
+    if pool is None:
+        with _nf_pools_lock:
+            pool = _nf_pools.get(kind)
+            if pool is None:
+                size = NF_INTERACTIVE_THREADS if kind == "interactive" else NF_BACKGROUND_THREADS
+                pool = concurrent.futures.ThreadPoolExecutor(max_workers=size, thread_name_prefix=f"netflow-{kind}")
+                _nf_pools[kind] = pool
+    return pool
+
+
 async def run_query(sql: str, params: dict | None = None, *, budget_s: float = BUDGET_INTERACTIVE, label: str | None = None):
     """Run a ClickHouse query in the thread pool under a time budget.
 
@@ -711,10 +739,16 @@ async def run_query(sql: str, params: dict | None = None, *, budget_s: float = B
         )
     query_id = f"nf-{label[:40]}-{secrets.token_hex(6)}"
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(_run_sync, sql, params, budget_s, query_id, label),
-            timeout=budget_s + _BUDGET_GRACE_S,
-        )
+        # Like asyncio.to_thread (context carried into the thread), on NetFlow's
+        # own pool. A query still queued when the budget runs out is cancelled
+        # before it starts.
+        # The request's database connection goes back to the pool while
+        # ClickHouse works (when its transaction has only read).
+        await _database.release_connection()
+        ctx = contextvars.copy_context()
+        job = asyncio.get_running_loop().run_in_executor(
+            _nf_pool(budget_s), ctx.run, _run_sync, sql, params, budget_s, query_id, label)
+        return await asyncio.wait_for(job, timeout=budget_s + _BUDGET_GRACE_S)
     except NetflowError as err:
         if getattr(err, "unreachable", False):
             meta.ch_unanswered = True       # no connection / no answer: fail the rest fast

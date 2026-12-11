@@ -485,10 +485,10 @@ async def list_rum_applications(
     current_user: User = Depends(get_current_user),
 ):
     """Applications that have reported browser telemetry, for the report scope picker."""
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
     out: list[dict] = []
     try:
-        rows = get_clickhouse_client().query(
+        rows = (await ThreadedClickHouse(get_clickhouse_client).query(
             """
             SELECT application_id, anyHeavy(service_name), uniq(session_id) AS s, max(timestamp)
             FROM zenplus.apm_rum_events
@@ -496,7 +496,7 @@ async def list_rum_applications(
             GROUP BY application_id ORDER BY s DESC LIMIT 200
             """,
             parameters={"d": days},
-        ).result_rows
+        )).result_rows
         for r in rows:
             out.append({
                 "application_id": str(r[0]),

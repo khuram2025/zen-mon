@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db, get_clickhouse_client
+from app.core.database import ThreadedClickHouse, get_db, get_clickhouse_client
 from app.core.security import get_current_user
 from app.models.user import User
 
@@ -32,7 +32,7 @@ async def list_traps(
     user: User = Depends(get_current_user),
 ):
     """Recent SNMP traps across all devices (network-wide events feed)."""
-    client = get_clickhouse_client()
+    client = ThreadedClickHouse(get_clickhouse_client)
 
     where = ["timestamp >= now() - INTERVAL %(hours)s HOUR"]
     params: dict = {"hours": hours, "limit": limit}
@@ -59,7 +59,7 @@ async def list_traps(
         LIMIT %(limit)s
     """
     try:
-        res = client.query(sql, parameters=params)
+        res = await client.query(sql, parameters=params)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"clickhouse query failed: {e}")
 
@@ -98,9 +98,9 @@ async def trap_stats(
     user: User = Depends(get_current_user),
 ):
     """Severity counts for the header cards."""
-    client = get_clickhouse_client()
+    client = ThreadedClickHouse(get_clickhouse_client)
     try:
-        res = client.query(
+        res = await client.query(
             """
             SELECT severity, count()
             FROM zenplus.snmp_traps

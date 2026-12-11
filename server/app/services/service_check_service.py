@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import math
 from uuid import UUID
@@ -7,6 +8,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import scoping
+from app.core.database import release_connection, to_thread_released
 from app.services import tag_service
 from app.services import list_ordering as ordering
 
@@ -350,7 +352,7 @@ async def status_since_for(checks, now: datetime) -> dict[str, datetime]:
         }).result_rows
 
     try:
-        rows = await asyncio.to_thread(query)
+        rows = await to_thread_released(query)
     except Exception:
         logging.getLogger(__name__).warning("service status-since lookup failed", exc_info=True)
         return {}
@@ -1336,7 +1338,7 @@ async def get_service_sla(
     are given. Maintenance (every scope, effective interval, merged) is removed from the
     evidence and the denominator and reported as maintenance_sec.
     """
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
     from app.services import service_maintenance
     from app.services.availability_policy import load_default_target, resolve_target
 
@@ -1350,7 +1352,7 @@ async def get_service_sla(
     now = _utcnow()
     win_from, win_to, hours = _window_bounds(hours, from_dt, to_dt, now)
     interval = sc.check_interval or 60
-    ch = get_clickhouse_client()
+    ch = ThreadedClickHouse(get_clickhouse_client)
 
     # Bind the window as explicit literals rather than `now() - INTERVAL n HOUR`. Note that
     # clickhouse-connect renders a bound Python datetime with microseconds, which the
@@ -1374,10 +1376,14 @@ async def get_service_sla(
     if observed_end > observed_start:
         excluded = (await service_maintenance.intervals_for_checks(
             db, [sc], observed_start, observed_end)).get(str(sc.id), [])
-    segments, sample_count = read_segments(ch, check_id, observed_start, observed_end, interval)
+    # History reads and segment building are blocking: run them off the event loop,
+    # each in a worker thread with that thread's own client.
+    segments, sample_count = await to_thread_released(
+        lambda: read_segments(get_clickhouse_client(), check_id, observed_start, observed_end, interval))
     probe_availability = summarize(segments, observed_start, observed_end, excluded)
     if basis == "confirmed":
-        segments = read_confirmed_segments(ch, check_id, observed_start, observed_end, segments)
+        segments = await to_thread_released(
+            lambda: read_confirmed_segments(get_clickhouse_client(), check_id, observed_start, observed_end, segments))
     availability = summarize(segments, observed_start, observed_end, excluded)
     uptime_pct = availability["uptime_pct"]
     incident_count = availability["incident_count"]
@@ -1426,7 +1432,7 @@ async def get_service_sla(
     latency_basis = "raw"
     try:
         if hours <= RAW_METRIC_RETENTION_HOURS:
-            r = ch.query(
+            r = await ch.query(
                 f"""
                 SELECT count(), avg(response_ms), quantile(0.95)(response_ms),
                        max(response_ms), min(response_ms)
@@ -1445,7 +1451,7 @@ async def get_service_sla(
                     min_response_ms = _finite(row[4])
         else:
             latency_basis = "rollup"
-            r = ch.query(
+            r = await ch.query(
                 f"""
                 SELECT sum(sample_count),
                        sum(avg_response_ms * sample_count) / nullIf(sum(sample_count), 0),
@@ -1466,17 +1472,20 @@ async def get_service_sla(
         pass
 
     as_of = now
-    latest_transition = ch.query("""
+    latest_transition = (await ch.query("""
         SELECT timestamp, new_status FROM zenplus.service_status_log
         WHERE service_check_id = %(id)s ORDER BY timestamp DESC LIMIT 1
-    """, parameters={"id": str(check_id)}).result_rows
+    """, parameters={"id": str(check_id)})).result_rows
     streak_start = recovery_start(latest_transition, as_of, sc.last_check_at, interval, sc.status)
     if streak_start:
         # The transition establishes recovery; subsequent missing results can still
         # break that streak. Bound the evidence to retained raw observations.
-        streak_segments, _ = read_segments(ch, check_id, max(streak_start, as_of - timedelta(days=29)), as_of, interval)
+        streak_from = max(streak_start, as_of - timedelta(days=29))
+        streak_segments, _ = await to_thread_released(
+            lambda: read_segments(get_clickhouse_client(), check_id, streak_from, as_of, interval))
         if basis == "confirmed":
-            streak_segments = read_confirmed_segments(ch, check_id, max(streak_start, as_of - timedelta(days=29)), as_of, streak_segments)
+            streak_segments = await to_thread_released(
+                lambda: read_confirmed_segments(get_clickhouse_client(), check_id, streak_from, as_of, streak_segments))
         streak_start = continuous_up_start(streak_segments, as_of)
     uptime_streak_sec = (as_of - streak_start).total_seconds() if streak_start else None
 
@@ -1653,13 +1662,13 @@ async def get_confirmed_uptime_all(
 
     if days is None:
         maintenance = await maintenance_in(start, end)
-        values = await asyncio.to_thread(_collect_confirmed, checks, maintenance, start, end, None)
+        values = await to_thread_released(_collect_confirmed, checks, maintenance, start, end, None)
     else:
         # Finished calendar days do not change, so they are scanned once and
         # kept (_closed_days); only today is read on every request.
         today = end.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
         today_maint = await maintenance_in(today, end)
-        today_values = await asyncio.to_thread(_collect_confirmed, checks, today_maint, today, end, zone)
+        today_values = await to_thread_released(_collect_confirmed, checks, today_maint, today, end, zone)
         closed = {}
         if start < today:
             closed = await _closed_days(
@@ -1679,9 +1688,11 @@ def _collect_confirmed(checks, maintenance, start, end, zone):
     """Confirmed availability per check over [start, end): a percentage, or
     per-day rows when `zone` is given. Runs off the event loop (history scan)."""
     from app.core.database import get_clickhouse_client
-    from app.services.service_availability import read_fleet_segments, summarize, daily_summaries
+    from app.services.service_availability import read_fleet_confirmed_runs, summarize, daily_summaries
     values = {}
-    for cid, segments, _, observed_start in read_fleet_segments(get_clickhouse_client(), checks, start, end):
+    # Totals only, so raw samples come back merged into runs: a first 30-day
+    # read moves a few rows per check and day instead of every probe.
+    for cid, segments, _, observed_start in read_fleet_confirmed_runs(get_clickhouse_client(), checks, start, end):
         excluded = maintenance.get(cid)
         if zone is None:
             values[cid] = _finite(summarize(segments, observed_start, end, excluded)["uptime_pct"])
@@ -1705,15 +1716,18 @@ CLOSED_DAYS_FRESH_SEC = 600.0
 CLOSED_DAYS_MAX_SEC = 3600.0
 _closed_days_cache: dict = {}
 _closed_days_refreshing: set = set()
+# Scans in progress, by cache key: requests that arrive while one runs (the
+# list page and its refetch, several open tabs, a slow first answer the
+# browser retries) wait for it instead of each starting another 30-day scan.
+_closed_days_inflight: dict = {}
 
 
 async def _closed_days(key, checks, maintenance_for, start, end, zone, use_cache=True):
-    import asyncio
     import time
 
     async def compute():
         maintenance = await maintenance_for()
-        return await asyncio.to_thread(_collect_confirmed, checks, maintenance, start, end, zone)
+        return await to_thread_released(_collect_confirmed, checks, maintenance, start, end, zone)
 
     if not use_cache:
         return await compute()
@@ -1738,9 +1752,26 @@ async def _closed_days(key, checks, maintenance_for, start, end, zone, use_cache
 
             asyncio.get_running_loop().run_in_executor(None, refresh)
         return hit[1]
-    value = await compute()
-    _closed_days_put(key, value)
-    return value
+    loop = asyncio.get_running_loop()
+    scan = _closed_days_inflight.get(key)
+    if scan is None or scan.get_loop() is not loop:
+        # The maintenance read needs this request's session; the scan itself
+        # does not, so it is shared and outlives a caller that goes away.
+        maintenance = await maintenance_for()
+        scan = _closed_days_inflight.get(key)
+        if scan is None or scan.get_loop() is not loop:
+            scan = loop.run_in_executor(None, _collect_confirmed, checks, maintenance, start, end, zone)
+            _closed_days_inflight[key] = scan
+
+            def _finished(fut, key=key):
+                if _closed_days_inflight.get(key) is fut:
+                    _closed_days_inflight.pop(key, None)
+                if not fut.cancelled() and fut.exception() is None:
+                    _closed_days_put(key, fut.result())
+
+            scan.add_done_callback(_finished)
+    await release_connection()
+    return await asyncio.shield(scan)
 
 
 def _closed_days_put(key, value):
@@ -1771,7 +1802,7 @@ def _service_maintenance_sql(maintenance: dict, id_col: str = "service_check_id"
 
 async def get_observed_uptime_all(db: AsyncSession, hours: int, visible_tags: list[str] | None = None) -> dict:
     """Legacy observed (sample-ratio) list headline, scoped, maintenance excluded."""
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
     from app.services import service_maintenance
 
     to_time = datetime.now(timezone.utc)
@@ -1782,7 +1813,7 @@ async def get_observed_uptime_all(db: AsyncSession, hours: int, visible_tags: li
         return {"hours": hours, "from": from_time.isoformat(), "to": to_time.isoformat(), "checks": {}}
     maintenance = await service_maintenance.intervals_for_checks(db, rows, from_time, to_time)
     maint_sql, maint_params = _service_maintenance_sql(maintenance)
-    client = get_clickhouse_client()
+    client = ThreadedClickHouse(get_clickhouse_client)
     tables_to_try = ["service_metrics"] if hours <= 6 else ["service_metrics_5m", "service_metrics"]
     params = {"from": from_time.strftime("%Y-%m-%d %H:%M:%S"), "to": to_time.strftime("%Y-%m-%d %H:%M:%S"),
               "ids": sorted(visible), **maint_params}
@@ -1806,7 +1837,7 @@ async def get_observed_uptime_all(db: AsyncSession, hours: int, visible_tags: li
                 GROUP BY service_check_id
             """
         try:
-            result = client.query(query, parameters=params)
+            result = await client.query(query, parameters=params)
             if len(result.result_rows) > 0:
                 for row in result.result_rows:
                     check_id = str(row[0])
@@ -1831,10 +1862,10 @@ async def get_daily_uptime_all(db: AsyncSession, days: int, visible_tags: list[s
     status_uptime_pct: the poller updates Postgres and ClickHouse on separate
     paths, so a metrics-ingestion gap must still show the service as monitored.
     """
-    from app.core.database import get_clickhouse_client
+    from app.core.database import ThreadedClickHouse, get_clickhouse_client
     from app.services import service_maintenance
     from app.services.service_availability import overlap_seconds
-    ch = get_clickhouse_client()
+    ch = ThreadedClickHouse(get_clickhouse_client)
 
     now = datetime.now(timezone.utc)
     window_start = (now - timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -1854,7 +1885,7 @@ async def get_daily_uptime_all(db: AsyncSession, days: int, visible_tags: list[s
         return overlap_seconds(maintenance.get(cid, []), day, min(now, day + timedelta(days=1)))
 
     try:
-        res = ch.query(
+        res = await ch.query(
             f"""
             SELECT service_check_id,
                    toDate(timestamp) AS d,
@@ -1891,7 +1922,7 @@ async def get_daily_uptime_all(db: AsyncSession, days: int, visible_tags: list[s
         }
 
         trans: dict[str, list[tuple[datetime, str]]] = {}
-        res = ch.query(
+        res = await ch.query(
             """
             SELECT service_check_id, timestamp, new_status
             FROM zenplus.service_status_log
@@ -1905,7 +1936,7 @@ async def get_daily_uptime_all(db: AsyncSession, days: int, visible_tags: list[s
             trans.setdefault(str(r[0]), []).append((ts, str(r[2] or "")))
 
         prior: dict[str, str] = {}
-        res = ch.query(
+        res = await ch.query(
             """
             SELECT service_check_id, argMax(new_status, timestamp)
             FROM zenplus.service_status_log
