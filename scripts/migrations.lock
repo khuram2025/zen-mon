@@ -208,3 +208,4 @@ f4dcd3b1cb7654459f0d32e226ad526d26fd9fbfaecf297ce3a228a7a98dc0e8  migrate-220-ag
 2041bccbc047d1bfd9aa908d30c986aa6c836c70683f85e7a8d9e9d9844be58c  migrate-222-windows-event-alerts.sql
 8132745dc19f665f42ea6ed93ecdcabdde40b2382ce4458f856b25b03a3cfe0b  migrate-223-agent-collection-status.sql
 c1ec77aabaee49921362be8a9346de18d1b219192495601e62170e74558f2bf0  migrate-224-agent-offline-reachability.sql
+7c0406ff284c98e82542b56299fed6a5ed6858d2654e2256b400a2da7590df2b  migrate-225-hosts-without-agent-reviews.sql

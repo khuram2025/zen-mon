@@ -75,7 +75,7 @@ export function filterRows(rows: CoverageRow[], f: CoverageFilter): CoverageRow[
   })
 }
 
-function csvField(value: unknown): string {
+export function csvField(value: unknown): string {
   const s = value === null || value === undefined ? '' : String(value)
   // Leading = + - @ would run as a formula in a spreadsheet.
   const safe = /^[=+\-@]/.test(s) ? `'${s}` : s

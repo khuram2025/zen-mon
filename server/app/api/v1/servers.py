@@ -2812,6 +2812,85 @@ async def collection_coverage_page(
     return await collection_coverage.coverage(db, visible=scope)
 
 
+# ── Hosts without an agent (app.services.hosts_without_agent) ──────────────
+
+_GAPS_SCOPED = ("Hosts without an agent compares every virtualisation, discovery and Device Tracker source; "
+                "a user limited to some servers cannot see it")
+
+
+async def _unscoped(db: AsyncSession, user: User) -> None:
+    if await scoping.visible_tags(db, user) is not None:
+        raise HTTPException(status_code=403, detail=_GAPS_SCOPED)
+
+
+class AgentGapReview(BaseModel):
+    key: str = Field(max_length=64)
+    reason: str = Field(max_length=40)
+    note: Optional[str] = Field(default=None, max_length=1000)
+
+
+@fleet_router.get("/hosts-without-agent")
+async def hosts_without_agent(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """Hosts other sources see (virtual machines, discovery scans, Device
+    Tracker, the inventory) that match no server with an agent. A review list:
+    nothing is created and no licence node is consumed
+    (docs/hosts-without-agent.md). Unscoped users only."""
+    from app.services import hosts_without_agent as gaps
+    await _unscoped(db, user)
+    return await gaps.report(db)
+
+
+@fleet_router.put("/hosts-without-agent/reviews")
+async def review_host_without_agent(
+    body: AgentGapReview,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.manage")),
+):
+    """Record that a listed host needs no agent (by name or address key)."""
+    from app.services import hosts_without_agent as gaps
+    from app.services.audit_service import AuditUnavailable
+    await _unscoped(db, user)
+    try:
+        key, reason, note = gaps.validate_review(body.key, body.reason, body.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    await gaps.save_review(db, key, reason, note, user.id)
+    try:
+        await write_audit_log(db, actor=user, action="agent_gap.reviewed", resource_type="agent_gap_review",
+                              resource_id=key, metadata={"reason": reason, "note": note}, required=True)
+    except AuditUnavailable:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail="The audit log is unavailable; the review was not saved") from None
+    await db.commit()
+    return {"key": key, "reason": reason, "note": note}
+
+
+@fleet_router.delete("/hosts-without-agent/reviews")
+async def unreview_host_without_agent(
+    key: str = Query(max_length=64),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.manage")),
+):
+    """Put a reviewed host back on the list."""
+    from app.services import hosts_without_agent as gaps
+    from app.services.audit_service import AuditUnavailable
+    await _unscoped(db, user)
+    key = key.strip().lower()
+    if not await gaps.delete_review(db, key):
+        raise HTTPException(status_code=404, detail="No review for this host")
+    try:
+        await write_audit_log(db, actor=user, action="agent_gap.review_removed", resource_type="agent_gap_review",
+                              resource_id=key, required=True)
+    except AuditUnavailable:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail="The audit log is unavailable; the review was kept") from None
+    await db.commit()
+    return {"key": key}
+
+
 # ── Agent packages (register before /{agent_id} so the literal path wins) ──
 
 # ── Package auto-registration ───────────────────────────────────────

@@ -1,8 +1,9 @@
 /** Collection coverage: for every agent server, is each part of its data arriving?
- *  One row per server, one column per module, one state per cell (GET /agent-fleet/coverage). */
+ *  One row per server, one column per module, one state per cell (GET /agent-fleet/coverage).
+ *  The second tab (?tab=hosts) lists hosts other sources see that have no agent (HostsWithoutAgentPanel). */
 
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, FileDown, HelpCircle, Radar, RefreshCw, Search, Server } from 'lucide-react'
 import { api } from '@/lib/api'
@@ -15,6 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, THead, TBody, Tr, Th, Td } from '@/components/ui/Table'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { KpiTile } from '@/components/servers/shared'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/Tabs'
+import { HostsWithoutAgentPanel } from './HostsWithoutAgentPanel'
 import {
   EMPTY_FILTER, STATE_SHORT, STATE_TONE, coverageCsv, filterRows,
   type CoverageCell, type CoverageFilter, type CoverageModule, type CoverageResponse,
@@ -35,6 +38,14 @@ function CellBadge({ cell, label }: { cell: CoverageCell; label: string }) {
 }
 
 export function CollectionCoveragePage() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'hosts' ? 'hosts' : 'servers'
+  const setTab = (v: string) => setParams((p) => {
+    const next = new URLSearchParams(p)
+    if (v === 'hosts') next.set('tab', 'hosts')
+    else next.delete('tab')
+    return next
+  }, { replace: true })
   const [filter, setFilter] = useState<CoverageFilter>(EMPTY_FILTER)
   const [expanded, setExpanded] = useState<string | null>(null)
   const query = useQuery<CoverageResponse>({
@@ -71,116 +82,125 @@ export function CollectionCoveragePage() {
             Unknown, never as OK.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        {tab === 'servers' && <div className="flex items-center gap-2">
           <Button variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>
             <RefreshCw className={cn('h-4 w-4', query.isFetching && 'animate-spin')} />Refresh
           </Button>
           <Button variant="outline" onClick={exportCsv} disabled={!rows.length}>
             <FileDown className="h-4 w-4" />Export CSV
           </Button>
-        </div>
+        </div>}
       </div>
 
-      {query.isError && (
-        <Card><CardContent className="p-4 text-sm text-danger">{apiErrorMessage(query.error, 'Coverage could not be loaded.')}</CardContent></Card>
-      )}
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList>
+          <TabsTrigger value="servers">Agent servers</TabsTrigger>
+          <TabsTrigger value="hosts">Hosts without an agent</TabsTrigger>
+        </TabsList>
+        <TabsContent value="hosts"><HostsWithoutAgentPanel /></TabsContent>
+        <TabsContent value="servers" className="space-y-4">
+          {query.isError && (
+            <Card><CardContent className="p-4 text-sm text-danger">{apiErrorMessage(query.error, 'Coverage could not be loaded.')}</CardContent></Card>
+          )}
 
-      {!data ? (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <button type="button" className="text-left" onClick={() => set({ module: '', state: '' })} aria-label="Show every server">
-              <KpiTile icon={Server} label="Agent servers" value={data.total} />
-            </button>
-            <button type="button" className="text-left" onClick={() => set({ module: '', state: 'problem' })} aria-label="Show servers with a problem">
-              <KpiTile icon={AlertTriangle} label="With a problem" value={data.overall.problem} sub="error or late" tone={data.overall.problem ? 'danger' : 'default'} />
-            </button>
-            <button type="button" className="text-left" onClick={() => set({ module: '', state: 'attention' })} aria-label="Show servers needing attention">
-              <KpiTile icon={HelpCircle} label="Need attention" value={data.overall.attention} sub="attention or unknown" tone={data.overall.attention ? 'warning' : 'default'} />
-            </button>
-            <KpiTile icon={CheckCircle2} label="Fully covered" value={data.overall.ok} tone="success" />
-          </div>
-
-          <Card>
-            <CardContent className="space-y-3 p-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[200px] flex-1">
-                  <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-muted" />
-                  <Input className="pl-8" placeholder="Server, address, version or policy" value={filter.q}
-                    onChange={(e) => set({ q: e.target.value })} aria-label="Search servers" />
-                </div>
-                <Select value={filter.module || ANY} onValueChange={(v) => set({ module: v === ANY ? '' : (v as CoverageModule) })}>
-                  <SelectTrigger className="w-52" aria-label="Module"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ANY}>Any module</SelectItem>
-                    {data.modules.map((m) => <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                <Select value={filter.state || ANY} onValueChange={(v) => set({ state: v === ANY ? '' : (v as CoverageFilter['state']) })}>
-                  <SelectTrigger className="w-52" aria-label="State"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ANY}>Any state</SelectItem>
-                    <SelectItem value="problem">Error or late</SelectItem>
-                    <SelectItem value="attention">Attention or unknown</SelectItem>
-                    {data.states.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                {platforms.length > 1 && (
-                  <Select value={filter.platform || ANY} onValueChange={(v) => set({ platform: v === ANY ? '' : v })}>
-                    <SelectTrigger className="w-36" aria-label="Platform"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={ANY}>Any platform</SelectItem>
-                      {platforms.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                )}
-                {(filter.q || filter.module || filter.state || filter.platform) && (
-                  <Button variant="ghost" size="sm" onClick={() => setFilter(EMPTY_FILTER)}>Clear</Button>
-                )}
+          {!data ? (
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16" />)}</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                <button type="button" className="text-left" onClick={() => set({ module: '', state: '' })} aria-label="Show every server">
+                  <KpiTile icon={Server} label="Agent servers" value={data.total} />
+                </button>
+                <button type="button" className="text-left" onClick={() => set({ module: '', state: 'problem' })} aria-label="Show servers with a problem">
+                  <KpiTile icon={AlertTriangle} label="With a problem" value={data.overall.problem} sub="error or late" tone={data.overall.problem ? 'danger' : 'default'} />
+                </button>
+                <button type="button" className="text-left" onClick={() => set({ module: '', state: 'attention' })} aria-label="Show servers needing attention">
+                  <KpiTile icon={HelpCircle} label="Need attention" value={data.overall.attention} sub="attention or unknown" tone={data.overall.attention ? 'warning' : 'default'} />
+                </button>
+                <KpiTile icon={CheckCircle2} label="Fully covered" value={data.overall.ok} tone="success" />
               </div>
 
-              {filter.module && (
-                <div className="flex flex-wrap gap-1.5 text-xs" aria-label="States in this module">
-                  {data.states.filter((s) => data.counts[filter.module as CoverageModule][s.key]).map((s) => (
-                    <button key={s.key} type="button" onClick={() => set({ state: s.key })}
-                      className={cn('rounded-full border px-2 py-0.5', filter.state === s.key ? 'border-primary text-primary' : 'border-border text-muted hover:text-text')}>
-                      {s.label}: {data.counts[filter.module as CoverageModule][s.key]}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <p className="text-xs text-muted">
-                {rows.length === data.total ? `${data.total} server${data.total === 1 ? '' : 's'}` : `${rows.length} of ${data.total} servers`}
-                {' · '}updated {relativeTime(data.generated_at)}. Hover a cell for its detail; select a server for its prerequisites and time source.
-              </p>
-
-              <div className="overflow-x-auto">
-                <Table>
-                  <THead>
-                    <Tr>
-                      <Th className="sticky left-0 z-10 min-w-[180px] bg-surface">Server</Th>
-                      {data.modules.map((m) => <Th key={m.key} className="min-w-[96px] text-xs">{m.label}</Th>)}
-                    </Tr>
-                  </THead>
-                  <TBody>
-                    {rows.map((r) => (
-                      <CoverageRowView key={r.server_id} row={r} modules={data.modules} labels={data.prerequisite_labels}
-                        open={expanded === r.server_id} onToggle={() => setExpanded(expanded === r.server_id ? null : r.server_id)} />
-                    ))}
-                    {!rows.length && (
-                      <Tr><Td colSpan={data.modules.length + 1} className="py-8 text-center text-sm text-muted">
-                        {data.total ? 'No server matches these filters.' : 'No server has an agent yet.'}
-                      </Td></Tr>
+              <Card>
+                <CardContent className="space-y-3 p-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative min-w-[200px] flex-1">
+                      <Search className="pointer-events-none absolute left-2 top-2.5 h-4 w-4 text-muted" />
+                      <Input className="pl-8" placeholder="Server, address, version or policy" value={filter.q}
+                        onChange={(e) => set({ q: e.target.value })} aria-label="Search servers" />
+                    </div>
+                    <Select value={filter.module || ANY} onValueChange={(v) => set({ module: v === ANY ? '' : (v as CoverageModule) })}>
+                      <SelectTrigger className="w-52" aria-label="Module"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={ANY}>Any module</SelectItem>
+                        {data.modules.map((m) => <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    <Select value={filter.state || ANY} onValueChange={(v) => set({ state: v === ANY ? '' : (v as CoverageFilter['state']) })}>
+                      <SelectTrigger className="w-52" aria-label="State"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={ANY}>Any state</SelectItem>
+                        <SelectItem value="problem">Error or late</SelectItem>
+                        <SelectItem value="attention">Attention or unknown</SelectItem>
+                        {data.states.map((s) => <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    {platforms.length > 1 && (
+                      <Select value={filter.platform || ANY} onValueChange={(v) => set({ platform: v === ANY ? '' : v })}>
+                        <SelectTrigger className="w-36" aria-label="Platform"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={ANY}>Any platform</SelectItem>
+                          {platforms.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
                     )}
-                  </TBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        </>
-      )}
+                    {(filter.q || filter.module || filter.state || filter.platform) && (
+                      <Button variant="ghost" size="sm" onClick={() => setFilter(EMPTY_FILTER)}>Clear</Button>
+                    )}
+                  </div>
+
+                  {filter.module && (
+                    <div className="flex flex-wrap gap-1.5 text-xs" aria-label="States in this module">
+                      {data.states.filter((s) => data.counts[filter.module as CoverageModule][s.key]).map((s) => (
+                        <button key={s.key} type="button" onClick={() => set({ state: s.key })}
+                          className={cn('rounded-full border px-2 py-0.5', filter.state === s.key ? 'border-primary text-primary' : 'border-border text-muted hover:text-text')}>
+                          {s.label}: {data.counts[filter.module as CoverageModule][s.key]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="text-xs text-muted">
+                    {rows.length === data.total ? `${data.total} server${data.total === 1 ? '' : 's'}` : `${rows.length} of ${data.total} servers`}
+                    {' · '}updated {relativeTime(data.generated_at)}. Hover a cell for its detail; select a server for its prerequisites and time source.
+                  </p>
+
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <THead>
+                        <Tr>
+                          <Th className="sticky left-0 z-10 min-w-[180px] bg-surface">Server</Th>
+                          {data.modules.map((m) => <Th key={m.key} className="min-w-[96px] text-xs">{m.label}</Th>)}
+                        </Tr>
+                      </THead>
+                      <TBody>
+                        {rows.map((r) => (
+                          <CoverageRowView key={r.server_id} row={r} modules={data.modules} labels={data.prerequisite_labels}
+                            open={expanded === r.server_id} onToggle={() => setExpanded(expanded === r.server_id ? null : r.server_id)} />
+                        ))}
+                        {!rows.length && (
+                          <Tr><Td colSpan={data.modules.length + 1} className="py-8 text-center text-sm text-muted">
+                            {data.total ? 'No server matches these filters.' : 'No server has an agent yet.'}
+                          </Td></Tr>
+                        )}
+                      </TBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

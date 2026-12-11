@@ -78,4 +78,40 @@ assert(K.AGENT_GAP_METRICS.has('agent_data_lost'))
 const wiz = fs.readFileSync('src/components/forms/AlertRuleWizardDialog.tsx', 'utf8')
 assert(wiz.includes("'agent_collector_failing', 'agent_data_lost'].includes(rule.metric)"), 'a saved data loss rule opens as a gap rule')
 
-console.log('Collection coverage: filters by module and state (unknown never OK), CSV export escapes formulas and quotes, sidebar entry with servers.view and page catalog, agent_data_lost in the wizard.')
+// Hosts without an agent (Phase 1 part 4): filters, review keys, links, CSV, and the tab.
+const H = await load(`export * from './src/pages/servers/hostsWithoutAgent'`)
+const sighting = (kind, label, ref = null) => ({ kind, label, name: null, ips: [], seen_at: null, origin: null, os: null, detail: null, ref })
+const gap = (name, verdict, extra = {}) => ({
+  key: `name:${name}`, name, names: [name], ips: ['10.0.0.9'], os: null, verdict, verdict_label: verdict,
+  agent_server: null, inventory: null, sources: ['vm'], sightings: [sighting('vm', 'Virtual machine')], last_seen: null,
+  review: null, ...extra,
+})
+const gapRows = [
+  gap('hq-crmfe01', 'not_in_inventory', { os: 'Windows Server 2019' }),
+  gap('imposter', 'conflict', { agent_server: { id: 's1', name: 'web-01' }, sources: ['discovery'] }),
+  gap('esx-07', 'no_agent', { review: { key: 'name:esx-07', reason: 'agent_not_possible', reason_label: 'Appliance', note: null, reviewed_by: 'a', reviewed_at: null } }),
+]
+const g = (patch) => H.filterGaps(gapRows, { ...H.EMPTY_GAP_FILTER, ...patch }).map((i) => i.name)
+assert.deepEqual(g({}), ['hq-crmfe01', 'imposter'], 'reviewed hosts are hidden unless asked for')
+assert.deepEqual(g({ reviewed: true }), ['hq-crmfe01', 'imposter', 'esx-07'])
+assert.deepEqual(g({ verdict: 'conflict' }), ['imposter'])
+assert.deepEqual(g({ source: 'discovery' }), ['imposter'])
+assert.deepEqual(g({ q: 'web-01' }), ['imposter'], 'search covers the agent server named in a conflict')
+assert.deepEqual(g({ q: '2019' }), ['hq-crmfe01'])
+assert.deepEqual(H.reviewKeys(gap('x', 'no_agent', { names: ['x', 'y'], ips: ['10.0.0.1'] })).map((k) => k.key),
+  ['name:x', 'name:y', 'ip:10.0.0.1'])
+assert.equal(H.refLink({ kind: 'server', id: 's1' }), '/servers/s1')
+assert.equal(H.refLink({ kind: 'udt_endpoint', id: 'e1' }), '/udt/endpoints/e1')
+assert.equal(H.refLink({ kind: 'discovery_run', id: null }), null)
+assert.equal(H.VERDICT_TONE.not_in_inventory === 'success', false)
+const [gh, gl] = H.gapsCsv([gap('=evil', 'not_in_inventory')]).trim().split('\r\n')
+assert(gh.startsWith('Host,Names,Addresses,Verdict'))
+assert(gl.startsWith("'=evil,"), 'a formula-like value is neutralised')
+assert(page.includes("params.get('tab') === 'hosts'") && page.includes('<HostsWithoutAgentPanel />'), 'the second tab')
+const panel = fs.readFileSync('src/pages/servers/HostsWithoutAgentPanel.tsx', 'utf8')
+assert(panel.includes("api.get('/agent-fleet/hosts-without-agent')") && panel.includes('enabled: !scoped'),
+  'scoped users never fetch the list')
+assert(panel.includes("useCan()('servers.manage')"), 'reviews need servers.manage')
+assert(!/text-\[\d+px\]/.test(panel), 'rem type scale only')
+
+console.log('Collection coverage: filters by module and state (unknown never OK), CSV export escapes formulas and quotes, sidebar entry with servers.view and page catalog, agent_data_lost in the wizard; hosts without an agent: filters, review keys, links, CSV and the tab.')

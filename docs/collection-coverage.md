@@ -47,6 +47,11 @@ Unknown.
 | Event prerequisites | Windows agents 1.15.0+. A missing prerequisite that the agent's effective event filters need is Error (those filters can never return an event, e.g. Sysmon events without Sysmon; `event_templates.needed_prerequisites`, `docs/event-filter-templates.md`); any other missing one is Attention |
 | Data loss | Agents 1.15.0+: collections lost in the last 24 hours |
 
+The page's second tab, **Hosts without an agent** (`?tab=hosts`), lists hosts
+that virtualisation, discovery, Device Tracker or the inventory see and that
+match no server with an agent: a review list for unscoped users, see
+`docs/hosts-without-agent.md`.
+
 ## What the agent reports (1.15.0, `collection_status_v1`)
 
 Every heartbeat carries a `collection` block. The appliance bounds it (32 KiB,
