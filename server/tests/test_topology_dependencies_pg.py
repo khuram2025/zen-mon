@@ -94,7 +94,7 @@ def test_server_behind_a_down_parent_is_not_paged():
     # Ping answering beats the dependency; a fresh heartbeat is up whatever the parent.
     assert sa.judge(sig(upstream="down", ping="up"), NOW.timestamp(), 180) == "agent_offline"
     assert sa.judge(sig(upstream="down", heartbeat_at=NOW), NOW.timestamp(), 180) == "up"
-    assert sa.judge(sig(), NOW.timestamp(), 180) == "down"
+    assert sa.judge(sig(), NOW.timestamp(), 180) == "reachability_unknown"
 
 
 # ── PostgreSQL ──────────────────────────────────────────────────────────────

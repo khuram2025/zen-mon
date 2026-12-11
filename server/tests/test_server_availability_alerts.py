@@ -1,22 +1,31 @@
-"""Server availability alerting: one Down rule for devices and servers.
+"""Server availability alerting: a silent agent is Agent offline, never Down.
 
-The field report: a Windows database server watched only by its agent was
-down for about 80 minutes overnight and nobody was paged. "Device Down" read
-ping_status from the poller, which never sees an agent server, and the
-staleness sweep's built-in "agent offline" alert had no rule — so no channel
-and no escalation policy — and only appeared 10 minutes after the last
-heartbeat.
+The first field report: a Windows database server watched only by its agent
+was down for about 80 minutes overnight and nobody was paged — the staleness
+sweep's built-in "agent offline" alert had no rule, so no channel and no
+escalation policy. The fix made an unscoped Device Down rule page for any
+agent server whose heartbeat was silent and that ping could not vouch for.
+
+The second field report (2026-12-11, 1.25.50): 1,094 resolved Device Down
+alerts across 248 servers in 24 hours, every one "agent silent; ping not
+monitored", with no reachability result at all. DJSNP-VDP3FE01 had one open
+14:08:31-14:11:03 while ZenPlus stored its CPU samples at 14:09:15, 14:09:51
+and 14:10:33. Heartbeat silence is not evidence that a server is down.
 
 Now (server_availability, host_alert_service):
 
-* an unscoped Device Down rule (ping_status, triggered on down) also pages
-  for agent servers whose heartbeat is silent and that ping cannot vouch for;
-* a silent agent on a server that still answers ping is "Agent offline", a
-  separate P3 rule, never "down";
+* a silent agent is "Agent offline" (the seeded P3 rule, which pages through
+  the P3 default policy), whether the server still answers ping or there is
+  no reachability result ("reachability unknown");
+* Device Down never opens a server incident on heartbeat silence: it pages
+  only on the linked ping device's confirmed Down (the device path), and
+  closes server incidents earlier versions opened once the server reports
+  again or answers ping; while reachability is unknown it leaves them alone;
+* Agent offline resolves when heartbeats resume, not when ping changes;
 * a server whose linked ping device is down is left to the device path, and
   one in maintenance to nobody;
 * the silence allowance is the rule's min_duration, else 3 minutes;
-* the built-in alert is raised only for a server no rule covers.
+* the built-in alert is raised only for a server no Agent offline rule covers.
 
 The decision table is pinned on pure functions, then replayed through the
 real host evaluator and staleness sweep against a disposable PostgreSQL.
@@ -57,8 +66,8 @@ AGENT = {"metric": "host_agent_offline"}
 @pytest.mark.parametrize("age, ping, state", [
     (60, None, "up"),
     (60, "down", "up"),                     # a reporting agent proves the host is up
-    (200, None, "down"),
-    (200, "unknown", "down"),
+    (200, None, "reachability_unknown"),    # no ping check: never "down"
+    (200, "unknown", "reachability_unknown"),
     (200, "up", "agent_offline"),
     (200, "degraded", "agent_offline"),
     (200, "down", "device_down"),
@@ -104,10 +113,13 @@ def test_which_device_rules_also_cover_servers(rule, covers):
 
 
 @pytest.mark.parametrize("rule, state, breach", [
-    (DOWN, "down", True), (DOWN, "up", False), (DOWN, "agent_offline", False),
+    # Device Down never raises a server incident; it only closes a legacy one
+    # on proof of life (a heartbeat, or ping answering).
+    (DOWN, "reachability_unknown", None), (DOWN, "up", False), (DOWN, "agent_offline", False),
     (DOWN, "device_down", None), (DOWN, "maintenance", None), (DOWN, "unknown", None),
-    (AGENT, "agent_offline", True), (AGENT, "up", False), (AGENT, "down", None),
-    (AGENT, "device_down", None), (AGENT, "maintenance", None),
+    (DOWN, "upstream_down", None),
+    (AGENT, "agent_offline", True), (AGENT, "reachability_unknown", True), (AGENT, "up", False),
+    (AGENT, "device_down", None), (AGENT, "maintenance", None), (AGENT, "upstream_down", None),
 ])
 def test_each_rule_owns_only_its_state(rule, state, breach):
     assert sa.breach_for(rule, state) is breach
@@ -121,20 +133,43 @@ def test_rule_scope_by_server_and_tag():
     assert not sa.rule_covers({**AGENT, "server_id": "s2"}, s)
 
 
+def test_no_judged_state_raises_device_down():
+    states = {sa.judge(sig(age=age, ping=ping), T0, 180)
+              for age in (None, 60, 200) for ping in (None, "unknown", "up", "degraded", "down", "maintenance")}
+    assert not any(sa.breach_for(DOWN, st) for st in states)
+    assert not any(sa.breach_for(SEEDED, st) for st in states)
+
+
+def test_reachability_is_answers_ping_unknown_or_down():
+    assert sa.reachability("agent_offline", sig(age=200, ping="up")) == "answers_ping"
+    assert sa.reachability("reachability_unknown", sig(age=200)) == "unknown"
+    assert sa.reachability("device_down", sig(age=200, ping="down")) == "down"
+    assert sa.reachability("up", sig(age=60)) is None
+
+
+def test_describe_says_reachability_is_unknown_without_a_ping_result():
+    assert sa.describe(AGENT, "reachability_unknown", sig(age=200), 180) == (
+        "agent silent for over 3 min; reachability unknown: no ping check is configured for this"
+        " server, so whether the server is up is not known")
+    assert "its ping check has no current result" in sa.describe(
+        AGENT, "reachability_unknown", sig(age=200, ping="unknown"), 180)
+    assert "still answers ping" in sa.describe(AGENT, "agent_offline", sig(age=200, ping="up"), 180)
+
+
 def test_coverage_depends_on_the_state():
     s = sig(age=200)
-    assert sa.covered([DOWN], s, "down")
     assert sa.covered([DOWN], s, "device_down")
     assert not sa.covered([DOWN], s, "agent_offline")
+    assert not sa.covered([DOWN], s, "reachability_unknown")   # the sweep's fallback raises
     assert sa.covered([AGENT], s, "agent_offline")
-    assert not sa.covered([AGENT], s, "down")
+    assert sa.covered([AGENT], s, "reachability_unknown")
     assert sa.covered([], s, "maintenance")
     assert not sa.covered([DOWN, AGENT], s, "unknown")
 
 
-def test_scope_label_says_servers_are_covered():
-    assert rs.describe_scope(DOWN)["label"] == "All devices and servers"
-    assert rs.describe_scope({**DOWN, "scope_tag": "prod"})["label"] == "All devices and servers tagged prod"
+def test_scope_label_says_device_down_covers_devices():
+    assert rs.describe_scope(DOWN)["label"] == "All devices"
+    assert rs.describe_scope({**DOWN, "scope_tag": "prod"})["label"] == "All devices tagged prod"
     assert rs.describe_scope({**DOWN, "group_id": "g"}, {"group": "Core"})["label"] == "All devices in group Core"
 
 
@@ -222,57 +257,151 @@ def incidents(w, sid):
     return [NS(rule_id=r[0], status=r[1], severity=r[2], message=r[3], metadata=r[4]) for r in rows]
 
 
+def set_ping(w, device_id, status):
+    w.db.execute("UPDATE devices SET status = $2 WHERE id = $1", device_id, status)
+
+
 @pytest.mark.asyncio
-async def test_field_replay_agent_only_server_down_pages_device_down_once(world):
+async def test_field_replay_silent_agent_without_ping_is_agent_offline_not_device_down(world):
+    # DJSNP-VDP3FE01: no ping check, heartbeat late, agent otherwise alive.
     w = world
     down = add_rule(w, "ping_status", name="Device Down")
-    db3 = add_server(w, "OCI-Payment-DB3", heartbeat=T0)
+    agent = add_rule(w, "host_agent_offline", name="Agent offline", severity="warning")
+    srv = add_server(w, "DJSNP-VDP3FE01", heartbeat=T0)
 
     await run(w, T0 + 60)
-    assert incidents(w, db3) == [] and w.sent == []
+    assert incidents(w, srv) == [] and w.sent == []
 
-    # Last heartbeat at T0: three minutes later the Device Down rule pages.
+    # Last heartbeat at T0: three minutes later only Agent offline opens.
     await run(w, T0 + 185)
-    [inc] = incidents(w, db3)
-    assert (inc.rule_id, inc.status, inc.severity) == (down, "active", "critical")
-    assert inc.metadata["availability"] == "down"
-    assert "OCI-Payment-DB3" in inc.message and "ping not monitored" in inc.message
+    [inc] = incidents(w, srv)
+    assert (inc.rule_id, inc.status, inc.severity) == (agent, "active", "warning")
+    assert inc.metadata["availability"] == "reachability_unknown"
+    assert inc.metadata["reachability"] == "unknown"
+    assert inc.metadata["trigger_value"] is None
+    assert "DJSNP-VDP3FE01" in inc.message and "reachability unknown" in inc.message
     [page] = w.sent
-    assert page["rule_id"] == down and not page["is_recovery"]
-    # The agent stopped reporting and there is no ICMP measurement.
-    assert dict(page["details"])["Condition"] == "Server down (agent silent, reachability unknown)"
-    assert page["body"] == ("Server OCI-Payment-DB3 has stopped reporting: its agent is silent and"
-                            " no ping check can confirm whether it is up.")
+    assert page["rule_id"] == agent and not page["is_recovery"]
+    assert dict(page["details"])["Condition"] == "Agent offline (heartbeat silent)"
+    assert page["event_sentence"] == (
+        "Server DJSNP-VDP3FE01: agent silent for over 3 min; reachability unknown: no ping check is"
+        " configured for this server, so whether the server is up is not known.")
+    assert "down" not in page["event_sentence"].lower().replace("is up", "")
 
-    # Still down: the same incident, nothing re-sent.
+    # Still silent: the same incident, nothing re-sent, and never Device Down.
     await run(w, T0 + 1800)
-    assert len(incidents(w, db3)) == 1 and len(w.sent) == 1
+    assert [i.rule_id for i in incidents(w, srv)] == [agent] and len(w.sent) == 1
+    assert down not in {i.rule_id for i in incidents(w, srv)}
 
-    # The server comes back: resolved, with a recovery notice.
-    beat(w, db3, T0 + 4800)
+    # Heartbeats resume: Agent offline resolves, with a recovery notice.
+    beat(w, srv, T0 + 4800)
     await run(w, T0 + 4810)
-    [inc] = incidents(w, db3)
+    [inc] = incidents(w, srv)
     assert inc.status == "resolved"
-    assert len(w.sent) == 2 and w.sent[1]["is_recovery"]
+    assert len(w.sent) == 2 and w.sent[1]["is_recovery"] and w.sent[1]["rule_id"] == agent
 
 
 @pytest.mark.asyncio
-async def test_the_seeded_any_change_device_down_also_pages_for_servers(world):
-    # seed-devices.sql creates Device Down as trigger 'any' + ping_status == 0,
-    # which is how the dev appliance still has it.
+async def test_a_silent_agent_with_only_device_down_enabled_never_raises_a_rule_incident(world):
+    # The seeded Device Down is an 'any' rule; the dev appliance still has it.
     w = world
-    down = add_rule(w, "ping_status", name="Device Down", trigger="any")
+    add_rule(w, "ping_status", name="Device Down", trigger="any")
     srv = add_server(w, "seeded1", heartbeat=T0)
+    await run(w, T0 + 600)
+    assert incidents(w, srv) == [] and w.sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_pingable_server_with_a_silent_agent_is_agent_offline_not_down(world):
+    w = world
+    down = add_rule(w, "ping_status", name="Device Down")
+    agent = add_rule(w, "host_agent_offline", name="Agent offline", severity="warning")
+    srv = add_server(w, "app1", heartbeat=T0, ip="10.0.0.5")
+    add_device(w, "10.0.0.5", "up")
+
     await run(w, T0 + 200)
     [inc] = incidents(w, srv)
-    assert inc.rule_id == down and inc.status == "active"
+    assert (inc.rule_id, inc.severity) == (agent, "warning")
+    assert inc.metadata["availability"] == "agent_offline"
+    assert inc.metadata["reachability"] == "answers_ping"
+    assert [p["rule_id"] for p in w.sent] == [agent]
+    assert "still answers ping" in w.sent[0]["event_sentence"]
+    assert down not in {i.rule_id for i in incidents(w, srv)}
+
+
+@pytest.mark.asyncio
+async def test_each_alert_clears_on_its_own_recovery_signal(world):
+    # Agent offline follows the heartbeat; the ping device's Down is the
+    # device path's and never touches the server's Agent offline incident.
+    w = world
+    add_rule(w, "ping_status", name="Device Down")
+    agent = add_rule(w, "host_agent_offline", name="Agent offline", severity="warning")
+    srv = add_server(w, "app5", heartbeat=T0, ip="10.0.77.9")
+    dev = add_device(w, "10.0.77.9", "up")
+
+    await run(w, T0 + 200)
+    assert [(i.rule_id, i.status) for i in incidents(w, srv)] == [(agent, "active")]
+
+    # The independent check now fails (confirmed by the device path): the
+    # server's own evaluator raises nothing more and keeps Agent offline open.
+    set_ping(w, dev, "down")
+    await run(w, T0 + 400)
+    assert [(i.rule_id, i.status) for i in incidents(w, srv)] == [(agent, "active")]
+    assert len(w.sent) == 1
+
+    # Ping recovers, the agent is still silent: Agent offline stays open.
+    set_ping(w, dev, "up")
+    await run(w, T0 + 600)
+    assert [(i.rule_id, i.status) for i in incidents(w, srv)] == [(agent, "active")]
+
+    # Heartbeats resume: now it resolves.
+    beat(w, srv, T0 + 700)
+    await run(w, T0 + 710)
+    assert [(i.rule_id, i.status) for i in incidents(w, srv)] == [(agent, "resolved")]
+
+
+def legacy_down_incident(w, rule, sid):
+    """A server Device Down incident as 1.25.51 and earlier opened it."""
+    w.db.execute(
+        "INSERT INTO alerts (server_id, rule_id, severity, message, status, metadata)"
+        " VALUES ($1, $2::uuid, 'critical', 'Device Down: legacy — agent silent; ping not monitored', 'active',"
+        " jsonb_build_object('dedupe', 'rule:' || $3, 'rule_id', $3, 'metric', 'ping_status',"
+        " 'availability', 'down', 'notified', 'true'))", sid, rule, rule)
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_device_down_server_incident_stays_until_proof_of_life(world):
+    w = world
+    down = add_rule(w, "ping_status", name="Device Down")
+    srv = add_server(w, "legacy1", heartbeat=T0)
+    legacy_down_incident(w, down, srv)
+
+    await run(w, T0 + 600)          # reachability unknown: neither raised again nor cleared
+    assert [(i.rule_id, i.status) for i in incidents(w, srv)] == [(down, "active")]
+    assert w.sent == []
+
+    beat(w, srv, T0 + 900)          # the server reports again: closed
+    await run(w, T0 + 910)
+    assert [(i.rule_id, i.status) for i in incidents(w, srv)] == [(down, "resolved")]
+
+
+@pytest.mark.asyncio
+async def test_a_legacy_device_down_server_incident_closes_when_ping_answers(world):
+    w = world
+    down = add_rule(w, "ping_status", name="Device Down")
+    srv = add_server(w, "legacy2", heartbeat=T0, ip="10.0.77.10")
+    add_device(w, "10.0.77.10", "up")
+    legacy_down_incident(w, down, srv)
+
+    await run(w, T0 + 600)
+    assert {(i.rule_id, i.status) for i in incidents(w, srv)} == {(down, "resolved")}
 
 
 @pytest.mark.asyncio
 async def test_an_outage_older_than_paging_is_recorded_but_never_paged(world):
     # Upgrade day: lab boxes silent for months must not all page at once.
     w = world
-    add_rule(w, "ping_status", name="Device Down")
+    add_rule(w, "host_agent_offline", name="Agent offline", severity="warning")
     old = add_server(w, "lab-dead", heartbeat=T0 - 90 * 86_400)
     paging_since(w.db, T0)
     await run(w, T0 + 60)
@@ -311,7 +440,7 @@ async def test_paging_since_is_recorded_once():
 @pytest.mark.asyncio
 async def test_a_rule_incident_replaces_the_open_builtin_alert(world):
     w = world
-    add_rule(w, "ping_status", name="Device Down")
+    add_rule(w, "host_agent_offline", name="Agent offline", severity="warning")
     srv = add_server(w, "had-builtin", heartbeat=T0)
     w.db.execute("INSERT INTO alerts (server_id, severity, message, status, metadata)"
                  " VALUES ($1, 'critical', 'Agent offline', 'active',"
@@ -319,22 +448,6 @@ async def test_a_rule_incident_replaces_the_open_builtin_alert(world):
     await run(w, T0 + 200)
     rows = {(i.rule_id is None, i.status) for i in incidents(w, srv)}
     assert rows == {(True, "resolved"), (False, "active")}
-
-
-@pytest.mark.asyncio
-async def test_a_pingable_server_with_a_silent_agent_is_agent_offline_not_down(world):
-    w = world
-    down = add_rule(w, "ping_status", name="Device Down")
-    agent = add_rule(w, "host_agent_offline", name="Agent offline", severity="warning")
-    srv = add_server(w, "app1", heartbeat=T0, ip="10.0.0.5")
-    add_device(w, "10.0.0.5", "up")
-
-    await run(w, T0 + 200)
-    [inc] = incidents(w, srv)
-    assert (inc.rule_id, inc.severity) == (agent, "warning")
-    assert inc.metadata["availability"] == "agent_offline"
-    assert [p["rule_id"] for p in w.sent] == [agent]
-    assert down not in {i.rule_id for i in incidents(w, srv)}
 
 
 @pytest.mark.asyncio
@@ -353,6 +466,7 @@ async def test_a_server_whose_ping_device_is_down_is_left_to_the_device_path(wor
 async def test_maintenance_on_the_linked_device_pages_nobody(world):
     w = world
     add_rule(w, "ping_status", name="Device Down")
+    add_rule(w, "host_agent_offline", severity="warning")
     srv = add_server(w, "app3", heartbeat=T0, ip="10.0.0.7")
     add_device(w, "10.0.0.7", "maintenance")
 
@@ -361,20 +475,9 @@ async def test_maintenance_on_the_linked_device_pages_nobody(world):
 
 
 @pytest.mark.asyncio
-async def test_device_scoped_down_rules_stay_device_only(world):
+async def test_tag_scope_narrows_agent_offline(world):
     w = world
-    group = str(w.db.scalar("INSERT INTO device_groups (name) VALUES ('Core') RETURNING id"))
-    add_rule(w, "ping_status", name="Core down", group_id=group)
-    srv = add_server(w, "app4", heartbeat=T0)
-
-    await run(w, T0 + 600)
-    assert incidents(w, srv) == []
-
-
-@pytest.mark.asyncio
-async def test_tag_scope_narrows_servers_like_devices(world):
-    w = world
-    add_rule(w, "ping_status", name="Prod down", scope_tag="prod")
+    add_rule(w, "host_agent_offline", name="Prod agents", severity="warning", scope_tag="prod")
     prod = add_server(w, "prod1", heartbeat=T0, tags=("prod",))
     lab = add_server(w, "lab1", heartbeat=T0, tags=("lab",))
 
@@ -386,7 +489,7 @@ async def test_tag_scope_narrows_servers_like_devices(world):
 @pytest.mark.asyncio
 async def test_min_duration_sets_the_silence_allowance(world):
     w = world
-    add_rule(w, "ping_status", name="Device Down", min_duration=600)
+    add_rule(w, "host_agent_offline", name="Agent offline", severity="warning", min_duration=600)
     srv = add_server(w, "slow1", heartbeat=T0)
 
     await run(w, T0 + 300)
@@ -414,7 +517,7 @@ def builtin(w, sid):
 @pytest.mark.asyncio
 async def test_sweep_skips_the_unrouted_builtin_alert_for_a_covered_server(world):
     w = world
-    add_rule(w, "ping_status", name="Device Down")
+    add_rule(w, "host_agent_offline", severity="warning")
     srv = stale_server(w, "covered1")
     async with session(w.db) as s:
         out = await shs.sweep_stale(s)
@@ -425,7 +528,7 @@ async def test_sweep_skips_the_unrouted_builtin_alert_for_a_covered_server(world
 @pytest.mark.asyncio
 async def test_sweep_keeps_the_builtin_alert_when_nothing_covers_the_server(world):
     w = world
-    add_rule(w, "host_agent_offline", severity="warning")   # does not cover a server that is down
+    add_rule(w, "ping_status", name="Device Down")   # a silent agent is not Device Down's
     srv = stale_server(w, "uncovered1")
     async with session(w.db) as s:
         await shs.sweep_stale(s)

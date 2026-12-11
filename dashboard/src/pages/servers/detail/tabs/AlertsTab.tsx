@@ -124,7 +124,7 @@ export function ruleCondition(r: HostRule): string {
   if (m?.kind === 'svc') return serviceRuleLabel(r.target)
   if (m?.kind === 'proc') return `Process ${r.target || '?'} not running`
   if (m?.kind === 'event') return metricLabel(r.metric)
-  if (m?.kind === 'flag') return 'Agent silent, server still answers ping'
+  if (m?.kind === 'flag') return 'Agent silent (heartbeat late)'
   // Depth metrics (swap, disk latency, NIC errors, clock offset, days until full, automatic services) and any
   // metric this editor does not list: the shared words, with the metric's own unit (never a stray "%").
   if (!m || r.metric !== 'host_cpu_pct' && r.metric !== 'host_memory_pct' && r.metric !== 'host_filesystem_pct' && r.metric !== 'host_disk_util_pct') {
@@ -755,7 +755,7 @@ export function CreateHostRuleDialog({
     : kind === 'proc'
       ? `Process ${target.trim() || '…'} not running`
       : kind === 'event' ? metricLabel(metric) : kind === 'flag'
-        ? `the agent is silent for ${fmtDuration(Math.round(Number(minutes || DEFAULT_SILENCE_MINUTES) * 60))} while the server still answers ping`
+        ? `the agent is silent for ${fmtDuration(Math.round(Number(minutes || DEFAULT_SILENCE_MINUTES) * 60))}`
         : `${metricLabel(metric)} ${OP_SYMBOL[operator]} ${threshold || '…'}% ${fmtDuration(Math.round(Number(minutes || 0) * 60))}`
   const clearPreview = kind === 'pct'
     ? ruleClearing({
@@ -907,7 +907,7 @@ export function CreateHostRuleDialog({
                 <span className="text-sm">Recovery notice</span>
               </label>
               <p className="col-span-2 text-xs text-muted">
-                Fires only when ping proves the server is still up. A server that cannot be reached is paged by Device Down.
+                Fires when the agent stops sending heartbeats, whether the server still answers ping or its reachability is unknown. Device Down pages only when the server&apos;s ping-monitored device is confirmed down.
               </p>
             </div>
           ) : (

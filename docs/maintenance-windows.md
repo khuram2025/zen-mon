@@ -80,7 +80,7 @@ across DST changes in Europe/Berlin and America/New_York.
 | Device status, traps, syslog, flap notices (`alert_engine`, `network_events`) | device | nothing raised |
 | SNMP metric rules (`network_alert_service`) | device | not evaluated |
 | Monitoring gaps (`monitoring_gap_alert_service`) | device (`snmp_unreachable`), server (`agent_no_metrics`) | skipped; an open incident stays as it is |
-| Server availability (`server_availability`, Device Down / Agent offline, the sweep's built-in agent-offline alert) | server | state `maintenance`: nobody is paged |
+| Server availability (`server_availability`, Agent offline, the sweep's built-in agent-offline alert) | server | state `maintenance`: nobody is paged |
 | Service metric and virtualisation rules | the linked device | skipped |
 | NetFlow alerts | the exporter device | suppressed |
 | Device Tracker (`udt_alert_service`) | the reporting switch | events are consumed without an alert; port capacity is not judged |

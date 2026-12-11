@@ -15,8 +15,9 @@ Contract (``docs/alert-rule-exclusions.md``):
   devices), device status transitions, flap notices and SNMP traps
   (``alert_engine``), syslog rules (``network_events``), Device Tracker rules
   for the reporting switch (``udt_alert_service``), and server rules — host
-  metrics, services/processes, restart/shutdown and availability, including
-  the Device Down rule's server coverage (``host_alert_service``).
+  metrics, services/processes, restart/shutdown and Agent offline
+  (``host_alert_service``). Device Down is a device rule only: a silent agent
+  is Agent offline, never Down (``server_availability``).
 * Only a rule that is not pinned to the asset itself can be excluded for it,
   and only when the rule currently applies to it. A rule pinned to one asset
   is simply enabled, disabled or deleted.
@@ -27,7 +28,7 @@ Contract (``docs/alert-rule-exclusions.md``):
   evaluation resumes on the next pass (a status rule on the next transition)
   and a condition still breaching opens a new incident after its usual hold.
 * An excluded availability rule still counts as covering the server for the
-  staleness sweep, so excluding "Device Down" or "Agent offline" does not make
+  staleness sweep, so excluding "Agent offline" does not make
   the built-in fallback *agent offline* alert appear instead.
 * Who: ``alerts.manage`` plus visibility of the asset. A tag-scoped manager may
   exclude a fleet rule for an asset inside their scope (it narrows alerting
@@ -133,8 +134,9 @@ def kinds_for_rule(rule) -> set[str]:
     if fam == "server":
         return {"server"}
     if fam in ("device", "udt"):
-        from app.services.server_availability import is_down_rule
-        return {"device", "server"} if is_down_rule(rule) else {"device"}
+        # Device Down covers devices only: a silent agent is Agent offline
+        # (server_availability), so there is nothing to turn off per server.
+        return {"device"}
     return set()
 
 
@@ -175,19 +177,12 @@ def device_rule_covers(rule, device: dict) -> bool:
 
 
 def server_rule_covers(rule, server: dict) -> bool:
-    """A server rule (host_*) or the Device Down rule's server coverage."""
+    """Whether a server rule (host_*) applies to this server."""
     if _get(rule, "server_id") and str(_get(rule, "server_id")) != str(server["id"]):
         return False
     if rs.family(rule) == "server":
         return server_scope_covers(rule, server)
-    from app.services.server_availability import is_down_rule
-    if not is_down_rule(rule):
-        return False
-    # Device Down pages agent servers only (server_availability).
-    if server.get("collection_mode") != "agent" or server.get("status") == "disabled":
-        return False
-    tag = (_get(rule, "scope_tag") or "").strip().lower()
-    return not tag or tag in tag_set(server.get("tags"))
+    return False
 
 
 def server_scope_covers(rule, server: dict) -> bool:

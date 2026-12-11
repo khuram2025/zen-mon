@@ -157,8 +157,8 @@ assert(tab.includes("r.server_id ? 'This server' : sharedScope(r)"), 'the server
 
 // The rule list says what the rule watches instead of "Any change / host_agent_offline".
 assert.equal(S.serverMetricLabel('host_agent_offline'), 'Agent offline')
-assert.equal(S.serverRuleCondition(seeded), 'Agent silent for 3 min, server still answers ping')
-assert.equal(S.serverRuleCondition({ ...seeded, min_duration: 60 }), 'Agent silent for 90s, server still answers ping', 'never below the 90 s floor')
+assert.equal(S.serverRuleCondition(seeded), 'Agent silent for 3 min')
+assert.equal(S.serverRuleCondition({ ...seeded, min_duration: 60 }), 'Agent silent for 90s', 'never below the 90 s floor')
 assert.equal(S.serverRuleCondition({ metric: 'host_cpu_pct', operator: 'gt', threshold: 90 }), 'CPU usage > 90%')
 assert.equal(S.serverRuleCondition({ metric: 'host_process_down', target: 'nginx.exe' }), 'Process nginx.exe not running')
 assert.equal(S.serverAutoReset('gt', 90), 88)
@@ -191,13 +191,8 @@ assert.equal(S.serverWatchChange({ ...zero, ...shutdown, reset_mode: 'auto' }, '
 const copy = S.serverRuleCopy({ ...seeded, conditions: null })
 assert.equal(copy.name, 'Agent offline (copy)'); assert.equal(copy.enabled, false); assert.equal(copy.metric, 'host_agent_offline')
 
-// Device Down: the same "covers servers" test as server_availability.is_down_rule.
-assert.equal(S.downRuleCoversServers({ metric: 'ping_status', trigger_on: 'any', operator: 'eq', threshold: 0 }), true, 'seeded Device Down')
-assert.equal(S.downRuleCoversServers({ metric: 'ping_status', trigger_on: 'down' }), true)
-assert.equal(S.downRuleCoversServers({ metric: 'ping_status', trigger_on: 'up' }), false)
-assert.equal(S.downRuleCoversServers({ metric: 'ping_status', trigger_on: 'any', operator: '>', threshold: 0 }), false, '"ping_status > 0" is up, not down')
-assert.equal(S.downRuleCoversServers({ metric: 'ping_status', trigger_on: 'any', conditions: [
-  { metric: 'ping_status', operator: '==', threshold: 0 }, { metric: 'rtt', operator: '>', threshold: 100 }] }), false)
+// Device Down no longer covers agent servers: a silent agent is Agent offline (server_availability).
+assert.equal(S.downRuleCoversServers, undefined)
 
 // Combined rules (migrate-211): a saved tree opens as a tree, saves as condition_tree, lists in words.
 const tree = { logic: 'OR', items: [
@@ -343,4 +338,4 @@ const page = fs.readFileSync('src/pages/AlertRulesPage.tsx', 'utf8')
 assert(page.includes("api.post('/host-alert-rules', serverRuleCopy(rule))"), 'Duplicate sends a server rule to the server API')
 assert(page.includes('serverScopeLabel(r, {'), 'the Alert Rules list names a server rule\'s tag / group scope')
 
-console.log('Server alert rules: wizard opens host_* rules on the Server tab, saves through /host-alert-rules (scope, schedule, reset, policy), validates names and scope, lists them in words; combined server, device and service-check rules open, save and list as condition trees (linked assets, per-condition holds); Device Down covers servers as on the server.')
+console.log('Server alert rules: wizard opens host_* rules on the Server tab, saves through /host-alert-rules (scope, schedule, reset, policy), validates names and scope, lists them in words; combined server, device and service-check rules open, save and list as condition trees (linked assets, per-condition holds); Device Down is a device rule only (a silent agent is Agent offline).')
