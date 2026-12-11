@@ -987,7 +987,7 @@ def test_fleet_cache_serves_repeat_requests(monkeypatch):
     async def maint(db, checks, start, end):
         return {}
     monkeypatch.setattr(database, "get_clickhouse_client", lambda: None)
-    monkeypatch.setattr(service_availability, "read_fleet_segments", read)
+    monkeypatch.setattr(service_availability, "read_fleet_confirmed_runs", read)
     monkeypatch.setattr(service_maintenance, "intervals_for_checks", maint)
     first = asyncio.run(service_check_service.get_confirmed_uptime_all(DB(), visible_tags=["team-a"]))
     second = asyncio.run(service_check_service.get_confirmed_uptime_all(DB(), visible_tags=["team-a"]))

@@ -60,12 +60,79 @@ def segments_from_rows(rollups, raw, start, end, interval, cutoff):
     return pieces, count
 
 
+def segments_from_runs(rollups, runs, start, end, interval, cutoff):
+    """segments_from_rows for raw samples already merged into runs.
+
+    A run is (first sample, last sample, up): consecutive samples no more than
+    two check intervals apart with the same probe result. Each sample covers
+    until the next one or for two intervals, so a run covers from its first
+    sample until the next run starts or two intervals after its last sample:
+    the union of the pieces segments_from_rows builds from the same samples.
+    """
+    pieces, _count = segments_from_rows(rollups, [], start, end, interval, cutoff)
+    grace = timedelta(seconds=max(1, interval) * 2)
+    raw_start = max(start, cutoff)
+    for i, (first, last, up) in enumerate(runs):
+        next_first = aware(runs[i + 1][0]) if i + 1 < len(runs) else end
+        lo, hi = max(raw_start, aware(first)), min(end, next_first, aware(last) + grace)
+        if hi > lo:
+            pieces.append((lo, hi, float(bool(up))))
+    return pieces
+
+
+# Raw samples merged into runs inside ClickHouse (see segments_from_runs): a
+# new run starts where the gap to the previous sample exceeds the grace or the
+# probe result changes. On the first sample lagInFrame returns 1970, so it
+# always starts a run.
+_RAW_RUNS_SQL = """
+    SELECT service_check_id, min(ts) AS run_start, max(ts) AS run_end, any(up) AS run_up
+    FROM (
+        SELECT service_check_id, ts, up,
+               sum(new_run) OVER (PARTITION BY service_check_id ORDER BY ts
+                                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS run
+        FROM (
+            SELECT service_check_id, ts, up,
+                   if(ts > addMilliseconds(lagInFrame(ts) OVER w, %(grace_ms)s)
+                      OR up != lagInFrame(up) OVER w, 1, 0) AS new_run
+            FROM (
+                SELECT service_check_id, timestamp AS ts, min(is_up) AS up
+                FROM zenplus.service_metrics
+                WHERE service_check_id IN %(ids)s AND timestamp >= %(f)s AND timestamp < %(t)s
+                GROUP BY service_check_id, ts
+            )
+            WINDOW w AS (PARTITION BY service_check_id ORDER BY ts
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)
+        )
+    )
+    GROUP BY service_check_id, run
+    ORDER BY service_check_id, run_start
+"""
+
+
 def read_fleet_segments(ch, checks, start, end, basis="confirmed"):
     """Batch the same evidence used by detail SLA, without a query per monitor.
 
     checks maps IDs to (created_at, interval). Scope is applied before querying.
     Process bounded groups so a large fleet does not materialize all history at once.
     """
+    yield from _read_fleet(ch, checks, start, end, basis, runs=False)
+
+
+def read_fleet_confirmed_runs(ch, checks, start, end):
+    """read_fleet_segments(basis="confirmed") for totals only: uptime, covered
+    and down time, per window or per day (summarize, daily_summaries).
+
+    Raw samples come back merged into runs (_RAW_RUNS_SQL), a few rows per
+    check and day instead of one per probe, so a 30-day fleet read moves no
+    sample history into Python. The segments cover exactly the same time with
+    the same confirmed state, but adjacent pieces are joined and the sample
+    count is not read (None): use read_fleet_segments where pieces or counts
+    matter (incident lists, reports).
+    """
+    yield from _read_fleet(ch, checks, start, end, "confirmed", runs=True)
+
+
+def _read_fleet(ch, checks, start, end, basis, runs):
     cutoff = datetime.now(timezone.utc) - timedelta(days=30)
     ids = list(checks)
     for offset in range(0, len(ids), 50):
@@ -74,7 +141,16 @@ def read_fleet_segments(ch, checks, start, end, basis="confirmed"):
         raw, rollups, events = {}, {}, {}
         params = {"ids": group, "f": (max(start, cutoff) - timedelta(seconds=grace)).strftime('%Y-%m-%d %H:%M:%S'),
                   "t": end.strftime('%Y-%m-%d %H:%M:%S')}
-        if end > cutoff:
+        if end > cutoff and runs:
+            by_grace = {}
+            for cid in group:
+                by_grace.setdefault(max(1, checks[cid][1]) * 2, []).append(cid)
+            for check_grace, members in sorted(by_grace.items()):
+                rows = ch.query(_RAW_RUNS_SQL, parameters={
+                    **params, "ids": members, "grace_ms": int(check_grace * 1000)}).result_rows
+                for cid, *row in rows:
+                    raw.setdefault(str(cid), []).append(row)
+        elif end > cutoff:
             rows = ch.query("""
                 SELECT service_check_id, timestamp, min(is_up), count()
                 FROM zenplus.service_metrics
@@ -111,7 +187,12 @@ def read_fleet_segments(ch, checks, start, end, basis="confirmed"):
         for cid in group:
             created, interval = checks[cid]
             observed_start = max(start, aware(created)) if created else start
-            observations, count = segments_from_rows(rollups.get(cid, []), raw.get(cid, []), observed_start, end, interval, cutoff)
+            if runs:
+                observations, count = segments_from_runs(
+                    rollups.get(cid, []), raw.get(cid, []), observed_start, end, interval, cutoff), None
+            else:
+                observations, count = segments_from_rows(
+                    rollups.get(cid, []), raw.get(cid, []), observed_start, end, interval, cutoff)
             segments = confirmed_segments(observations, events.get(cid, [])) if basis == "confirmed" else observations
             yield cid, segments, count, observed_start
 
