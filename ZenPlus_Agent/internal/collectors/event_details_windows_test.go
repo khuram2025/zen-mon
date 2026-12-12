@@ -10,6 +10,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"zenplus-agent/internal/config"
 )
 
 func TestNativeDetailedBookmarkResumesWithoutReplaying(t *testing.T) {
@@ -72,5 +74,35 @@ func TestNativeDetailedBookmarkResumesWithoutReplaying(t *testing.T) {
 	}
 	if !read.Gap {
 		t.Fatal("record ID reuse did not report coverage gap")
+	}
+}
+
+func TestNativeMaximumExclusions(t *testing.T) {
+	var excluded []int
+	for id := 100; id < 100+maxEventLogExcludeIDs; id++ {
+		excluded = append(excluded, id)
+	}
+	cfg := filterCfg(config.EventLogFilter{
+		Channel: "System", Levels: []string{"information"}, ExcludeIDs: excluded,
+		Provider: "Service Control Manager",
+		Field:    &config.EventFieldMatch{Name: "param2", Value: "running"},
+	})
+	counts, err := eventLogQueries(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := countEvents(counts[0]); err != nil {
+		t.Fatalf("summary with maximum exclusions: %v", err)
+	}
+	queries, err := detailQueries(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, initial := range []bool{true, false} {
+		h, err := openDetailedQuery(queries[1], initial)
+		if err != nil {
+			t.Fatalf("detail with maximum exclusions (initial=%t): %v", initial, err)
+		}
+		procEvtClose.Call(h)
 	}
 }

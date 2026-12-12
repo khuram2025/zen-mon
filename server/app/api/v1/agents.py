@@ -1140,11 +1140,24 @@ async def get_config(
         event_log_filters=filters,
         disk_ignore=_arr("disk_ignore"),
         network_ignore=_arr("network_ignore"),
-        cardinality_limits=limits,
-        feature_flags=flags,
+        # Agents decode these as {str: int} and {str: bool}: one other value
+        # (the policy's own "event_filter_mode": "add") made every agent up to
+        # 1.16.0 drop the whole response and keep its old configuration.
+        cardinality_limits=agent_int_limits(limits),
+        feature_flags=agent_bool_flags(flags),
         update_ring=agent.get("update_ring") or "stable",
         signed_at=datetime.now(timezone.utc),
     )
+
+
+def agent_int_limits(limits: dict) -> dict[str, int]:
+    """The limits an agent can decode: integer values only (never bool)."""
+    return {str(k): v for k, v in limits.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+
+def agent_bool_flags(flags: dict) -> dict[str, bool]:
+    """The feature flags an agent can decode: boolean values only."""
+    return {str(k): v for k, v in flags.items() if isinstance(v, bool)}
 
 
 # ── Results ingestion ────────────────────────────────────────────────

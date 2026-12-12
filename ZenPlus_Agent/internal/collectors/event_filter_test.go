@@ -65,7 +65,7 @@ func TestConditionsBecomeXPath(t *testing.T) {
 	want := []string{
 		"*[System[Level=4 and Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and (EventID=19)]]",
 		"*[System[Level=0 and (EventID=4625)]] and *[EventData[Data[@Name='TargetUserName']='Administrator']]",
-		"*[System[Level=2 and EventID!=1000 and EventID!=1001]]",
+		"*[System[Level=2 and (EventID!=1000 and EventID!=1001)]]",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("xpaths:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -128,5 +128,21 @@ func TestMessageConditionFiltersDetailedEventsOnly(t *testing.T) {
 	statuses := r.Inventory["event_collection"].(map[string]any)["queries"].([]map[string]any)
 	if statuses[1]["filtered"] != 1 || statuses[1]["collected"] != 1 {
 		t.Fatalf("status = %v", statuses[1])
+	}
+}
+
+func TestDomainControllerAuditBookmarkSurvivesInformationLevel(t *testing.T) {
+	f := config.EventLogFilter{Channel: "Security", Levels: []string{"audit"}, IDs: []int{4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102}}
+	old, err := detailQueries(filterCfg(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Levels = []string{"audit", "information"}
+	updated, err := detailQueries(filterCfg(f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(updated) != 3 || old[1].Key != updated[1].Key || updated[2].Key == updated[1].Key || !strings.Contains(updated[2].XPath, "Level=4") {
+		t.Fatal("expected the original audit bookmark and a distinct information query")
 	}
 }

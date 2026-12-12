@@ -303,7 +303,7 @@ def test_coverage_says_which_servers_collect_the_events(world):
     own = str(world.db.scalar(
         "INSERT INTO agent_policies (name, platform, event_log_filters, cardinality_limits)"
         " VALUES ('Audit 1102', 'windows', $1::jsonb, $2::jsonb) RETURNING id",
-        [{"channel": "Security", "levels": ["audit"], "ids": [1102]}], {"event_filter_mode": "add"}))
+        [{"channel": "Security", "levels": ["information"], "ids": [1102]}], {"event_filter_mode": "add"}))
     plain = str(world.db.scalar("INSERT INTO agent_policies (name, platform) VALUES ('Plain', 'windows') RETURNING id"))
     agent(dc, "windows", ["event_details_v1"], own)
     agent(web, "windows", ["event_details_v1"], plain)

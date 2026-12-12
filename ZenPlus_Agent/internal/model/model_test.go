@@ -112,3 +112,33 @@ func TestNetworkFlowClassificationJSONContract(t *testing.T) {
 		t.Fatalf("peerless endpoint must not invent a remote peer: %s", b)
 	}
 }
+
+func TestIntAndBoolMapsKeepOnlyTheirValues(t *testing.T) {
+	var resp AgentConfigResponse
+	body := `{"cardinality_limits":{"event_profile":1,"zero":0,"mode":"add","gone":null,"half":1.5,"flag":true,"nested":{"a":1}},` +
+		`"feature_flags":{"on":true,"off":false,"gone":null,"num":1,"text":"x"}}`
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.CardinalityLimits) != 2 || resp.CardinalityLimits["event_profile"] != 1 {
+		t.Fatalf("limits = %v", resp.CardinalityLimits)
+	}
+	if v, ok := resp.CardinalityLimits["zero"]; !ok || v != 0 {
+		t.Fatalf("a real 0 must be kept: %v", resp.CardinalityLimits)
+	}
+	if _, ok := resp.CardinalityLimits["gone"]; ok {
+		t.Fatal("null limit must be absent, not 0")
+	}
+	if len(resp.FeatureFlags) != 2 || !resp.FeatureFlags["on"] {
+		t.Fatalf("flags = %v", resp.FeatureFlags)
+	}
+	if v, ok := resp.FeatureFlags["off"]; !ok || v {
+		t.Fatalf("a real false must be kept: %v", resp.FeatureFlags)
+	}
+	if _, ok := resp.FeatureFlags["gone"]; ok {
+		t.Fatal("null flag must be absent, not false")
+	}
+	if err := json.Unmarshal([]byte(`{"cardinality_limits":null,"feature_flags":null}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+}

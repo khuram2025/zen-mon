@@ -61,7 +61,7 @@ events (event details off) may count such an event twice.
 
 | Template | Line | Volume | Needs |
 |---|---|---|---|
-| Security log cleared (1102) | `Security: audit \| 1102` | low | |
+| Security log cleared (1102) | `Security: information \| 1102` | low | |
 | Failed sign-in (4625) | `Security: audit \| 4625` | moderate (bursts) | Logon failure auditing (default) |
 | User account created (4720) | `Security: audit \| 4720` | low | User Account Management auditing |
 | Service installed, security log (4697) | `Security: audit \| 4697` | low | Security System Extension auditing (off by default) |

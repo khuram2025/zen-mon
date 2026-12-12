@@ -46,7 +46,7 @@ func TestListServicesMatchesWin32Service(t *testing.T) {
 	for _, svc := range services {
 		native[strings.ToLower(svc.ServiceName)] = svc
 	}
-	missing, stateDiff, modeDiff := 0, 0, 0
+	missing, stateDiff, modeDiff, knownModes := 0, 0, 0, 0
 	for _, w := range wmi {
 		svc, ok := native[strings.ToLower(w.Name)]
 		if !ok {
@@ -56,13 +56,19 @@ func TestListServicesMatchesWin32Service(t *testing.T) {
 		if normalizeState(svc.State) != normalizeState(w.State) {
 			stateDiff++ // a service may legitimately change state between the two reads
 		}
+		// WMI may hide start modes from an unprivileged caller. Compare
+		// every available mode and keep the state checks above for all rows.
+		if w.StartMode == "" || strings.EqualFold(w.StartMode, "Unknown") {
+			continue
+		}
+		knownModes++
 		if normalizeStartMode(svc.StartMode) != normalizeStartMode(w.StartMode) {
 			modeDiff++
 		}
 	}
-	if len(wmi) < 20 || missing > 2 || stateDiff > 3 || modeDiff > 2 {
-		t.Fatalf("native services disagree with Win32_Service: wmi=%d native=%d missing=%d state=%d start_mode=%d",
-			len(wmi), len(services), missing, stateDiff, modeDiff)
+	if knownModes < 20 || missing > 2 || stateDiff > 3 || modeDiff > 2 {
+		t.Fatalf("native services disagree with Win32_Service: wmi=%d native=%d missing=%d state=%d start_mode=%d known_modes=%d",
+			len(wmi), len(services), missing, stateDiff, modeDiff, knownModes)
 	}
 	eventLog, ok := native["eventlog"]
 	if !ok || normalizeState(eventLog.State) != "running" || eventLog.PID <= 0 || eventLog.Description == "" {
