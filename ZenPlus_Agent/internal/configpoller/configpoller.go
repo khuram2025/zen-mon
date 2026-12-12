@@ -414,6 +414,14 @@ func applyControllerConfig(current config.Config, remote model.AgentConfigRespon
 			next.Collectors.Processes.TopN = maxProcesses
 		}
 	}
+	// The controller owns the execution record: no policy means off.
+	next.Collectors.ProcessExec = config.ProcessExecConfig{}
+	if p := remote.ProcessExecution; p != nil && p.Enabled {
+		next.Collectors.ProcessExec = config.ProcessExecConfig{
+			Enabled: true, Sources: append([]string(nil), p.Sources...), Exits: p.Exits,
+			CommandLine: p.CommandLine, Hash: p.Hash, MaxEvents: p.MaxEvents, MaxBytes: p.MaxBytes,
+		}
+	}
 	applyFeatureFlag(remote.FeatureFlags, "event_details", &next.Collectors.EventLog.DetailsEnabled)
 	if next.Collectors.EventLog.DetailsEnabled {
 		// Event collection has its own traffic budget, independent of a fast CPU policy.

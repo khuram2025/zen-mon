@@ -595,3 +595,26 @@ func TestDecodeConfigIgnoresForeignLimitAndFlagValues(t *testing.T) {
 		t.Fatal("boolean flag next to a foreign value was dropped")
 	}
 }
+
+func TestProcessExecutionPolicyIsControllerOwned(t *testing.T) {
+	base := `{"config_version":3,"policy_id":"p","etag":"e","metric_interval_s":30,"upload_interval_s":60,` +
+		`"process_top_n":25,"service_watchlist":[],"process_watchlist":[],"event_log_filters":[],"disk_ignore":[],` +
+		`"network_ignore":[],"cardinality_limits":{},"feature_flags":{},"update_ring":"stable","signed_at":"2026-12-12T00:00:00Z"`
+	on := []byte(base + `,"process_execution":{"enabled":true,"sources":["security_4688"],"exits":true,"command_line":"masked","hash":true,"max_events":800,"max_bytes":1048576}}`)
+	got, err := decodeConfig(on, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := got.Collectors.ProcessExec
+	if !p.Enabled || len(p.Sources) != 1 || !p.Exits || p.CommandLine != "masked" || !p.Hash || p.MaxEvents != 800 {
+		t.Fatalf("policy not applied: %+v", p)
+	}
+	// An appliance that sends no policy (older, or the record off) turns it off.
+	off, err := decodeConfig([]byte(base+`}`), got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Collectors.ProcessExec.Enabled {
+		t.Fatal("absent policy must mean off")
+	}
+}

@@ -4,7 +4,7 @@
 export type CoverageState = 'ok' | 'warning' | 'late' | 'error' | 'off' | 'unsupported' | 'never' | 'unknown' | 'na'
 export type CoverageModule =
   | 'heartbeat' | 'enrolment' | 'version' | 'policy' | 'metrics' | 'processes' | 'events'
-  | 'services' | 'inventory' | 'clock' | 'prerequisites' | 'data_loss'
+  | 'services' | 'inventory' | 'executions' | 'clock' | 'prerequisites' | 'data_loss'
 
 export interface CoverageCell { state: CoverageState; at: string | null; detail: string | null }
 

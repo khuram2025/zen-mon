@@ -86,11 +86,18 @@ CATEGORIES: dict[str, dict[str, Any]] = {
         "description": "Status change history, SNMP traps and event summaries",
         "default_days": 180, "min_days": 30,
     },
+    # NemesIIS plan Phase 2: off by default per agent policy; bounded pilot
+    # retention (owner decision 2026-12-12: 14 days, configurable).
+    "process_executions": {
+        "label": "Process executions",
+        "description": "Process starts and exits recorded by Windows agents (execution record)",
+        "default_days": 14, "min_days": 1, "max_days": 90,
+    },
 }
 
 # Emergency deletion order for application data: high-volume raw data first,
 # long-range history last.
-CATEGORY_PURGE_PRIORITY = ("flows", "raw_metrics", "apm", "rollups_5m", "events",
+CATEGORY_PURGE_PRIORITY = ("flows", "process_executions", "raw_metrics", "apm", "rollups_5m", "events",
                            "rollups_1h", "flow_history")
 
 
@@ -102,6 +109,8 @@ def classify_table(name: str) -> Optional[str]:
         return None
     if name in TABLE_CATEGORIES:
         return TABLE_CATEGORIES[name]
+    if name == "host_process_executions":
+        return "process_executions"
     if name.endswith("_5m"):
         return "rollups_5m"
     if name.endswith("_1h"):

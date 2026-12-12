@@ -8,9 +8,17 @@ import goruntime "runtime"
 // could only report an error, never receive that default.
 const systemdServicesCapability = "systemd_services_v1"
 
+// processExecCapability tells the controller this agent can keep the process
+// execution record (Security 4688/4689, Sysmon 1/5). Windows only; the
+// controller sends the record's policy only to agents announcing it.
+const processExecCapability = "process_exec_v1"
+
 func platformCapabilities(goos string) []string {
-	if goos == "linux" {
+	switch goos {
+	case "linux":
 		return []string{systemdServicesCapability}
+	case "windows":
+		return []string{processExecCapability}
 	}
 	return nil
 }

@@ -21,10 +21,20 @@ import (
 // System and Data are the query's predicates (XPath is built from them) so the
 // first read can add its time window to System; Message is the filter's
 // message condition, matched after reading.
-type detailQuery struct{ Channel, XPath, Key, System, Data, Message string }
+// NoMessage skips formatting the message (the execution record reads only
+// the event data); Source names the execution record source.
+type detailQuery struct {
+	Channel, XPath, Key, System, Data, Message string
+	NoMessage                                  bool
+	Source                                     string
+}
+
+// Raw is the rendered event XML, read by decoders that need fields beyond
+// the 256-byte limit of Data (the execution record's command lines).
 type detailEvent struct {
 	Data     map[string]any
 	Bookmark string
+	Raw      string
 }
 type detailRead struct {
 	Events []detailEvent

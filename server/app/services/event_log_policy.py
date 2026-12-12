@@ -374,4 +374,8 @@ def validated_limits(raw: dict) -> dict:
     for key, (lo, hi) in bounds.items():
         if key in raw and (isinstance(raw[key], bool) or not isinstance(raw[key], int) or not lo <= raw[key] <= hi):
             raise ValueError(f"{key} must be an integer between {lo} and {hi}")
+    from app.services import process_executions
+    if process_executions.POLICY_KEY in raw:
+        # The process execution record's settings, stored complete.
+        raw[process_executions.POLICY_KEY] = process_executions.validated_policy(raw[process_executions.POLICY_KEY])
     return raw

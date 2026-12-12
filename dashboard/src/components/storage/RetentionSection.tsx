@@ -38,12 +38,12 @@ export function RetentionSection() {
   )
 }
 
-function retentionError(raw: string, min: number): string | null {
+function retentionError(raw: string, min: number, max = 3650): string | null {
   if (raw === '') return null
   const n = Number(raw)
   if (!Number.isInteger(n)) return 'Whole days only'
   if (n < min) return `Minimum ${min} days`
-  if (n > 3650) return 'Maximum 3650 days'
+  if (n > max) return `Maximum ${max} days`
   return null
 }
 
@@ -54,7 +54,7 @@ function RetentionCard({ overview }: { overview: Overview }) {
   const effectiveAuto = auto ?? overview.auto_purge
   const value = (id: string, configured: number | null) => days[id] ?? (configured != null ? String(configured) : '')
   const errors = overview.categories
-    .map((c) => retentionError(value(c.id, c.configured_days), c.min_days))
+    .map((c) => retentionError(value(c.id, c.configured_days), c.min_days, c.max_days))
     .filter(Boolean)
   const autoError = autoPurgeError(effectiveAuto)
   const dirty = Object.keys(days).length > 0 || auto !== null
@@ -116,7 +116,7 @@ function RetentionCard({ overview }: { overview: Overview }) {
           <TBody>
             {overview.categories.map((c) => {
               const raw = value(c.id, c.configured_days)
-              const err = retentionError(raw, c.min_days)
+              const err = retentionError(raw, c.min_days, c.max_days)
               return (
                 <Tr key={c.id}>
 
@@ -137,7 +137,7 @@ function RetentionCard({ overview }: { overview: Overview }) {
                       <Input
                         type="number"
                         min={c.min_days}
-                        max={3650}
+                        max={c.max_days ?? 3650}
                         placeholder={String(c.default_days)}
                         title={`Blank leaves the retention as it is now (${c.default_days} days on a new appliance); clearing a value you set does not shorten or restore it`}
                         value={raw}

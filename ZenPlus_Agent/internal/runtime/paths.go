@@ -9,6 +9,7 @@ type Paths struct {
 	DataDir                 string
 	StateDir                string
 	SpoolDB                 string
+	ExecSpoolDB             string
 	LogDir                  string
 	LogFile                 string
 	DiagDir                 string
@@ -37,6 +38,7 @@ func NewPaths(dataDir string) Paths {
 		DataDir:                 dataDir,
 		StateDir:                state,
 		SpoolDB:                 filepath.Join(state, "spool.db"),
+		ExecSpoolDB:             filepath.Join(state, "exec-spool.db"),
 		LogDir:                  filepath.Join(dataDir, "logs"),
 		LogFile:                 filepath.Join(dataDir, "logs", "agent.log"),
 		DiagDir:                 filepath.Join(dataDir, "diag"),

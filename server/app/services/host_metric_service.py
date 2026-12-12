@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_ch_client
 from app.schemas.agent import AgentResultsBatch, MetricPoint, MetricSeries
 from app.services import inventory_normalize, versioning
-from app.services import server_event_service
+from app.services import process_executions, server_event_service
 from app.services.filesystem_monitoring import ch_capacity_filter
 
 logger = logging.getLogger("zenplus.host_metric_service")
@@ -1322,13 +1322,16 @@ KIND_INSERTERS = {
     "service_state": _insert_service_state,
     "event_log": _insert_event_log,
     "event_detail": server_event_service.insert_details,
+    "process_exec": process_executions.insert,
     "agent_health": _insert_agent_health,
 }
 
 # ``agent_health`` describes the uploader itself (queue, spool and errors), not
 # the monitored Windows host.  In particular, receiving it must not make an
 # otherwise empty Server module look healthy or advance ``last_metric_at``.
-HOST_TELEMETRY_KINDS = frozenset(KIND_INSERTERS) - {"agent_health"}
+# ``process_exec`` arrives from its own queue on the agent: a batch of
+# executions alone must not hide that metric collection stopped.
+HOST_TELEMETRY_KINDS = frozenset(KIND_INSERTERS) - {"agent_health", "process_exec"}
 HEALTH_TELEMETRY_KINDS = frozenset({"cpu", "memory", "filesystem"})
 
 
@@ -1541,6 +1544,11 @@ async def ingest_host_metric_batch(
         except Exception as exc:
             logger.exception("Inventory metric upsert failed")
             raise HostMetricStorageError("inventory") from exc
+
+    # The execution record's source health (its own queue on the agent sends
+    # it even while no process starts).
+    if isinstance(batch.inventory, dict) and process_executions.POLICY_KEY in batch.inventory:
+        await process_executions.record_status(db, agent_id, batch.inventory)
 
     # Which collectors delivered, and the errors the agent reports for them
     # (app.services.agent_collection). Before health, which reads it.

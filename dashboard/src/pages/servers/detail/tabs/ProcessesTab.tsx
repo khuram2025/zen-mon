@@ -18,6 +18,7 @@ import {
 import { ExportCsvButton, QueryError, sortIndicator, sortableTh } from '@/components/servers/tables'
 import type { ServerItem, ServerMetricsResponse, ServerProcess } from '@/types/servers'
 import { useProcesses } from '../data'
+import { ExecutionsPanel } from './ExecutionsPanel'
 import {
   C, ChartStats, EmptyState, KeyValues, Meter, Panel, Pill, Segmented, StatTile, TimeSeries,
   fmtPct, pctTone, stats, type Tone,
@@ -143,6 +144,20 @@ const PROCESSES_CSV = [
 /* ── Tab ─────────────────────────────────────────────────────────── */
 
 export function ProcessesTab({ server }: { server: ServerItem }) {
+  const [view, setView] = useState<'running' | 'executions'>('running')
+  const windows = server.os_type === 'windows'
+  return (
+    <div className="space-y-4">
+      {windows && (
+        <Segmented value={view} onChange={setView}
+          items={[{ key: 'running', label: 'Running now', icon: Cpu }, { key: 'executions', label: 'Executions', icon: History }]} />
+      )}
+      {windows && view === 'executions' ? <ExecutionsPanel server={server} /> : <RunningProcesses server={server} />}
+    </div>
+  )
+}
+
+function RunningProcesses({ server }: { server: ServerItem }) {
   const { data, isLoading, isError, error, refetch } = useProcesses(server.id)
   const items = useMemo(() => data?.items ?? [], [data])
   const memTotal = data?.mem_total_bytes || server.memory_total_bytes || 0

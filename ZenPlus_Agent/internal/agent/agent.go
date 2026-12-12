@@ -170,6 +170,14 @@ func Run(ctx context.Context, opts Options) error {
 		return err
 	}
 	defer store.Close()
+	// The process execution record's own bounded queue (exec_pipeline.go).
+	execStore, err := spool.Open(paths.ExecSpoolDB)
+	if err != nil {
+		return err
+	}
+	defer execStore.Close()
+	execStoreRef.Store(execStore)
+	defer execStoreRef.Store(nil)
 	startedAt := time.Now().UTC()
 	// Publish a safe startup view before enrollment or the first collection can
 	// spend time waiting on the controller. This keeps the all-users dashboard
@@ -267,6 +275,15 @@ func Run(ctx context.Context, opts Options) error {
 	uploads.SetEnabled(enrollment.Enrolled && !sup.authFailed)
 	uploads.Wake()
 	workerUploader := up
+	// The execution record drains through its own worker, so its backlog never
+	// delays the main queue. Its outcomes only log: status shows the main queue.
+	execUploads := newUploadWorker(ctx, execStore)
+	defer execUploads.Close()
+	execGeneration := execUploads.SetUploader(up)
+	execUploads.SetNotBefore(sup.notBefore)
+	execUploads.SetEnabled(enrollment.Enrolled && !sup.authFailed)
+	execTicker := time.NewTicker(collectors.ProcessExecInterval)
+	defer execTicker.Stop()
 
 	collectInterval := config.Duration(cfg.CollectIntervalSeconds, time.Minute)
 	heartbeatInterval := config.Duration(cfg.HeartbeatIntervalSeconds, 30*time.Second)
@@ -332,6 +349,14 @@ func Run(ctx context.Context, opts Options) error {
 			wakeUploads = true
 		case outcome := <-uploads.Outcomes():
 			applyUploadOutcome(outcome, workerGeneration, &status, sup, log.Printf)
+		case outcome := <-execUploads.Outcomes():
+			if outcome.Generation == execGeneration && outcome.Err != nil {
+				log.Printf("execution record upload: %v", outcome.Err)
+			}
+		case <-execTicker.C:
+			if runExecCollection(ctx, cfg, execStore, enrollment, log.Printf) {
+				wakeUploads = true
+			}
 		case <-configTicker.C:
 			if enrollment.Enrolled && sup.mayTalk(time.Now().UTC()) {
 				pollConfig(ctx, &cfg, poller, &status, log.Printf)
@@ -374,18 +399,23 @@ func Run(ctx context.Context, opts Options) error {
 		uploadEnabled := enrollment.Enrolled && !sup.authFailed
 		if !uploadEnabled {
 			uploads.SetEnabled(false)
+			execUploads.SetEnabled(false)
 		}
 		if up != workerUploader {
 			workerGeneration = uploads.SetUploader(up)
+			execGeneration = execUploads.SetUploader(up)
 			workerUploader = up
 			runtimeConnectionHash = runtimeConnectionFingerprint(cfg, enrollment)
 			wakeUploads = true
 		}
 		uploads.SetNotBefore(sup.notBefore)
+		execUploads.SetNotBefore(sup.notBefore)
 		if uploadEnabled {
 			uploads.SetEnabled(true)
+			execUploads.SetEnabled(true)
 			if wakeUploads {
 				uploads.Wake()
+				execUploads.Wake()
 			}
 		}
 		syncTickers()

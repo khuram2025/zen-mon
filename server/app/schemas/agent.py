@@ -453,6 +453,9 @@ class AgentConfigResponse(BaseModel):
     cardinality_limits: Dict[str, Any]
     feature_flags: Dict[str, Any]
     update_ring: str
+    # The process execution record's policy, only for agents announcing
+    # process_exec_v1 while the record is on (process_executions.config_for_agent).
+    process_execution: Optional[Dict[str, Any]] = None
     signature: Optional[str] = None
     signed_at: datetime
 
@@ -460,7 +463,8 @@ class AgentConfigResponse(BaseModel):
 class MetricSample(BaseModel):
     """Generic batched metric envelope."""
     kind: Literal["cpu", "memory", "filesystem", "disk_io", "network",
-                  "process", "service_state", "event_log", "event_detail", "agent_health", "inventory"]
+                  "process", "service_state", "event_log", "event_detail", "process_exec", "agent_health",
+                  "inventory"]
     timestamp: datetime
     data: Dict[str, Any] = Field(default_factory=dict)
 
@@ -469,6 +473,9 @@ class MetricSample(BaseModel):
         if self.kind == "event_detail":
             from app.services.server_event_service import normalize
             normalize(self.data)
+        elif self.kind == "process_exec":
+            from app.services.process_executions import normalize as normalize_exec
+            normalize_exec(self.data)
         return self
 
 
