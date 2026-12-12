@@ -869,6 +869,8 @@ async def test_vitals_endpoint_shapes_distribution_breakdown_attribution_and_rel
     class CH:
         def query(self, sql, parameters=None):
             statements.append(sql)
+            if "AS attributed_lcp" in sql:
+                return Result([[7, 7, 9, 2, 7, 1]])
             if "quantilesTDigestIf" in sql:
                 return Result([dist_row()])
             if "dim_value" in sql:
@@ -905,6 +907,21 @@ async def test_vitals_endpoint_shapes_distribution_breakdown_attribution_and_rel
     # type) still groups one view once.
     assert any("anyIf(raw.view_name, raw.view_name != '') AS dim_value" in sql for sql in statements)
     assert any("ORDER BY poor / greatest(rated, 1) DESC" in sql for sql in statements)
+    # The share of each vital the attribution lists can explain.
+    assert result["attribution_coverage"] == {
+        "lcp": {"samples": 7, "attributed": 7},
+        "cls": {"samples": 9, "attributed": 2},
+        "inp": {"samples": 7, "attributed": 1},
+    }
+    statements.clear()
+    by_client = await rum.rum_vitals(
+        range_="24h", frm=None, to=None, q=None, user_id=None, application_id=None, env=None,
+        view_name=None, browser=None, device_type=None, country=None, service_version=None,
+        browser_version=None, os=None, client_ip=None, dimension="client_ip", vital="cls",
+        _user=object(),
+    )
+    assert by_client["breakdown"]["available"] is True
+    assert any("anyIf(raw.client_ip, raw.client_ip != '') AS dim_value" in sql for sql in statements)
 
 
 # ── Phase 3: issue lifecycle and symbolication ───────────────────────────────
@@ -1018,3 +1035,208 @@ def test_retention_is_parsed_from_table_ttl_and_drives_coverage(monkeypatch, upt
     short = rum._resolve_window("custom", _recent(31), _recent(16))
     assert short.rollup is False
     rum._RETENTION_CACHE.update({"raw": 14, "rollup": 90, "loaded": 0.0})
+
+
+# ── RUM redesign: explorer narrowing and whole-scope summaries ──────────────
+
+class _Rows:
+    def __init__(self, rows):
+        self.result_rows = rows
+
+
+_COMMON = dict(
+    range_="24h", frm=None, to=None, q=None, user_id=None, application_id=None, env=None,
+    view_name=None, browser=None, device_type=None, country=None, service_version=None,
+    browser_version=None, os=None, client_ip=None,
+)
+
+
+@pytest.mark.asyncio
+async def test_error_state_counts_mirror_the_state_filters(monkeypatch):
+    now = datetime.now(timezone.utc)
+    window_start = now - timedelta(hours=24)
+
+    class CH:
+        def query(self, sql, parameters=None):
+            if "LIMIT 20001" in sql:
+                return _Rows([
+                    ["portal", "prod", "fp-new", now],
+                    ["portal", "prod", "fp-old", now],
+                    ["portal", "prod", "fp-resolved", now],
+                    ["portal", "prod", "fp-ignored", now - timedelta(hours=2)],
+                ])
+            if "retention_from" in sql and "fps" in (parameters or {}):
+                return _Rows([
+                    ["fp-new", now - timedelta(hours=1)],
+                    ["fp-old", window_start - timedelta(days=3)],
+                    ["fp-resolved", window_start - timedelta(days=2)],
+                    ["fp-ignored", window_start - timedelta(days=2)],
+                ])
+            if "SELECT uniqExact((application_id, env," in sql:
+                return _Rows([[4]])
+            return _Rows([])
+
+    class Mapped:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+    class DB:
+        async def execute(self, *_args, **_kwargs):
+            base = {"note": "", "first_seen_release": "", "resolved_release": "", "updated_by": "", "updated_at": None}
+            return Mapped([
+                {**base, "application_id": "portal", "env": "prod", "fingerprint": "fp-resolved",
+                 "status": "resolved", "resolved_at": now - timedelta(hours=3)},
+                {**base, "application_id": "portal", "env": "prod", "fingerprint": "fp-ignored",
+                 "status": "ignored", "resolved_at": None},
+            ])
+
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_errors(
+        **_COMMON, page=1, page_size=25, sort="count", order="desc", status=None, counts=True,
+        db=DB(), _user=object(),
+    )
+    assert result["status_counts"] == {
+        "all": 4, "new": 1, "open": 2, "regressed": 1, "resolved": 1, "ignored": 1,
+    }
+    plain = await rum.rum_errors(
+        **_COMMON, page=1, page_size=25, sort="count", order="desc", status=None,
+        db=DB(), _user=object(),
+    )
+    assert plain["status_counts"] is None   # only computed when asked for
+
+
+@pytest.mark.asyncio
+async def test_session_quick_filters_apply_to_rows_and_total(monkeypatch):
+    statements = []
+
+    class CH:
+        def query(self, sql, parameters=None):
+            statements.append(sql)
+            if "SELECT count() FROM (" in sql:
+                return _Rows([[3]])
+            return _Rows([])
+
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_sessions(
+        **_COMMON, page=1, page_size=25, sort="last_seen", order="desc",
+        session_filter="errors", _user=object(),
+    )
+    assert result["total"] == 3
+    assert all("HAVING countIf(event_type = 'error') > 0" in sql for sql in statements)
+    statements.clear()
+    await rum.rum_sessions(**_COMMON, page=1, page_size=25, sort="last_seen", order="desc",
+                           session_filter="long", _user=object())
+    assert all("dateDiff('millisecond', min(timestamp), max(timestamp)) >= 60000" in sql for sql in statements)
+    with pytest.raises(HTTPException):
+        await rum.rum_sessions(**_COMMON, page=1, page_size=25, sort="last_seen", order="desc",
+                               session_filter="bogus", _user=object())
+
+
+def test_resource_kind_reads_initiator_and_extension():
+    assert rum._resource_kind("xhr", "https://x/api/:id") == "api"
+    assert rum._resource_kind("link", "https://x/static/custom_style.css?v=2") == "css"
+    assert rum._resource_kind("css", "https://x/img/login-bg.png") == "image"   # pulled in by a stylesheet
+    assert rum._resource_kind("script", "https://x/loader") == "script"
+    assert rum._resource_kind("css", "https://x/fonts/inter.woff2") == "font"
+    assert rum._resource_kind("other", "https://x/favicon") == "other"
+
+
+@pytest.mark.asyncio
+async def test_resource_type_filter_and_summary(monkeypatch):
+    statements = []
+
+    class CH:
+        def query(self, sql, parameters=None):
+            statements.append((sql, dict(parameters or {})))
+            if "countIf(transfer_size > 0)," in sql and "uniqExact((" in sql:
+                return _Rows([[311, 40, 12, 9, 0, 155]])
+            if "SELECT count() FROM (" in sql:
+                return _Rows([[0]])
+            return _Rows([])
+
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_resources(
+        **_COMMON, page=1, page_size=25, sort="count", order="desc",
+        resource_kind="css", failed_only=True, summary=True, _user=object(),
+    )
+    assert result["summary"] == {
+        "requests": 311, "with_duration": 40, "with_size": 12, "opaque": 9, "failed": 0, "resources": 155,
+    }
+    listing = [sql for sql, _ in statements if "GROUP BY application_id, env, view_name, resource_url" in sql]
+    assert listing and all("= {resource_kind:String}" in sql for sql in listing)
+    assert all("status_code >= 400 OR attributes['failed'] = 'true')" in sql for sql in listing)
+    summary_sql = next(sql for sql, _ in statements if "uniqExact((" in sql)
+    assert "{resource_kind:String}" not in summary_sql      # tiles describe the whole scope
+    assert next(p for sql, p in statements if "{resource_kind:String}" in sql)["resource_kind"] == "css"
+
+
+@pytest.mark.asyncio
+async def test_action_summary_reports_long_tasks_by_view_and_followed_errors(monkeypatch):
+    class CH:
+        def query(self, sql, parameters=None):
+            if "AS followed_by_error" in sql:
+                return _Rows([[0]])
+            if "GROUP BY view_name ORDER BY tasks DESC" in sql:
+                return _Rows([["/ui/home", 28, 194.0, 28], ["/WOListView.do", 6, 114.0, 6]])
+            if "countIf(event_type = 'long_task' AND target != '')" in sql:
+                return _Rows([[26, 19, 0, 0, 1, 44, 150.0, 44, 0]])
+            if "SELECT count() FROM (" in sql:
+                return _Rows([[19]])
+            return _Rows([])
+
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_actions(
+        **_COMMON, page=1, page_size=25, sort="count", order="desc",
+        action_kind="interactions", summary=True, _user=object(),
+    )
+    summary = result["summary"]
+    assert summary["interactions"] == 26 and summary["interaction_targets"] == 19
+    assert summary["long_tasks"] == 44 and summary["long_task_p75"] == 150.0
+    assert summary["long_tasks_by_view"][0] == {"view_name": "/ui/home", "count": 28, "p75": 194.0, "samples": 28}
+    assert summary["long_tasks_other_views"] == 10
+    assert summary["actions_followed_by_error"] == 0 and summary["custom_actions"] == 0
+
+
+@pytest.mark.asyncio
+async def test_geo_lists_client_addresses_with_their_experience(monkeypatch):
+    class CH:
+        def query(self, sql, parameters=None):
+            if "uniqExactIf(client_ip, client_ip != '')" in sql:
+                return _Rows([[462, 462, 2]])
+            if "GROUP BY client_ip ORDER BY events DESC" in sql:
+                return _Rows([["172.20.30.29", 200, 5, 2, 0], ["172.20.98.27", 53, 1, 0, 0]])
+            if "raw.client_ip" in sql:
+                return _Rows([["172.20.30.29", 1270.0, 3]])
+            return _Rows([])
+
+    monkeypatch.setattr(rum.geoip, "available", lambda: True)
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_geo(**_COMMON, _user=object())
+    assert result["client_totals"] == {"events": 462, "events_with_ip": 462, "distinct_ips": 2, "limit": 200}
+    first, second = result["clients"]
+    assert first == {"client_ip": "172.20.30.29", "events": 200, "sessions": 5, "errors": 2,
+                     "located_events": 0, "lcp_p75": 1270.0, "lcp_samples": 3}
+    assert second["lcp_p75"] is None and second["lcp_samples"] == 0
+
+
+@pytest.mark.asyncio
+async def test_export_carries_the_explorer_quick_filter(monkeypatch):
+    seen = {}
+
+    async def fake_sessions(**kwargs):
+        seen.update(kwargs)
+        return {"total": 0, "items": []}
+
+    monkeypatch.setattr(rum, "rum_sessions", fake_sessions)
+    await rum.rum_export(
+        tab="sessions", **_COMMON, sort=None, order="desc", limit=5000,
+        session_filter="trace", _user=object(),
+    )
+    assert seen["session_filter"] == "trace"
+    assert "resource_kind" not in seen and "status" not in seen

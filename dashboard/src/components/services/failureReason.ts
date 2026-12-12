@@ -33,3 +33,45 @@ export function explainServiceFailure(raw: string | null | undefined, context: F
   if (/content match failed|required response content was not found/.test(error)) return 'Content check failed — the response did not contain the required content.'
   return message
 }
+
+/** "expected status 200, got 500" → { got: '500', expected: '200' }. */
+export function httpStatusOf(raw: string | null | undefined): { got: string; expected: string } | null {
+  if (!raw) return null
+  const m = raw.toLowerCase().match(/expected status (.+?), got (\d{3})/)
+  return m ? { got: m[2], expected: m[1] } : null
+}
+
+/** A short cause for pills and table cells ("HTTP 500", "Timeout", "Connection reset"). */
+export function shortFailureCause(raw: string | null | undefined): string {
+  if (!raw?.trim()) return 'No details'
+  const status = httpStatusOf(raw)
+  if (status) return `HTTP ${status.got}`
+  const summary = explainServiceFailure(raw)
+  const head = summary.split(' — ')[0]
+  const SHORT: Record<string, string> = {
+    'Request timed out': 'Timeout',
+    'Connection timed out': 'Connect timeout',
+    'Response timed out': 'Timeout',
+    'DNS lookup timed out': 'DNS timeout',
+    'TLS handshake timed out': 'TLS timeout',
+    'DNS lookup failed': 'DNS failure',
+    'Connection refused': 'Connection refused',
+    'Service unreachable': 'Unreachable',
+    'TLS certificate invalid': 'Certificate invalid',
+    'TLS certificate error': 'Certificate error',
+    'TLS connection failed': 'TLS failure',
+    'Connection interrupted': 'Connection reset',
+    'Content check failed': 'Content mismatch',
+  }
+  if (SHORT[head]) return SHORT[head]
+  return head.length > 28 ? `${head.slice(0, 27)}…` : head
+}
+
+/** The explanation split into a headline and its sentence, for incident cards. */
+export function failureHeadline(raw: string | null | undefined, context: FailureContext = {}): { title: string; detail: string | null } {
+  const summary = explainServiceFailure(raw, context)
+  const i = summary.indexOf(' — ')
+  if (i < 0) return { title: summary, detail: null }
+  const rest = summary.slice(i + 3)
+  return { title: summary.slice(0, i), detail: rest.charAt(0).toUpperCase() + rest.slice(1) }
+}

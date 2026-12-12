@@ -8,7 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type DetailTab<K extends string> = { key: K; label: string; Icon: LucideIcon; count?: number }
+export type DetailTab<K extends string> = { key: K; label: string; Icon?: LucideIcon; count?: number }
 
 export const tabId = (key: string) => `svc-tab-${key}`
 export const panelId = (key: string) => `svc-panel-${key}`
@@ -69,9 +69,9 @@ export function DetailTabs<K extends string>({ tabs, active, onChange, label }: 
   }
 
   return (
-    <div className="sticky top-0 z-20 -mx-1 border-b border-border bg-bg/95 backdrop-blur supports-[backdrop-filter]:bg-bg/80">
+    <div className="sticky top-0 z-20 rounded-[10px] border border-border bg-surface">
       <div className="relative">
-        <div ref={listRef} role="tablist" aria-label={label} className="flex gap-1 overflow-x-auto px-1 [scrollbar-width:none]">
+        <div ref={listRef} role="tablist" aria-label={label} className="flex overflow-x-auto px-2 [scrollbar-width:none]">
           {tabs.map((t) => {
             const selected = t.key === active
             return (
@@ -87,15 +87,15 @@ export function DetailTabs<K extends string>({ tabs, active, onChange, label }: 
                 onClick={() => onChange(t.key)}
                 onKeyDown={onKey}
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors',
+                  'inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3.5 text-sm transition-colors',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/50',
-                  selected ? 'border-primary text-primary' : 'border-transparent text-muted hover:border-border hover:text-text',
+                  selected ? 'border-primary font-semibold text-primary' : 'border-transparent font-medium text-text2 hover:text-text',
                 )}
               >
-                <t.Icon className="h-4 w-4" aria-hidden />
+                {t.Icon && <t.Icon className="h-4 w-4" aria-hidden />}
                 {t.label}
                 {(t.count ?? 0) > 0 && (
-                  <span className="ml-0.5 rounded-full bg-surface3 px-1.5 py-0.5 text-2xs font-semibold tabular-nums text-text2">
+                  <span className="rounded-md bg-surface2 px-1.5 py-px font-mono text-2xs font-semibold not-italic tabular-nums text-text2">
                     {t.count}
                     <span className="sr-only"> items</span>
                   </span>
@@ -104,8 +104,8 @@ export function DetailTabs<K extends string>({ tabs, active, onChange, label }: 
             )
           })}
         </div>
-        {fade.left && <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-bg to-transparent" />}
-        {fade.right && <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-bg to-transparent" />}
+        {fade.left && <div aria-hidden className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-surface to-transparent" />}
+        {fade.right && <div aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-surface to-transparent" />}
       </div>
     </div>
   )

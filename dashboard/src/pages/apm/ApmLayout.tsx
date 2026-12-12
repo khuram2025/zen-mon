@@ -30,10 +30,12 @@ export function ApmLayout() {
     /^\/apm\/services\/[^/]+/.test(pathname) ||
     /^\/apm\/slos\/[^/]+/.test(pathname) ||
     /^\/apm\/synthetics\/[^/]+/.test(pathname)
+  // Real User Monitoring draws its own header ("Applications / RUM") and section tabs.
+  const ownChrome = /^\/apm\/rum\/?$/.test(pathname)
 
   return (
     <div className="space-y-4">
-      {!isDetail && (
+      {!isDetail && !ownChrome && (
         <div className="space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>

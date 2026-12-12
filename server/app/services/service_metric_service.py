@@ -1,3 +1,4 @@
+import os
 import json
 import math
 from datetime import datetime, timedelta, timezone
@@ -226,10 +227,14 @@ def get_latest_probes(service_check_id: UUID, limit: int = 6, client=None) -> li
         """,
         parameters={"check_id": str(service_check_id)},
     ).result_rows
+    controller = os.getenv("POLLER_ID", "poller-01")
     out = []
     for r in rows:
         point = _raw_point(r[:7])
-        point.manual = (len(r) > 7 and r[7] == "api-test")
+        poller = r[7] if len(r) > 7 else None
+        point.manual = poller == "api-test"
+        # Same normalisation as monitoring-sites: only the configured controller id is "central".
+        point.source = "central" if poller == controller else (poller or None)
         out.append(point)
     return out
 

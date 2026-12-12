@@ -1,15 +1,13 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useCallback, useMemo, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Globe2, Radio, Settings2 } from 'lucide-react'
+import { Globe2, Settings2 } from 'lucide-react'
 import { api } from '@/lib/api'
-import { ApmPageHeader } from '@/components/apm/ApmPageHeader'
-import { fmtCount } from '@/components/apm/viz'
-import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
 import type {
   RumAction,
+  RumActionSummary,
   RumBreakdown,
   RumError,
   RumErrorDetail,
@@ -22,8 +20,10 @@ import type {
   RumListResponse,
   RumOverview,
   RumResource,
+  RumResourceSummary,
   RumSession,
   RumSessionDetail,
+  RumTab,
   RumTimeseries,
   RumVitalDimension,
   RumVitalsResponse,
@@ -35,11 +35,11 @@ import { RumWebVitalsPanel } from './rum/RumVitals'
 import { RumJourneysPanel } from './rum/RumJourneys'
 import { RumGeoPanel } from './rum/RumGeo'
 import {
-  RumActionsTable,
-  RumErrorsTable,
-  RumResourcesTable,
-  RumSessionsTable,
-  RumViewsTable,
+  RumActionsExplorer,
+  RumErrorsExplorer,
+  RumResourcesExplorer,
+  RumSessionsExplorer,
+  RumViewsExplorer,
   actionRowKey,
   errorRowKey,
   resourceRowKey,
@@ -49,23 +49,26 @@ import {
   QueryErrorPanel,
   RefreshIndicator,
   RumEmptyState,
-  RumExplorerShell,
   RumFilterBar,
   RumPageSkeleton,
   RumRangePicker,
   RumTabBar,
 } from './rum/RumUi'
-import { useRumUrlState } from './rum/useRumUrlState'
-import { buildRumHref, formatWindowLabel, parseUtc, volumeBuckets, type RumVitalName } from './rum/model'
-import { ISSUE_STATUS_STYLE } from './rum/RumTables'
+import { BTN, BTN_ON, Pill, type Tone } from './rum/RumKit'
+import { useRumUrlState, type RumDetailKind } from './rum/useRumUrlState'
+import { buildRumQuery, formatWindowLabel, parseUtc } from './rum/model'
 import { toast } from '@/components/ui/Toast'
-import { relativeTime } from '@/lib/utils'
+import { cn, relativeTime } from '@/lib/utils'
 
 const REFRESH_MS = 30_000
-/** An ingest pipeline is "live" when the newest event is at most this old. */
-const LIVE_WINDOW_MS = 15 * 60_000
+/** The header reads "Collecting" while the newest event is at most this old. */
+const COLLECTING_WINDOW_MS = 6 * 3_600_000
 const SESSION_PAGE_SIZE = 500
 const MAX_SESSION_TIMELINE_EVENTS = 2_000
+/** Routes read for the overview ranking and the errors/actions context (busiest first). */
+const TOP_VIEWS = 50
+/** The explorer tab that owns each kind of detail panel. */
+const DETAIL_TAB: Record<RumDetailKind, RumTab> = { view: 'views', session: 'sessions', error: 'errors', resource: 'resources', action: 'actions' }
 
 async function get<T>(path: string): Promise<T> {
   return (await api.get<T>(path)).data
@@ -96,19 +99,23 @@ async function getRumSessionDetail(sessionId: string, baseQuery: string): Promis
 
 export function RumPage() {
   const state = useRumUrlState()
+  const location = useLocation()
   const commonQuery = state.query()
   const filtered = state.activeFilterCount > 0
-  const overviewMode = state.tab === 'overview'
+  const tab = state.tab
+  const overviewMode = tab === 'overview'
+  const detailOf = (kind: RumDetailKind) => (state.detailKind === kind && state.detailId ? state.detailId : '')
 
   const overviewQ = useQuery<RumOverview>({
-    queryKey: ['apm', 'rum', 'overview', commonQuery],
+    queryKey: ['apm', 'rum', 'overview', commonQuery, state.compare],
     // compare=1 adds the same figures for the previous window of equal length.
-    queryFn: () => get(`/apm/rum/overview?${commonQuery}&compare=1`),
+    queryFn: () => get(`/apm/rum/overview?${commonQuery}${state.compare ? '&compare=1' : ''}`),
     refetchInterval: REFRESH_MS,
   })
   const timeseriesQ = useQuery<RumTimeseries>({
     queryKey: ['apm', 'rum', 'timeseries', commonQuery],
     queryFn: () => get(`/apm/rum/timeseries?${commonQuery}`),
+    enabled: overviewMode,
     refetchInterval: REFRESH_MS,
   })
   const facetsQ = useQuery<RumFacets>({
@@ -123,11 +130,11 @@ export function RumPage() {
     refetchInterval: REFRESH_MS,
   })
   const [vitalDimension, setVitalDimension] = useState<RumVitalDimension>('view_name')
-  const [vitalMetric, setVitalMetric] = useState<RumVitalName>('lcp')
+  const dimension: RumVitalDimension = tab === 'web-vitals' ? vitalDimension : 'view_name'
   const vitalsQ = useQuery<RumVitalsResponse>({
-    queryKey: ['apm', 'rum', 'vitals', commonQuery, vitalDimension, vitalMetric],
-    queryFn: () => get(`/apm/rum/vitals?${commonQuery}&dimension=${vitalDimension}&vital=${vitalMetric}`),
-    enabled: state.tab === 'web-vitals',
+    queryKey: ['apm', 'rum', 'vitals', commonQuery, dimension],
+    queryFn: () => get(`/apm/rum/vitals?${commonQuery}&dimension=${dimension}&vital=lcp`),
+    enabled: tab === 'web-vitals' || overviewMode,
     refetchInterval: REFRESH_MS,
   })
   const breakdownQ = useQuery<RumBreakdown>({
@@ -137,16 +144,20 @@ export function RumPage() {
     refetchInterval: REFRESH_MS,
   })
 
-  const viewsQuery = state.query({
-    page: overviewMode ? 1 : state.page,
-    page_size: overviewMode ? 5 : state.pageSize,
-    sort: overviewMode ? 'lcp_p75' : state.sort,
-    order: overviewMode ? 'desc' : state.order,
+  // The busiest routes: ranked by worst vital on the overview, and the
+  // per-view context of the errors and actions explorers.
+  const topViewsQuery = state.query({ page: 1, page_size: TOP_VIEWS, sort: 'views', order: 'desc' })
+  const topViewsQ = useQuery<RumListResponse<RumView>>({
+    queryKey: ['apm', 'rum', 'views', topViewsQuery],
+    queryFn: () => get(`/apm/rum/views?${topViewsQuery}`),
+    enabled: overviewMode || tab === 'errors' || tab === 'actions',
+    refetchInterval: REFRESH_MS,
   })
+  const listQuery = state.query({ page: state.page, page_size: state.pageSize, sort: state.sort, order: state.order })
   const viewsQ = useQuery<RumListResponse<RumView>>({
-    queryKey: ['apm', 'rum', 'views', viewsQuery],
-    queryFn: () => get(`/apm/rum/views?${viewsQuery}`),
-    enabled: overviewMode || state.tab === 'views',
+    queryKey: ['apm', 'rum', 'views', listQuery],
+    queryFn: () => get(`/apm/rum/views?${listQuery}`),
+    enabled: tab === 'views',
     refetchInterval: REFRESH_MS,
   })
 
@@ -156,51 +167,80 @@ export function RumPage() {
     sort: overviewMode ? 'count' : state.sort,
     order: overviewMode ? 'desc' : state.order,
     status: overviewMode ? undefined : state.issueStatus || undefined,
+    counts: 1,
   })
   const errorsQ = useQuery<RumListResponse<RumError>>({
     queryKey: ['apm', 'rum', 'errors', errorsQuery],
     queryFn: () => get(`/apm/rum/errors?${errorsQuery}`),
-    enabled: overviewMode || state.tab === 'errors',
+    enabled: overviewMode || tab === 'errors',
     refetchInterval: REFRESH_MS,
   })
 
-  const listQuery = state.query({ page: state.page, page_size: state.pageSize, sort: state.sort, order: state.order })
+  const sessionsQuery = state.query({ page: state.page, page_size: state.pageSize, sort: state.sort, order: state.order, session_filter: state.sessionFilter || undefined })
   const sessionsQ = useQuery<RumListResponse<RumSession>>({
-    queryKey: ['apm', 'rum', 'sessions', listQuery],
-    queryFn: () => get(`/apm/rum/sessions?${listQuery}`),
-    enabled: state.tab === 'sessions' || (state.detailKind === 'session' && !!state.detailId),
+    queryKey: ['apm', 'rum', 'sessions', sessionsQuery],
+    queryFn: () => get(`/apm/rum/sessions?${sessionsQuery}`),
+    enabled: tab === 'sessions',
     refetchInterval: REFRESH_MS,
   })
-  const resourcesQ = useQuery<RumListResponse<RumResource>>({
-    queryKey: ['apm', 'rum', 'resources', listQuery],
-    queryFn: () => get(`/apm/rum/resources?${listQuery}`),
-    enabled: state.tab === 'resources',
+  const resourcesQuery = state.query({ page: state.page, page_size: state.pageSize, sort: state.sort, order: state.order, resource_kind: state.resourceKind || undefined, failed_only: state.failedOnly ? 1 : undefined, summary: 1 })
+  const resourcesQ = useQuery<RumListResponse<RumResource, RumResourceSummary>>({
+    queryKey: ['apm', 'rum', 'resources', resourcesQuery],
+    queryFn: () => get(`/apm/rum/resources?${resourcesQuery}`),
+    enabled: tab === 'resources',
     refetchInterval: REFRESH_MS,
   })
-  const actionsQ = useQuery<RumListResponse<RumAction>>({
-    queryKey: ['apm', 'rum', 'actions', listQuery],
-    queryFn: () => get(`/apm/rum/actions?${listQuery}`),
-    enabled: state.tab === 'actions',
+  const actionsQuery = state.query({ page: state.page, page_size: state.pageSize, sort: state.sort, order: state.order, action_kind: 'interactions', summary: 1 })
+  const actionsQ = useQuery<RumListResponse<RumAction, RumActionSummary>>({
+    queryKey: ['apm', 'rum', 'actions', actionsQuery],
+    queryFn: () => get(`/apm/rum/actions?${actionsQuery}`),
+    enabled: tab === 'actions',
     refetchInterval: REFRESH_MS,
+  })
+  const actionSummaryQuery = state.query({ page: 1, page_size: 1, summary: 1 })
+  const actionSummaryQ = useQuery<RumListResponse<RumAction, RumActionSummary>>({
+    queryKey: ['apm', 'rum', 'actions', actionSummaryQuery],
+    queryFn: () => get(`/apm/rum/actions?${actionSummaryQuery}`),
+    enabled: overviewMode,
+    refetchInterval: REFRESH_MS,
+  })
+
+  // Context of the selected view: its errors, attributed elements and long tasks.
+  const focusView = tab === 'views' ? viewsQ.data?.items.find((row) => viewRowKey(row) === detailOf('view')) : undefined
+  const focusQuery = focusView ? buildRumQuery(state.range, { ...state.filters, view_name: focusView.view_name }, undefined, state.bounds) : ''
+  const focusErrorsQ = useQuery<RumListResponse<RumError>>({
+    queryKey: ['apm', 'rum', 'errors', 'focus', focusQuery],
+    queryFn: () => get(`/apm/rum/errors?${focusQuery}&page=1&page_size=1&sort=count&order=desc`),
+    enabled: !!focusView,
+  })
+  const focusVitalsQ = useQuery<RumVitalsResponse>({
+    queryKey: ['apm', 'rum', 'vitals', 'focus', focusQuery],
+    queryFn: () => get(`/apm/rum/vitals?${focusQuery}&dimension=view_name&vital=lcp`),
+    enabled: !!focusView,
+  })
+  const focusActionsQ = useQuery<RumListResponse<RumAction, RumActionSummary>>({
+    queryKey: ['apm', 'rum', 'actions', 'focus', focusQuery],
+    queryFn: () => get(`/apm/rum/actions?${focusQuery}&page=1&page_size=1&summary=1`),
+    enabled: !!focusView,
   })
 
   const [journeyStart, setJourneyStart] = useState('')
   const journeysQ = useQuery<RumJourneys>({
     queryKey: ['apm', 'rum', 'journeys', commonQuery, journeyStart],
     queryFn: () => get(`/apm/rum/journeys?${commonQuery}${journeyStart ? `&start=${encodeURIComponent(journeyStart)}` : ''}&depth=4`),
-    enabled: state.tab === 'journeys',
+    enabled: tab === 'journeys',
     refetchInterval: REFRESH_MS,
   })
   const geoQ = useQuery<RumGeo>({
     queryKey: ['apm', 'rum', 'geo', commonQuery],
     queryFn: () => get(`/apm/rum/geo?${commonQuery}`),
-    enabled: state.tab === 'geo',
+    enabled: tab === 'geo',
     refetchInterval: REFRESH_MS,
   })
   const funnelsQ = useQuery<{ items: RumFunnel[] }>({
     queryKey: ['apm', 'rum', 'funnels', state.filters.application_id],
     queryFn: () => get(`/apm/rum/funnels${state.filters.application_id ? `?application_id=${encodeURIComponent(state.filters.application_id)}` : ''}`),
-    enabled: state.tab === 'journeys',
+    enabled: tab === 'journeys',
   })
   const [selectedFunnel, setSelectedFunnel] = useState('')
   const activeFunnel = selectedFunnel && funnelsQ.data?.items.some((funnel) => funnel.id === selectedFunnel) ? selectedFunnel : (funnelsQ.data?.items[0]?.id ?? '')
@@ -208,7 +248,7 @@ export function RumPage() {
   const funnelResultsQ = useQuery<RumFunnelResults>({
     queryKey: ['apm', 'rum', 'funnel-results', activeFunnel, funnelQuery],
     queryFn: () => get(`/apm/rum/funnels/${activeFunnel}/results?${funnelQuery}`),
-    enabled: state.tab === 'journeys' && !!activeFunnel,
+    enabled: tab === 'journeys' && !!activeFunnel,
     refetchInterval: REFRESH_MS,
   })
   const queryClient = useQueryClient()
@@ -245,31 +285,34 @@ export function RumPage() {
     enabled: state.detailKind === 'session' && !!state.detailId,
   })
 
-  const exploreTo = useMemo(() => ({
-    'web-vitals': buildRumHref('web-vitals', state.range, state.filters, state.bounds),
-    journeys: buildRumHref('journeys', state.range, state.filters, state.bounds),
-    geo: buildRumHref('geo', state.range, state.filters, state.bounds),
-    views: buildRumHref('views', state.range, state.filters, state.bounds),
-    sessions: buildRumHref('sessions', state.range, state.filters, state.bounds),
-    errors: buildRumHref('errors', state.range, state.filters, state.bounds),
-    resources: buildRumHref('resources', state.range, state.filters, state.bounds),
-    actions: buildRumHref('actions', state.range, state.filters, state.bounds),
-  }), [state.bounds, state.filters, state.range])
+  const tabHref = useCallback((next: RumTab) => {
+    const params = new URLSearchParams(location.search)
+    if (next === 'overview') params.delete('tab')
+    else params.set('tab', next)
+    ;['page', 'sort', 'order', 'detail', 'detail_kind', 'quick', 'kind', 'failed', 'issue'].forEach((key) => params.delete(key))
+    const search = params.toString()
+    return `${location.pathname}${search ? `?${search}` : ''}`
+  }, [location.pathname, location.search])
   const rangeLabel = state.range === 'custom' ? formatWindowLabel(state.bounds) : state.range
 
   // CSV export of the active explorer: fetch through the authenticated API
   // client and hand the file to the browser (a plain link cannot carry the
-  // bearer token).
+  // bearer token). The explorer's own narrowing travels with it.
   const [exporting, setExporting] = useState(false)
-  const exportCsv = async (tab: 'views' | 'sessions' | 'errors' | 'resources' | 'actions') => {
+  const exportCsv = async (exportTab: 'views' | 'sessions' | 'errors' | 'resources' | 'actions') => {
     if (exporting) return
     setExporting(true)
     try {
-      const params = new URLSearchParams(state.query({ sort: state.sort, order: state.order }))
-      params.set('tab', tab)
+      const extra: Record<string, string | number | undefined> = { sort: state.sort, order: state.order }
+      if (exportTab === 'errors') extra.status = state.issueStatus || undefined
+      if (exportTab === 'sessions') extra.session_filter = state.sessionFilter || undefined
+      if (exportTab === 'resources') { extra.resource_kind = state.resourceKind || undefined; extra.failed_only = state.failedOnly ? 1 : undefined }
+      if (exportTab === 'actions') extra.action_kind = 'interactions'
+      const params = new URLSearchParams(state.query(extra))
+      params.set('tab', exportTab)
       const response = await api.get<Blob>(`/apm/rum/export?${params}`, { responseType: 'blob' })
       const disposition = String(response.headers['content-disposition'] || '')
-      const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `rum-${tab}.csv`
+      const name = /filename="([^"]+)"/.exec(disposition)?.[1] || `rum-${exportTab}.csv`
       const url = URL.createObjectURL(response.data)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -278,6 +321,8 @@ export function RumPage() {
       anchor.click()
       anchor.remove()
       window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    } catch {
+      toast.error('Could not export the CSV')
     } finally {
       setExporting(false)
     }
@@ -285,26 +330,36 @@ export function RumPage() {
 
   const selected = useMemo(() => {
     if (!state.detailId) return undefined
-    if (state.detailKind === 'session') return sessionsQ.data?.items.find((row) => row.session_id === state.detailId)
-    if (state.detailKind === 'view') return viewsQ.data?.items.find((row) => viewRowKey(row) === state.detailId)
+    if (state.detailKind === 'session') return sessionsQ.data?.items.find((row) => row.session_id === state.detailId) ?? sessionDetailQ.data?.session
+    if (state.detailKind === 'view') return viewsQ.data?.items.find((row) => viewRowKey(row) === state.detailId) ?? topViewsQ.data?.items.find((row) => viewRowKey(row) === state.detailId)
     if (state.detailKind === 'error') return errorsQ.data?.items.find((row) => errorRowKey(row) === state.detailId)
     if (state.detailKind === 'resource') return resourcesQ.data?.items.find((row) => resourceRowKey(row) === state.detailId)
     if (state.detailKind === 'action') return actionsQ.data?.items.find((row) => actionRowKey(row) === state.detailId)
     return undefined
-  }, [actionsQ.data?.items, errorsQ.data?.items, resourcesQ.data?.items, sessionsQ.data?.items, state.detailId, state.detailKind, viewsQ.data?.items])
+  }, [actionsQ.data?.items, errorsQ.data?.items, resourcesQ.data?.items, sessionDetailQ.data?.session, sessionsQ.data?.items, state.detailId, state.detailKind, topViewsQ.data?.items, viewsQ.data?.items])
+
+  // Views, sessions and errors open beside their table; "Full detail" (and any
+  // other section, or resources and actions) uses the side sheet.
+  const [fullDetail, setFullDetail] = useState(false)
+  const panelKind = state.detailKind === 'view' || state.detailKind === 'session' || state.detailKind === 'error'
+  const dialogOpen = !!state.detailId && (!panelKind || fullDetail || DETAIL_TAB[state.detailKind] !== tab)
+  const closeDialog = () => {
+    if (panelKind && fullDetail && DETAIL_TAB[state.detailKind] === tab) setFullDetail(false)
+    else { setFullDetail(false); state.closeDetail() }
+  }
 
   const anyFetching = overviewQ.isFetching || timeseriesQ.isFetching || vitalsQ.isFetching || facetsQ.isFetching || viewsQ.isFetching || errorsQ.isFetching || sessionsQ.isFetching || resourcesQ.isFetching || actionsQ.isFetching
   const noTelemetry = !filtered && overviewQ.data?.totals.events === 0
-  const lastEventAt = healthQ.data?.last_event_at
+  const health = healthQ.data
+  const lastEventAt = health?.last_event_at
   const lastEventAge = lastEventAt ? Date.now() - parseUtc(lastEventAt) : Number.NaN
-  const receiving = Number.isFinite(lastEventAge) && lastEventAge >= 0 && lastEventAge <= LIVE_WINDOW_MS
-  const ingestBadge = receiving
-    ? { variant: 'success' as const, label: 'Receiving data' }
-    : overviewQ.data?.totals.events
-      ? { variant: 'outline' as const, label: `Last event ${relativeTime(lastEventAt || overviewQ.data.releases?.[0]?.last_seen)}` }
-      : overviewQ.isLoading
-        ? { variant: 'outline' as const, label: 'Checking ingest' }
-        : { variant: 'outline' as const, label: 'No recent data' }
+  const status: { tone: Tone; label: string } = !lastEventAt
+    ? { tone: 'neutral', label: healthQ.isLoading ? 'Checking collection' : 'No data yet' }
+    : health?.issues?.length
+      ? { tone: 'warn', label: `Degraded · last event ${relativeTime(lastEventAt)}` }
+      : Number.isFinite(lastEventAge) && lastEventAge <= COLLECTING_WINDOW_MS
+        ? { tone: 'good', label: `Collecting · last event ${relativeTime(lastEventAt)}` }
+        : { tone: 'neutral', label: `Idle · last event ${relativeTime(lastEventAt)}` }
   const explorerCounts = overviewQ.data?.explorer ?? (overviewQ.data ? {
     views: overviewQ.data.totals.views,
     sessions: overviewQ.data.totals.sessions,
@@ -312,22 +367,21 @@ export function RumPage() {
     resources: overviewQ.data.totals.resources,
     actions: overviewQ.data.totals.actions,
   } : undefined)
-  const totals = overviewQ.data?.totals
-  const volume = (count: number | undefined, noun: string) => (count == null ? undefined : `${fmtCount(count)} ${noun}`)
-  const sharedTableProps = {
+  const listProps = {
     page: state.page,
     pageSize: state.pageSize,
-    sort: state.sort,
-    order: state.order,
-    filtered,
-    onSort: state.setSort,
     onPage: state.setPage,
-    onPageSize: state.setPageSize,
+    sort: state.sort,
+    onSortKey: state.setSortKey,
+    exporting,
+    filtered,
   }
+  const openFull = () => setFullDetail(true)
+  const select = (kind: RumDetailKind, id: string) => { setFullDetail(false); state.openDetail(kind, id) }
 
   const content = (() => {
-    if ((state.tab === 'overview' || state.tab === 'web-vitals') && overviewQ.isLoading) return <RumPageSkeleton />
-    if ((state.tab === 'overview' || state.tab === 'web-vitals') && overviewQ.isError) return <QueryErrorPanel label="RUM overview" error={overviewQ.error} onRetry={() => overviewQ.refetch()} />
+    if ((tab === 'overview' || tab === 'web-vitals') && overviewQ.isLoading) return <RumPageSkeleton />
+    if ((tab === 'overview' || tab === 'web-vitals') && overviewQ.isError) return <QueryErrorPanel label="RUM overview" error={overviewQ.error} onRetry={() => overviewQ.refetch()} />
     if (noTelemetry) return (
       <Card>
         <RumEmptyState
@@ -338,80 +392,163 @@ export function RumPage() {
         />
       </Card>
     )
-    if (state.tab === 'overview' && overviewQ.data) return (
+    if (tab === 'overview' && overviewQ.data) return (
       <RumOverviewPanel
         overview={overviewQ.data}
+        compare={state.compare}
+        rangeLabel={rangeLabel}
         timeseries={timeseriesQ.data}
-        topViews={viewsQ.data?.items}
-        topErrors={errorsQ.data?.items}
-        topViewsLoading={viewsQ.isLoading}
-        topViewsError={viewsQ.error}
-        topErrorsLoading={errorsQ.isLoading}
-        topErrorsError={errorsQ.error}
+        timeseriesLoading={timeseriesQ.isLoading}
+        timeseriesError={timeseriesQ.error}
+        onRetryTimeseries={() => timeseriesQ.refetch()}
         health={healthQ.data}
         breakdown={breakdownQ.data}
-        breakdownLoading={breakdownQ.isLoading}
         breakdownError={breakdownQ.error}
         onRetryBreakdown={() => breakdownQ.refetch()}
-        explorerCoverage={viewsQ.data?.coverage ?? errorsQ.data?.coverage}
-        facets={facetsQ.data}
-        trendsLoading={timeseriesQ.isLoading}
-        trendsError={timeseriesQ.error}
-        onRetryTrends={() => timeseriesQ.refetch()}
-        onRetryViews={() => viewsQ.refetch()}
+        views={topViewsQ.data?.items}
+        viewsLoading={topViewsQ.isLoading}
+        viewsError={topViewsQ.error}
+        onRetryViews={() => topViewsQ.refetch()}
+        errors={errorsQ.data?.items}
+        errorCounts={errorsQ.data?.status_counts}
+        errorsLoading={errorsQ.isLoading}
+        errorsError={errorsQ.error}
         onRetryErrors={() => errorsQ.refetch()}
-        onOpenView={(row) => state.openDetail('view', viewRowKey(row))}
-        onOpenError={(row) => state.openDetail('error', errorRowKey(row))}
-        onShowViews={() => state.setTab('views')}
-        onShowErrors={() => state.setTab('errors')}
+        actionSummary={actionSummaryQ.data?.summary}
+        attribution={vitalsQ.data?.attribution}
+        facets={facetsQ.data}
+        onOpenView={(row) => state.openOnTab('views', 'view', viewRowKey(row))}
+        onOpenError={(row) => state.openOnTab('errors', 'error', errorRowKey(row))}
+        onTab={state.setTab}
         onFilter={state.setFilter}
-        exploreTo={exploreTo}
+        tabHref={tabHref}
       />
     )
-    if (state.tab === 'web-vitals' && overviewQ.data) return (
+    if (tab === 'web-vitals' && overviewQ.data) return (
       <RumWebVitalsPanel
         overview={overviewQ.data}
-        timeseries={timeseriesQ.data}
         vitals={vitalsQ.data}
-        vitalsLoading={vitalsQ.isLoading}
-        vitalsError={vitalsQ.error}
-        onRetryVitals={() => vitalsQ.refetch()}
-        loading={timeseriesQ.isLoading}
-        error={timeseriesQ.error}
-        onRetry={() => timeseriesQ.refetch()}
+        loading={vitalsQ.isLoading}
+        error={vitalsQ.error}
+        onRetry={() => vitalsQ.refetch()}
         dimension={vitalDimension}
-        vital={vitalMetric}
         onDimension={setVitalDimension}
-        onVital={setVitalMetric}
         onFilter={state.setFilter}
+        compare={state.compare}
+        rangeLabel={rangeLabel}
       />
     )
-    if (state.tab === 'views') return (
-      <RumExplorerShell noun="routes" onExport={() => exportCsv('views')} exporting={exporting} total={viewsQ.data?.total} volume={volume(totals?.views, 'page views')} rangeLabel={rangeLabel} filters={state.filters} facets={facetsQ.data} onFilter={state.setFilter} buckets={volumeBuckets(timeseriesQ.data, state.range, { ok: 'views', err: 'errors' }, { ok: 'Page views', err: 'JS errors' }, state.bounds)} okLabel="Page views" errLabel="JS errors">
-        <RumViewsTable embedded {...sharedTableProps} data={viewsQ.data} loading={viewsQ.isLoading} error={viewsQ.error} onRetry={() => viewsQ.refetch()} onOpen={(row) => state.openDetail('view', viewRowKey(row))} />
-      </RumExplorerShell>
+    if (tab === 'views') return (
+      <RumViewsExplorer
+        {...listProps}
+        data={viewsQ.data}
+        loading={viewsQ.isLoading}
+        error={viewsQ.error}
+        onRetry={() => viewsQ.refetch()}
+        onExport={() => exportCsv('views')}
+        overview={overviewQ.data}
+        facets={facetsQ.data}
+        selectedId={detailOf('view')}
+        onSelect={(row) => select('view', viewRowKey(row))}
+        onClose={state.closeDetail}
+        onOpenFull={openFull}
+        focus={{
+          errors: focusErrorsQ.data?.items,
+          attribution: focusVitalsQ.data?.attribution,
+          actions: focusActionsQ.data?.summary,
+          loading: focusErrorsQ.isLoading || focusVitalsQ.isLoading || focusActionsQ.isLoading,
+        }}
+        onOpenError={(row) => state.openOnTab('errors', 'error', errorRowKey(row))}
+        onDrill={state.drillTo}
+        onFilter={state.setFilter}
+        tabHref={tabHref}
+      />
     )
-    if (state.tab === 'sessions') return (
-      <RumExplorerShell noun="sessions" onExport={() => exportCsv('sessions')} exporting={exporting} total={sessionsQ.data?.total} rangeLabel={rangeLabel} filters={state.filters} facets={facetsQ.data} onFilter={state.setFilter} buckets={volumeBuckets(timeseriesQ.data, state.range, { ok: 'sessions', err: 'error_sessions', errWithinOk: true }, { ok: 'Sessions', err: 'Sessions with errors' }, state.bounds)} okLabel="Healthy" errLabel="With errors">
-        <RumSessionsTable embedded {...sharedTableProps} data={sessionsQ.data} loading={sessionsQ.isLoading} error={sessionsQ.error} onRetry={() => sessionsQ.refetch()} onOpen={(row) => state.openDetail('session', row.session_id)} />
-      </RumExplorerShell>
+    if (tab === 'sessions') return (
+      <RumSessionsExplorer
+        {...listProps}
+        data={sessionsQ.data}
+        loading={sessionsQ.isLoading}
+        error={sessionsQ.error}
+        onRetry={() => sessionsQ.refetch()}
+        onExport={() => exportCsv('sessions')}
+        overview={overviewQ.data}
+        facets={facetsQ.data}
+        rangeLabel={rangeLabel}
+        quick={state.sessionFilter}
+        onQuick={(value) => state.setParam('quick', value)}
+        selectedId={detailOf('session')}
+        onSelect={(row) => select('session', row.session_id)}
+        onClose={state.closeDetail}
+        onOpenFull={openFull}
+        detail={sessionDetailQ.data}
+        detailLoading={sessionDetailQ.isLoading}
+        detailError={sessionDetailQ.error}
+        onRetryDetail={() => sessionDetailQ.refetch()}
+        onDrill={state.drillTo}
+      />
     )
-    if (state.tab === 'errors') return (
-      <RumExplorerShell noun="issues" onExport={() => exportCsv('errors')} exporting={exporting} toolbar={(
-        <select aria-label="Issue state" value={state.issueStatus} onChange={(event) => state.setIssueStatus(event.target.value)} className="h-6 rounded border border-border bg-surface px-1.5 text-2xs text-text2">
-          <option value="">All states</option>
-          {(Object.keys(ISSUE_STATUS_STYLE) as Array<keyof typeof ISSUE_STATUS_STYLE>).map((key) => <option key={key} value={key}>{ISSUE_STATUS_STYLE[key].label}</option>)}
-        </select>
-      )} total={errorsQ.data?.total} volume={volume(totals?.errors, 'error events')} rangeLabel={rangeLabel} filters={state.filters} facets={facetsQ.data} onFilter={state.setFilter} buckets={volumeBuckets(timeseriesQ.data, state.range, { err: 'errors' }, { ok: 'Events', err: 'JS errors' }, state.bounds)} okLabel="Events" errLabel="JS errors">
-        <RumErrorsTable embedded {...sharedTableProps} data={errorsQ.data} loading={errorsQ.isLoading} error={errorsQ.error} onRetry={() => errorsQ.refetch()} onOpen={(row) => state.openDetail('error', errorRowKey(row))} />
-      </RumExplorerShell>
+    if (tab === 'errors') return (
+      <RumErrorsExplorer
+        {...listProps}
+        data={errorsQ.data}
+        loading={errorsQ.isLoading}
+        error={errorsQ.error}
+        onRetry={() => errorsQ.refetch()}
+        onExport={() => exportCsv('errors')}
+        overview={overviewQ.data}
+        compare={state.compare}
+        rangeLabel={rangeLabel}
+        views={topViewsQ.data?.items}
+        status={state.issueStatus}
+        onStatus={state.setIssueStatus}
+        selectedId={detailOf('error')}
+        onSelect={(row) => select('error', errorRowKey(row))}
+        onClose={state.closeDetail}
+        onOpenFull={openFull}
+        detail={errorDetailQ.data}
+        detailLoading={errorDetailQ.isLoading}
+        detailError={errorDetailQ.error}
+        onRetryDetail={() => errorDetailQ.refetch()}
+        onIssueStatus={(input) => issueMutation.mutate(input)}
+        issueUpdating={issueMutation.isPending}
+        onOpenSession={(sessionId) => state.openOnTab('sessions', 'session', sessionId)}
+      />
     )
-    if (state.tab === 'resources') return (
-      <RumExplorerShell noun="resources" onExport={() => exportCsv('resources')} exporting={exporting} total={resourcesQ.data?.total} volume={volume(totals?.resources, 'requests')} rangeLabel={rangeLabel} filters={state.filters} facets={facetsQ.data} onFilter={state.setFilter} buckets={volumeBuckets(timeseriesQ.data, state.range, { ok: 'resources', err: 'resource_failures', errWithinOk: true }, { ok: 'Requests', err: 'Failed requests' }, state.bounds)} okLabel="Succeeded" errLabel="Failed">
-        <RumResourcesTable embedded {...sharedTableProps} data={resourcesQ.data} loading={resourcesQ.isLoading} error={resourcesQ.error} onRetry={() => resourcesQ.refetch()} onOpen={(row) => state.openDetail('resource', resourceRowKey(row))} />
-      </RumExplorerShell>
+    if (tab === 'resources') return (
+      <RumResourcesExplorer
+        {...listProps}
+        data={resourcesQ.data}
+        loading={resourcesQ.isLoading}
+        error={resourcesQ.error}
+        onRetry={() => resourcesQ.refetch()}
+        onExport={() => exportCsv('resources')}
+        overview={overviewQ.data}
+        compare={state.compare}
+        rangeLabel={rangeLabel}
+        kind={state.resourceKind}
+        failedOnly={state.failedOnly}
+        onKind={(value) => state.setParam('kind', value)}
+        onFailedOnly={(value) => state.setParam('failed', value ? '1' : '')}
+        onOpen={(row) => select('resource', resourceRowKey(row))}
+      />
     )
-    if (state.tab === 'journeys') return (
+    if (tab === 'actions') return (
+      <RumActionsExplorer
+        {...listProps}
+        data={actionsQ.data}
+        loading={actionsQ.isLoading}
+        error={actionsQ.error}
+        onRetry={() => actionsQ.refetch()}
+        onExport={() => exportCsv('actions')}
+        overview={overviewQ.data}
+        compare={state.compare}
+        rangeLabel={rangeLabel}
+        views={topViewsQ.data?.items}
+        onOpen={(action) => select('action', actionRowKey(action))}
+      />
+    )
+    if (tab === 'journeys') return (
       <RumJourneysPanel
         data={journeysQ.data}
         loading={journeysQ.isLoading}
@@ -428,52 +565,50 @@ export function RumPage() {
         onDeleteFunnel={(id) => deleteFunnel.mutate(id)}
         creatingFunnel={createFunnel.isPending}
         applications={(facetsQ.data?.application_id ?? []).map((item) => item.value).filter(Boolean)}
+        overview={overviewQ.data}
+        application={state.filters.application_id}
       />
     )
-    if (state.tab === 'geo') return (
+    if (tab === 'geo') return (
       <RumGeoPanel data={geoQ.data} loading={geoQ.isLoading} error={geoQ.error} onRetry={() => geoQ.refetch()} onFilter={state.setFilter} />
-    )
-    if (state.tab === 'actions') return (
-      <RumExplorerShell noun="actions" onExport={() => exportCsv('actions')} exporting={exporting} total={actionsQ.data?.total} volume={volume(totals?.actions, 'interactions')} rangeLabel={rangeLabel} filters={state.filters} facets={facetsQ.data} onFilter={state.setFilter} buckets={volumeBuckets(timeseriesQ.data, state.range, { ok: 'actions', err: 'long_tasks' }, { ok: 'Interactions', err: 'Long tasks' }, state.bounds)} okLabel="Interactions" errLabel="Long tasks">
-        <RumActionsTable embedded {...sharedTableProps} data={actionsQ.data} loading={actionsQ.isLoading} error={actionsQ.error} onRetry={() => actionsQ.refetch()} onOpen={(row) => state.openDetail('action', actionRowKey(row))} />
-      </RumExplorerShell>
     )
     return null
   })()
 
   return (
-    <div className="space-y-2.5">
-      <ApmPageHeader
-        title="Real User Monitoring"
-        description="Field performance, JavaScript reliability and user journeys, correlated to backend traces."
-        article="rum"
-        actions={
-          <>
-            <RefreshIndicator active={anyFetching && !overviewQ.isLoading} />
-            <Badge variant={ingestBadge.variant} title={lastEventAt ? `Last event received ${relativeTime(lastEventAt)}` : undefined}>
-              <Radio className="h-3 w-3" />
-              {ingestBadge.label}
-            </Badge>
-            <Button asChild variant="outline" size="sm">
-              <Link to="/apm/settings?tab=keys&create=rum"><Settings2 className="h-4 w-4" /> Setup</Link>
-            </Button>
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-xs text-muted">Applications / RUM</div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-text">Real User Monitoring</h1>
+              <Pill tone={status.tone} title={lastEventAt ? `Last event received ${relativeTime(lastEventAt)}` : undefined}>{status.label}</Pill>
+              <RefreshIndicator active={anyFetching && !overviewQ.isLoading} />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <RumRangePicker value={state.range} bounds={state.bounds} onChange={state.setRange} onCustom={state.setCustomRange} />
-          </>
-        }
-      />
-
-      <RumTabBar
-        value={state.tab}
-        onChange={state.setTab}
-        counts={explorerCounts}
-      />
-
-      <RumFilterBar compact={!['overview', 'web-vitals', 'journeys', 'geo'].includes(state.tab)} filters={state.filters} facets={facetsQ.data} loading={facetsQ.isLoading} error={facetsQ.isError} activeCount={state.activeFilterCount} onChange={state.setFilter} onClear={state.clearFilters} onRetry={() => facetsQ.refetch()} />
+            <button
+              type="button"
+              aria-pressed={state.compare}
+              className={cn(BTN, state.compare && 'border-primary/50 bg-primary/5 text-text')}
+              title={state.compare ? 'Deltas compare with the window of equal length just before. Select to turn off.' : 'Turn on deltas against the window of equal length just before'}
+              onClick={() => state.setParam('compare', state.compare ? '0' : '')}
+            >
+              Compare: prior {rangeLabel}
+            </button>
+            <Link to="/apm/settings?tab=keys&create=rum" className={cn(BTN, !overviewQ.data?.totals.events && BTN_ON)}>Setup</Link>
+          </div>
+        </div>
+        <RumTabBar value={tab} onChange={state.setTab} counts={explorerCounts} />
+        <RumFilterBar filters={state.filters} facets={facetsQ.data} loading={facetsQ.isLoading} error={facetsQ.isError} activeCount={state.activeFilterCount} onChange={state.setFilter} onClear={state.clearFilters} onRetry={() => facetsQ.refetch()} />
+      </header>
 
       {content}
 
       <RumDetailDialog
-        open={!!state.detailId}
+        open={dialogOpen}
         kind={state.detailKind}
         selected={selected}
         sessionDetail={sessionDetailQ.data}
@@ -486,9 +621,9 @@ export function RumPage() {
         onRetryError={() => errorDetailQ.refetch()}
         onIssueStatus={(input) => issueMutation.mutate(input)}
         issueUpdating={issueMutation.isPending}
-        onOpenSession={(sessionId) => state.openDetail('session', sessionId)}
-        onClose={state.closeDetail}
-        onDrill={(tab, viewName) => state.drillTo(tab, { view_name: viewName })}
+        onOpenSession={(sessionId) => state.openOnTab('sessions', 'session', sessionId)}
+        onClose={closeDialog}
+        onDrill={(next, viewName) => state.drillTo(next, { view_name: viewName })}
       />
     </div>
   )

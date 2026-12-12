@@ -26,6 +26,12 @@ export type SummaryExt = ServiceCheckSummary & {
   stale?: number
   in_maintenance?: number
   server_time?: string
+  /** Median of current responses from probing, non-Down monitors; null when none (newer appliances). */
+  response_median_ms?: number | null
+  response_sample_count?: number
+  response_slowest?: Array<{ id: string; name: string; response_ms: number }>
+  /** Normal probe interval of enabled monitors, most common first. */
+  check_intervals?: Array<{ interval_sec: number; count: number }>
 }
 
 export type DailyRow = { date: string; uptime_pct: number | null; sample_count: number }
@@ -76,6 +82,17 @@ export const SORT_OPTIONS: Array<{ value: string; label: string }> = [
 ]
 export const DEFAULT_SORT = 'status'
 export const PAGE_SIZES = [20, 50, 100] as const
+
+/** The URL without its scheme, as the list shows it. */
+export function bareTarget(c: Pick<ListRow, 'target_url' | 'target_host' | 'target_port'>): string {
+  if (c.target_url) return c.target_url.replace(/^[a-z]+:\/\//i, '')
+  return `${c.target_host || ''}${c.target_port ? `:${c.target_port}` : ''}`
+}
+
+/** Full target, scheme included. */
+export function fullTarget(c: Pick<ListRow, 'target_url' | 'target_host' | 'target_port'>): string {
+  return c.target_url || `${c.target_host || ''}${c.target_port ? `:${c.target_port}` : ''}`
+}
 
 /* ── Freshness (UI 1) ───────────────────────────────────────────────────── */
 export function parseUtc(iso: string | null | undefined): number | null {

@@ -1,17 +1,15 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import * as echarts from 'echarts'
-import { Globe2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { fmtPct } from '@/components/apm/shared'
 import { fmtCount } from '@/components/apm/viz'
-import { EXPLORER_HEAD, EXPLORER_ROWS } from '@/components/apm/explorer'
 import { useTheme } from '@/stores/theme'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
-import { Table, TBody, Td, Th, THead, Tr } from '@/components/ui/Table'
-import type { RumFilters, RumGeo, RumGeoCountry } from '@/types/apm'
-import { QueryErrorPanel, RumEmptyState, RumMetricCell, RumSectionHeader, RumTableCard } from './RumUi'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/Select'
+import type { RumFilters, RumGeo, RumGeoClient, RumGeoCountry } from '@/types/apm'
+import { QueryErrorPanel, RumCoverageNotice } from './RumUi'
+import { isPrivateAddress, networkOf } from './insights'
+import { BTN, Col, DASHED, EYEBROW, H2, MONO, MiniBar, PANEL, Pill, ROW_INTERACTIVE, SUB, ShareBar, TABLE, TBODY, TD, ToggleGroup, VitalPill, onRowKey, pct, plural } from './RumKit'
 import { countryFlag, countryLabel, countryMapName } from './countries'
 import { chartFont, chartTheme } from '@/lib/chartTheme'
 
@@ -22,7 +20,6 @@ const METRICS: Array<{ value: GeoMetric; label: string; fmt: (row: RumGeoCountry
   { value: 'lcp_p75', label: 'LCP p75', fmt: (row) => (row.lcp_p75 == null ? '—' : `${(row.lcp_p75 / 1000).toFixed(2)} s`), lowerIsBetter: true },
   { value: 'lcp_poor_pct', label: 'Poor LCP share', fmt: (row) => (row.lcp_poor_pct == null ? '—' : `${row.lcp_poor_pct.toFixed(0)}%`), lowerIsBetter: true },
 ]
-const INTERACTIVE_ROW = 'cursor-pointer focus:outline-none focus-visible:bg-surface2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40'
 
 let worldRegistered: Promise<boolean> | null = null
 /** Registers the bundled world GeoJSON once per page load. */
@@ -36,11 +33,7 @@ function ensureWorldMap(): Promise<boolean> {
   return worldRegistered
 }
 
-function onRowKey(event: KeyboardEvent<HTMLTableRowElement>, open: () => void) {
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  open()
-}
+type NetworkMeasure = 'events' | 'sessions' | 'lcp' | 'errors'
 
 export function RumGeoPanel({ data, loading, error, onRetry, onFilter }: {
   data?: RumGeo
@@ -50,11 +43,12 @@ export function RumGeoPanel({ data, loading, error, onRetry, onFilter }: {
   onFilter: (key: keyof RumFilters, value: string) => void
 }) {
   const [metric, setMetric] = useState<GeoMetric>('sessions')
+  const [measure, setMeasure] = useState<NetworkMeasure>('events')
   const [mapReady, setMapReady] = useState(false)
   const theme = useTheme((state) => state.theme)
-  useEffect(() => { ensureWorldMap().then(setMapReady) }, [])
+  const countries = useMemo(() => data?.countries ?? [], [data])
+  useEffect(() => { if (countries.length) ensureWorldMap().then(setMapReady) }, [countries.length])
   const spec = METRICS.find((item) => item.value === metric) ?? METRICS[0]
-  const countries = data?.countries ?? []
 
   const option = useMemo(() => {
     const values = countries
@@ -95,53 +89,152 @@ export function RumGeoPanel({ data, loading, error, onRetry, onFilter }: {
   }, [countries, metric, spec, theme])
 
   if (error) return <QueryErrorPanel label="geography" error={error} onRetry={onRetry} />
+  const located = countries.reduce((sum, row) => sum + row.sessions, 0)
+  const unlocated = data?.unresolved?.sessions ?? 0
+  const sessions = located + unlocated
+  const clients = data?.clients ?? []
+  const totals = data?.client_totals
+  const allPrivate = clients.length > 0 && clients.every((row) => isPrivateAddress(row.client_ip))
+  const networks = groupNetworks(clients)
+  const clientEvents = totals?.events_with_ip ?? clients.reduce((sum, row) => sum + row.events, 0)
+  const measureValue = (row: { events: number; sessions: number; errors: number; lcp: number | null }) => (measure === 'lcp' ? row.lcp ?? 0 : row[measure])
+  const measureTotal = measure === 'lcp' ? Math.max(1, ...networks.map((row) => row.lcp ?? 0)) : Math.max(1, networks.reduce((sum, row) => sum + measureValue(row), 0))
   return (
-    <div className="space-y-4">
-      <section aria-labelledby="rum-geo-map">
-        <RumSectionHeader id="rum-geo-map" title="Experience by country" description="Visitor country from the CDN header or the controller's GeoIP database. Select a country to filter every RUM page."
-          action={(
-            <Select value={metric} onValueChange={(value) => setMetric(value as GeoMetric)}>
-              <SelectTrigger className="h-7 w-[170px] text-xs" aria-label="Map metric"><SelectValue /></SelectTrigger>
-              <SelectContent>{METRICS.map((item) => <SelectItem key={item.value} value={item.value}>Colour by {item.label.toLowerCase()}</SelectItem>)}</SelectContent>
-            </Select>
-          )} />
-        <Card className="overflow-hidden">
-          {!countries.length && !loading ? (
-            <RumEmptyState icon={Globe2} title="No resolved countries in this window" description={data && !data.geoip_available ? 'The GeoIP database is not installed on the controller and no CDN country header was received. Run scripts/fetch-geoip.py, or forward CF-IPCountry / X-Country-Code from your edge.' : 'Every session in this window came from a private or reserved address (lab traffic), which has no country.'} />
-          ) : mapReady ? (
-            <ReactECharts theme={chartTheme()} option={option} style={{ height: 420 }} notMerge lazyUpdate />
+    <div className="flex flex-col gap-3">
+      <section className="flex flex-wrap items-start gap-3">
+        <div className={cn(PANEL, 'flex min-w-0 flex-[1_1_22rem] flex-col gap-3 p-[18px]')}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className={H2}>Countries</h2>
+            <Pill tone={located > 0 ? 'good' : 'neutral'}>{fmtCount(located)} of {plural(sessions, 'session')} located</Pill>
+          </div>
+          <ShareBar label={located > 0 ? `${located} sessions located, ${unlocated} without a country` : `All ${sessions} sessions have no country`} segments={[{ value: located, className: 'bg-primary' }, { value: unlocated, className: 'bg-muted2' }]} />
+          {!countries.length ? (
+            <>
+              <div className="text-sm text-text2">
+                {loading ? 'Loading geography…'
+                  : data && !data.geoip_available ? 'The GeoIP database is not installed on this appliance and no CDN country header was received, so no session has a country.'
+                  : allPrivate ? 'Every session in this window came from a private or reserved address. GeoIP is active, but internal addresses have no country, so the world map would be empty.'
+                  : 'No session in this window resolved to a country.'}
+              </div>
+              <div className="flex flex-col gap-2">
+                <span className={EYEBROW}>How to get location</span>
+                {data && !data.geoip_available && (
+                  <div className={cn(DASHED, 'px-3 py-2.5')}>
+                    <div className="font-semibold text-text">Install the GeoIP database</div>
+                    <div className={SUB}>Run <span className={MONO}>scripts/fetch-geoip.py</span> on the appliance; public client addresses then resolve to a country.</div>
+                  </div>
+                )}
+                <div className={cn(DASHED, 'px-3 py-2.5')}>
+                  <div className="font-semibold text-text">Forward the country from your proxy or CDN</div>
+                  <div className={SUB}>If users reach the application through an edge that knows their country, send it as <span className={MONO}>CF-IPCountry</span> or <span className={MONO}>X-Country-Code</span> on the requests to the RUM collector.</div>
+                </div>
+                {allPrivate && <div className={SUB}>Until then, the client networks on this page show where traffic comes from inside your network.</div>}
+              </div>
+            </>
           ) : (
-            <div className="flex h-[420px] items-center justify-center text-xs text-muted">{loading ? 'Loading geography…' : 'Map data unavailable'}</div>
+            <>
+              <div className="flex justify-end">
+                <Select value={metric} onValueChange={(value) => setMetric(value as GeoMetric)}>
+                  <SelectTrigger className={cn(BTN, 'h-auto w-auto py-0')} aria-label="Map metric"><span>Colour by: <b className="font-semibold text-text">{spec.label}</b></span></SelectTrigger>
+                  <SelectContent>{METRICS.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              {mapReady ? <ReactECharts theme={chartTheme()} option={option} style={{ height: 320 }} notMerge lazyUpdate /> : <div className="flex h-[320px] items-center justify-center text-xs text-muted">Loading the map…</div>}
+              <div className="overflow-x-auto">
+                <table className={TABLE}>
+                  <thead><tr><Col>Country</Col><Col right>Sessions</Col><Col right>Errored</Col><Col right>LCP p75</Col><Col right>INP p75</Col></tr></thead>
+                  <tbody className={TBODY}>
+                    {countries.map((row) => (
+                      <tr key={row.country} tabIndex={0} className={ROW_INTERACTIVE} aria-label={`Filter by ${countryLabel(row.country)}`} onClick={() => onFilter('country', row.country)} onKeyDown={(event) => onRowKey(event, () => onFilter('country', row.country))}>
+                        <th scope="row" className={TD}><span className="mr-1.5" aria-hidden>{countryFlag(row.country)}</span>{countryLabel(row.country)}</th>
+                        <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.sessions)}</td>
+                        <td className={cn(TD, MONO, 'text-right', (row.error_session_rate ?? 0) > 0 && 'text-danger-fg')}>{fmtPct(row.error_session_rate)}</td>
+                        <td className={cn(TD, 'text-right')}><VitalPill name="lcp" value={row.lcp_p75} samples={row.lcp_samples} /></td>
+                        <td className={cn(TD, 'text-right')}><VitalPill name="inp" value={row.inp_p75} samples={row.inp_samples} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
-        </Card>
-        {data?.unresolved && data.unresolved.sessions > 0 && (
-          <p className="mt-1.5 text-xs text-muted">{fmtCount(data.unresolved.sessions)} session{data.unresolved.sessions === 1 ? '' : 's'} from private or reserved addresses have no country and are not on the map.</p>
-        )}
-      </section>
+        </div>
 
-      <RumTableCard title="Countries" description="Ranked by sessions. Vitals are p75 of one sample per page view.">
-        <Table>
-          <THead className={EXPLORER_HEAD}><Tr><Th>Country</Th><Th className="text-right">Sessions</Th><Th className="text-right">Views</Th><Th className="text-right">Errored sessions</Th><Th className="text-right">LCP p75</Th><Th className="text-right">INP p75</Th><Th className="text-right">CLS p75</Th><Th className="text-right">Poor LCP</Th></Tr></THead>
-          <TBody className={EXPLORER_ROWS}>
-            {countries.map((row) => {
-              const open = () => onFilter('country', row.country)
-              return (
-                <Tr key={row.country} className={INTERACTIVE_ROW} tabIndex={0} onClick={open} onKeyDown={(event) => onRowKey(event, open)} title={`Filter by ${countryLabel(row.country)}`}>
-                  <Td><span className="mr-1.5">{countryFlag(row.country)}</span><span className="text-xs text-text">{countryLabel(row.country)}</span><span className="ml-1.5 font-mono text-2xs text-muted">{row.country}</span></Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(row.sessions)}</Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(row.views)}</Td>
-                  <Td className="text-right"><span className={cn('font-mono text-xs tabular-nums', (row.error_session_rate ?? 0) >= 0.05 ? 'text-danger' : '')}>{fmtPct(row.error_session_rate)}</span></Td>
-                  <Td><RumMetricCell name="lcp" value={row.lcp_p75} samples={row.lcp_samples} /></Td>
-                  <Td><RumMetricCell name="inp" value={row.inp_p75} samples={row.inp_samples} /></Td>
-                  <Td><RumMetricCell name="cls" value={row.cls_p75} samples={row.cls_samples} /></Td>
-                  <Td className="text-right"><span className={cn('font-mono text-xs tabular-nums', (row.lcp_poor_pct ?? 0) >= 25 ? 'text-danger' : (row.lcp_poor_pct ?? 0) > 0 ? 'text-warning' : 'text-success')}>{row.lcp_poor_pct == null ? '—' : `${row.lcp_poor_pct.toFixed(0)}%`}</span></Td>
-                </Tr>
-              )
-            })}
-            {!countries.length && <Tr><Td colSpan={8} className="py-8 text-center text-xs text-muted">{loading ? 'Loading…' : 'No countries in this window.'}</Td></Tr>}
-          </TBody>
-        </Table>
-      </RumTableCard>
+        <div className="flex min-w-0 flex-[1.6_1_34rem] flex-col gap-3">
+          <div className={cn(PANEL, 'min-w-0 overflow-x-auto')}>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+              <div>
+                <h2 className={H2}>Client networks</h2>
+                <div className={SUB}>{allPrivate ? 'Private addresses' : 'Client addresses'} grouped by /24 · share of {fmtCount(clientEvents)} events{totals && totals.distinct_ips > clients.length ? ` · from the ${fmtCount(clients.length)} busiest of ${fmtCount(totals.distinct_ips)} addresses` : ''}</div>
+              </div>
+              <ToggleGroup label="Measure" value={measure} onChange={setMeasure} options={[{ value: 'events', label: 'Events' }, { value: 'sessions', label: 'Sessions' }, { value: 'lcp', label: 'LCP' }, { value: 'errors', label: 'Errors' }]} />
+            </div>
+            <table className={TABLE}>
+              <thead><tr><Col>Network</Col><Col right>Clients</Col><Col right>{measure === 'lcp' ? 'Worst client LCP p75' : MEASURE_LABEL[measure]}</Col><Col style={{ width: '30%' }}>{measure === 'lcp' ? 'Against the slowest' : 'Share'}</Col></tr></thead>
+              <tbody className={TBODY}>
+                {!networks.length && <tr><td colSpan={4} className="px-4 py-8 text-center text-xs text-muted">{loading ? 'Loading…' : 'No client addresses in this window.'}</td></tr>}
+                {networks.map((row) => {
+                  const value = measureValue(row)
+                  const share = (value / measureTotal) * 100
+                  return (
+                    <tr key={row.network}>
+                      <th scope="row" className={TD}><span className={MONO}>{row.network}</span></th>
+                      <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.clients)}</td>
+                      <td className={cn(TD, 'text-right')}>{measure === 'lcp' ? <VitalPill name="lcp" value={row.lcp} samples={row.lcpSamples} /> : <span className={MONO}>{fmtCount(value)}</span>}</td>
+                      <td className={TD}><div className="flex items-center gap-2"><MiniBar width={share} className="flex-1" /><span className={cn(MONO, 'w-14 text-right')}>{measure === 'lcp' ? '' : pct(share, 1)}</span></div></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className={cn(PANEL, 'min-w-0 overflow-x-auto')}>
+            <div className="px-4 py-3.5">
+              <h2 className={H2}>Clients</h2>
+              <div className={SUB}>Select a client to filter every RUM tab</div>
+            </div>
+            <table className={TABLE}>
+              <thead><tr><Col>Address</Col><Col>Network</Col><Col right>Events</Col><Col right>Sessions</Col><Col right>LCP p75</Col><Col style={{ width: '24%' }}>Share</Col></tr></thead>
+              <tbody className={TBODY}>
+                {!clients.length && <tr><td colSpan={6} className="px-4 py-8 text-center text-xs text-muted">{loading ? 'Loading…' : 'No client addresses in this window.'}</td></tr>}
+                {clients.slice(0, 50).map((row) => {
+                  const share = clientEvents > 0 ? (row.events / clientEvents) * 100 : 0
+                  return (
+                    <tr key={row.client_ip} tabIndex={0} className={ROW_INTERACTIVE} aria-label={`Filter every RUM tab by client ${row.client_ip}`} onClick={() => onFilter('client_ip', row.client_ip)} onKeyDown={(event) => onRowKey(event, () => onFilter('client_ip', row.client_ip))}>
+                      <th scope="row" className={TD}><span className={MONO}>{row.client_ip}</span></th>
+                      <td className={cn(TD, MONO, 'text-text2')}>{networkOf(row.client_ip)}</td>
+                      <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.events)}</td>
+                      <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.sessions)}</td>
+                      <td className={cn(TD, 'text-right')}><VitalPill name="lcp" value={row.lcp_p75} samples={row.lcp_samples} /></td>
+                      <td className={TD}><div className="flex items-center gap-2"><MiniBar width={share} className="flex-1" /><span className={cn(MONO, 'w-14 text-right')}>{pct(share, 1)}</span></div></td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            {clients.length > 50 && <div className={cn(SUB, 'px-4 py-2.5')}>Showing the 50 busiest of {plural(clients.length, 'address', 'addresses')}.</div>}
+          </div>
+        </div>
+      </section>
+      <RumCoverageNotice coverage={data?.coverage} />
     </div>
   )
+}
+
+const MEASURE_LABEL: Record<Exclude<NetworkMeasure, 'lcp'>, string> = { events: 'Events', sessions: 'Sessions', errors: 'Errors' }
+
+function groupNetworks(clients: RumGeoClient[]) {
+  const groups = new Map<string, { network: string; clients: number; events: number; sessions: number; errors: number; lcp: number | null; lcpSamples: number }>()
+  for (const row of clients) {
+    const network = networkOf(row.client_ip)
+    const group = groups.get(network) ?? { network, clients: 0, events: 0, sessions: 0, errors: 0, lcp: null, lcpSamples: 0 }
+    group.clients += 1
+    group.events += row.events
+    group.sessions += row.sessions
+    group.errors += row.errors
+    if (row.lcp_p75 != null && (group.lcp == null || row.lcp_p75 > group.lcp)) { group.lcp = row.lcp_p75; group.lcpSamples = row.lcp_samples }
+    groups.set(network, group)
+  }
+  return [...groups.values()].sort((a, b) => b.events - a.events)
 }

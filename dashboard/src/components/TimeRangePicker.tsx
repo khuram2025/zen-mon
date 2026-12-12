@@ -244,11 +244,13 @@ interface PickerProps {
   calendarPresets?: boolean
   activeKey?: TimeRangeKey
   onCalendar?: (key: CalendarRangeKey) => void
+  /** `buttons`: separate 44px buttons (Service checks boards) instead of the compact segmented control. */
+  variant?: 'compact' | 'buttons'
 }
 
 export function TimeRangePicker({
   rangeIdx, isCustom, customFrom, customTo, onPreset, onCustom,
-  presetLabels, calendarPresets, activeKey, onCalendar,
+  presetLabels, calendarPresets, activeKey, onCalendar, variant = 'compact',
 }: PickerProps) {
   const [open, setOpen] = useState(false)
   const uid = useId()
@@ -289,8 +291,12 @@ export function TimeRangePicker({
     setOpen(false)
   }
 
-  const btn = (active: boolean) =>
-    `whitespace-nowrap rounded px-2 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+  const buttons = variant === 'buttons'
+  const btn = (active: boolean) => buttons
+    ? `inline-flex min-h-[44px] items-center whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
+      active ? 'border-primary bg-primary text-on-primary' : 'border-border-strong bg-surface text-text2 hover:bg-surface2 hover:text-text'
+    }`
+    : `whitespace-nowrap rounded px-2 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 ${
       active ? 'bg-primary text-on-primary' : 'text-text2 hover:text-text'
     }`
   const errId = `${uid}-err`
@@ -299,11 +305,11 @@ export function TimeRangePicker({
   return (
     <div className="relative">
       <div
-        className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-surface2/40 p-0.5"
+        className={buttons ? 'inline-flex flex-wrap items-center gap-0.5' : 'inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-surface2/40 p-0.5'}
         role="group"
         aria-label="Time range"
       >
-        <Clock className="ml-1 mr-0.5 h-3 w-3 text-muted" aria-hidden />
+        {!buttons && <Clock className="ml-1 mr-0.5 h-3 w-3 text-muted" aria-hidden />}
         {TIME_RANGE_OPTIONS.map((r, i) => {
           const active = !isCustom && rangeIdx === i
           return (

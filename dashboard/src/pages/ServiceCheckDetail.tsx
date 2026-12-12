@@ -140,16 +140,24 @@ import type {
 } from '@/components/services/detail/types'
 import type { ServiceCheck } from '@/types'
 import { chartFont } from '@/lib/chartTheme'
+import { H2, Key, LABEL, MONO, Pill, SUB, SvcCard, TABLE, TD, TH, DayLegend } from '@/components/services/design'
+import { shortFailureCause } from '@/components/services/failureReason'
+import {
+  BoardHeader, DefinitionRows, FLAP_MIN_INCIDENTS, FlappingBanner, RecentIncidentsCard, SummaryStrip, flappingStory, statusPillFor,
+} from '@/components/services/detail/Board'
+import {
+  AvailabilityByWindow, ReadingTheMonth, SloBudgetCard, monthNotes, useMonthHistory, windowInsights,
+} from '@/components/services/detail/UptimeBoard'
 
 const UP_COLOR = 'rgb(var(--success))'
 const DOWN_COLOR = 'rgb(var(--danger))'
 const WARN_COLOR = 'rgb(var(--warning))'
 
 const TABS = [
-  { key: 'overview', label: 'Overview', Icon: LineChart },
-  { key: 'uptime', label: 'Uptime', Icon: CalendarDays },
-  { key: 'incidents', label: 'Incidents & alerts', Icon: AlertTriangle },
-  { key: 'config', label: 'Configuration', Icon: SlidersHorizontal },
+  { key: 'overview', label: 'Overview' },
+  { key: 'uptime', label: 'Uptime and SLO' },
+  { key: 'incidents', label: 'Incidents and alerts' },
+  { key: 'config', label: 'Configuration' },
 ] as const
 
 type TabKey = (typeof TABS)[number]['key']
@@ -257,6 +265,7 @@ export function ServiceCheckDetailPage() {
   const [maintOpen, setMaintOpen] = useState(false)
   const [eventsOpen, setEventsOpen] = useState(false)
   const [ackConfirmOpen, setAckConfirmOpen] = useState(false)
+  const [certSource, setCertSource] = useState<Record<string, unknown> | null>(null)
   const [hsConfig, setHsConfig] = useState<HealthScoreConfig>(() => loadHealthScoreConfig())
   const [manualProbe, setManualProbe] = useState<{ result: ProbeEvidenceResult; observedAt: string } | null>(null)
   const [incidentLimit, setIncidentLimit] = useState(100)
@@ -514,6 +523,35 @@ export function ServiceCheckDetailPage() {
     [wideHistory, check, nowHalfMinute],
   )
 
+  const sla1hQ = useQuery<SlaStats>({
+    queryKey: ['service-sla-fixed', id, 1, 'confirmed'],
+    queryFn: async () => (await api.get(`/service-checks/${id}/sla?basis=confirmed&hours=1`)).data,
+    enabled: !!id && !!check && tab === 'uptime',
+    refetchInterval: 60_000,
+  })
+  // 30 days of incidents for the overview, the flapping banner and the month notes, independent of the range.
+  const fiveMinute = Math.floor(nowTick / 300_000)
+  const incidents30To = useMemo(() => new Date((fiveMinute + 1) * 300_000).toISOString(), [fiveMinute])
+  const incidents30Q = useServerIncidents(id, wideFrom, incidents30To, 100, nowHalfMinute, !!id && !!check)
+  const outages30: Outage[] = useMemo(() => {
+    if (incidents30Q.data?.supported) return incidents30Q.data.outages
+    if (!check) return []
+    const wideFromTs = Date.parse(wideFrom)
+    return buildOutages(seedHistoryWithPrior(wideHistory, null, wideFromTs), wideFromTs, nowHalfMinute, check.created_at, nowHalfMinute)
+  }, [incidents30Q.data, wideHistory, wideFrom, check?.created_at, nowHalfMinute]) // eslint-disable-line react-hooks/exhaustive-deps
+  const recent30 = useMemo(() => [...outages30].sort((a, b) => b.start - a.start), [outages30])
+  const sitesQ = useQuery<{ sites: Array<{ poller_id: string; name: string; sensor_name: string | null }> }>({
+    queryKey: ['monitoring-sites', 'service_check', id],
+    queryFn: async () => (await api.get(`/monitoring-sites/service_check/${id}`)).data,
+    enabled: !!id && !!check,
+    refetchInterval: 15_000,
+  })
+  const monthHistoryQ = useMonthHistory(id)
+  const probeSlots = useMemo(
+    () => (check ? buildAvailabilityBuckets(points, seededHistory, check, fromTs, toTs) : []),
+    [points, seededHistory, check, fromTs, toTs],
+  )
+
   if (isLoading) return <DetailSkeleton />
 
   if (isError || !check) {
@@ -619,218 +657,309 @@ export function ServiceCheckDetailPage() {
     }
   }
 
+  // The board calls the 1M preset "Last 30 days".
+  const rangeLabel = !isCustom && range.label === 'Last 1M' ? 'Last 30 days' : range.label
+  const ongoing = (serverIncidents ? outages.find((o) => o.end == null && !o.clippedStart) : null) ?? wideOngoing ?? outages.find((o) => o.end == null) ?? null
+  const upSince = sla24Q.data?.uptime_streak_started_at ? Date.parse(sla24Q.data.uptime_streak_started_at) : null
+  const pill = statusPillFor(check, { probeStale, upSince: Number.isFinite(upSince) ? upSince : null, downSince: ongoing?.start ?? null, nowMs: nowTick, clipped: ongoing?.clippedStart })
+  const target30 = sla30dQ.data?.target_pct ?? policyTarget.pct
+  const stripDays = days.map((d) => {
+    const when = regionalDate(d.date, 'date', undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+    const inRange = d.end > fromTs && d.start < toTs
+    return {
+      key: d.key,
+      pct: colourPct(d.uptimePct, d.downtimeSec),
+      dim: dimDays && !inRange,
+      title: d.uptimePct == null
+        ? `${when} — not monitored`
+        : `${when} — ${formatAvailability(d.uptimePct, d.downtimeSec, 3)} available${d.downtimeSec > 0 ? ` · ${formatDur(d.downtimeSec)} down` : ''}`,
+    }
+  })
+  const inRangeCount = stripDays.filter((d) => !d.dim).length
+  if (inRangeCount === 0 || inRangeCount === stripDays.length) stripDays.forEach((d) => { d.dim = false })
+  const firstMonitored = days.find((d) => d.uptimePct != null)
+  const worstDay = days.filter((d) => d.uptimePct != null).reduce<DayUptime | null>((w, d) => (!w || (d.uptimePct as number) < (w.uptimePct as number) ? d : w), null)
+  const stripAria = `Daily availability for the last 30 days.${firstMonitored && firstMonitored !== days[0] ? ` Monitoring began ${regionalDate(firstMonitored.date, 'date', undefined, { month: 'short', day: 'numeric' })}.` : ''}${worstDay && (worstDay.uptimePct as number) < 100 ? ` Worst day ${regionalDate(worstDay.date, 'date', undefined, { month: 'short', day: 'numeric' })}.` : ''}`
+  const spanLabel = days.length
+    ? `${regionalDate(days[0].date, 'date', undefined, { month: 'short', day: 'numeric' })} to ${regionalDate(days[days.length - 1].date, 'date', undefined, { month: 'short', day: 'numeric' })}`
+    : 'last 30 days'
+  const incidents7d = sla7dQ.data?.incident_count ?? 0
+  const incidents30d = sla30dQ.data?.incident_count ?? outages30.length
+  const flapping = !!sla7dQ.data && incidents7d >= FLAP_MIN_INCIDENTS
+  const story = flapping ? flappingStory(incidents7d, recent30, nowTick, check.enabled ? check.status : 'unknown', sla30dQ.data?.error_budget_used_pct) : null
+  const sites = sitesQ.data?.sites || []
+  const latestSource = latestPoint?.source
+  const siteName = latestSource == null
+    ? null
+    : latestSource === 'central'
+      ? 'Controller (default site)'
+      : (() => { const s = sites.find((x) => x.poller_id === latestSource); return s ? `${s.name}${s.sensor_name ? ` (${s.sensor_name})` : ''}` : 'a remote sensor' })()
+  const relatedText = (() => {
+    if (!related) return relatedError ? 'Could not load linked checks' : 'Loading…'
+    const bits: string[] = []
+    if (related.parent) bits.push(`depends on ${related.parent.name}`)
+    if (related.children.length) bits.push(`${related.children.length} depend${related.children.length === 1 ? 's' : ''} on this`)
+    const same = new Set([...related.same_host, ...related.same_device].map((c) => c.id))
+    same.delete(check.id)
+    if (same.size) bits.push(`${same.size} on the same host`)
+    return bits.length ? bits.join(' · ') : 'No linked checks'
+  })()
+  const openIncidents30d = () => {
+    const p = new URLSearchParams(searchParams)
+    p.set('tab', 'incidents')
+    p.set('range', '1M')
+    p.delete('from')
+    p.delete('to')
+    setSearchParams(p, { replace: true })
+  }
+  const selectStripDay = (key: string) => {
+    const d = days.find((x) => x.key === key)
+    if (d) setCustom(new Date(d.start).toISOString(), new Date(Math.min(d.end, serverNow())).toISOString())
+  }
+  const failedProbes = sla && sla.probe_error_rate_pct != null && sla.sample_count > 0
+    ? Math.round((sla.probe_error_rate_pct / 100) * sla.sample_count)
+    : null
+  const maxMs = sla ? (noLatency ? null : sla.max_response_ms) : null
+  const windowRows = [
+    { key: '1h', label: 'Last 1h', sla: sla1hQ.data, selected: !isCustom && rangeIdx === 0 },
+    { key: '24h', label: 'Last 24h', sla: sla24Q.data, selected: !isCustom && rangeIdx === 1 },
+    { key: '7d', label: 'Last 7 days', sla: sla7dQ.data, selected: !isCustom && rangeIdx === 2 },
+    { key: '30d', label: 'Last 30 days', sla: sla30dQ.data, selected: !isCustom && rangeIdx === 3 },
+    ...(isCustom ? [{ key: 'custom', label: rangeLabel, sla, selected: true }] : []),
+  ]
+  const notes = monthNotes(days, outages30, monthHistoryQ.data?.data || [], nowHalfMinute)
+  const certPrefill = () => {
+    let host = check.target_host || ''
+    try { if (check.target_url) host = new URL(check.target_url).hostname } catch { /* keep host */ }
+    setCertSource({ id: '', name: `${check.name} certificate`, check_type: 'tls', target_host: host, target_port: 443, group_id: check.group_id, tags: check.tags, enabled: true, check_interval: 3600, timeout: 10 })
+  }
+
   return (
-    <div className="space-y-4 pb-10">
+    <div className="mx-auto flex max-w-[1440px] flex-col gap-4 pb-10 text-sm">
       <ClockSkewBanner />
-      {slaQ.isError && (
-        <div role="alert" className="rounded-lg border border-danger/30 bg-danger/5 p-4 text-sm">Availability report could not be loaded. <button className="font-medium text-primary underline" onClick={() => slaQ.refetch()}>Retry</button></div>
-      )}
-      {probeStale && check.enabled && (
-        <div role="status" className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning/5 p-4 text-sm">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
-          <div>
-            <strong>Monitoring results are overdue</strong>
-            <p className="mt-1 text-muted">
-              Last result {relativeTime(check.last_check_at!)} ({exactTime(check.last_check_at)}), judged on the appliance clock.
-              {' '}Check the assigned sensor and its connection. Missing results are shown as no data and do not count as uptime or downtime.
-              {skewed && ' The browser clock difference noted above is already corrected for and is not the cause.'}
-            </p>
+      <header className="flex flex-col gap-3">
+        <BoardHeader
+          check={check}
+          pill={pill}
+          secsToNext={probeStale ? null : secsToNext}
+          extraPills={(
+            <>
+              {check.enabled && secsToNext != null && check.status !== 'down' && (check.verification_attempt ?? 0) > 0 && (
+                <Pill tone="w">Verifying failure · attempt {check.verification_attempt}/{check.retry_count ?? 1}</Pill>
+              )}
+              {(check.in_maintenance || activeWindows.length > 0) && <Pill tone="i">Maintenance</Pill>}
+              {activeAlertCount > 0 && <Pill tone="r">{activeAlertCount} active alert{activeAlertCount === 1 ? '' : 's'}</Pill>}
+            </>
+          )}
+          rangePicker={(
+            <TimeRangePicker
+              variant="buttons"
+              presetLabels={{ '1M': '30d' }}
+              rangeIdx={rangeIdx}
+              isCustom={isCustom}
+              customFrom={range.fromISO}
+              customTo={range.toISO}
+              onPreset={setPreset}
+              onCustom={setCustom}
+            />
+          )}
+          onRunProbe={() => runNow.mutate()}
+          runPending={runNow.isPending}
+          onPause={() => togglePause.mutate()}
+          pausePending={togglePause.isPending}
+          onEdit={() => setEditOpen(true)}
+          inMaintenance={!!check.in_maintenance || activeWindows.length > 0}
+          onMaintenance={() => setMaintOpen(true)}
+          onAck={() => setAckConfirmOpen(true)}
+          activeAlertCount={activeAlertCount}
+          onDuplicate={() => setDupOpen(true)}
+          onReport={downloadReport}
+          onLogs={() => navigate(`/services/${id}/incidents?filter=all`)}
+          onExport={exportConfig}
+          onDelete={() => setDeleteOpen(true)}
+        />
+
+        {slaQ.isError && (
+          <div role="alert" className="rounded-[10px] border border-danger/30 bg-danger/5 p-4 text-sm">Availability report could not be loaded. <button className="font-medium text-primary underline" onClick={() => slaQ.refetch()}>Retry</button></div>
+        )}
+        {probeStale && check.enabled && (
+          <div role="status" className="flex items-start gap-3 rounded-[10px] border border-warning/30 bg-warning/5 p-4 text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div>
+              <strong>Monitoring results are overdue</strong>
+              <p className="mt-1 text-muted">
+                Last result {relativeTime(check.last_check_at!)} ({exactTime(check.last_check_at)}), judged on the appliance clock.
+                {' '}Check the assigned sensor and its connection. Missing results are shown as no data and do not count as uptime or downtime.
+                {skewed && ' The browser clock difference noted above is already corrected for and is not the cause.'}
+              </p>
+            </div>
           </div>
-        </div>
-      )}
-      <ServiceHeader
-        check={check}
-        secsToNext={probeStale ? null : secsToNext}
-        rangePicker={(
-          <TimeRangePicker
-            rangeIdx={rangeIdx}
-            isCustom={isCustom}
-            customFrom={range.fromISO}
-            customTo={range.toISO}
-            onPreset={setPreset}
-            onCustom={setCustom}
+        )}
+        {(check.in_maintenance || activeWindows.length > 0) && (
+          <MaintenanceBanner
+            windows={activeWindows}
+            supported={maintenance.supported}
+            slaExcludesMaintenance={slaExcludesMaintenance}
+            nowMs={nowTick}
+            onEnd={(w) => endMaintenance.mutate({ window: w, legacyAllowed: true })}
+            ending={endMaintenance.isPending}
           />
         )}
-        onEdit={() => setEditOpen(true)}
-        onDuplicate={() => setDupOpen(true)}
-        onDelete={() => setDeleteOpen(true)}
-        onRunProbe={() => runNow.mutate()}
-        runPending={runNow.isPending}
-        onPause={() => togglePause.mutate()}
-        pausePending={togglePause.isPending}
-        inMaintenance={!!check.in_maintenance || activeWindows.length > 0}
-        onMaintenance={() => setMaintOpen(true)}
-        onAck={() => setAckConfirmOpen(true)}
-        activeAlertCount={activeAlertCount}
-        onLogs={() => navigate(`/services/${id}/incidents?filter=all`)}
-        onExport={exportConfig}
-        onReport={downloadReport}
-      />
+        {!check.enabled && !check.in_maintenance && (
+          <StatusBanner
+            tone="warning"
+            icon={Pause}
+            title="Checks paused"
+            body="The poller will not schedule this check until it is resumed."
+            actionLabel={togglePause.isPending ? 'Resuming…' : 'Resume'}
+            onAction={() => togglePause.mutate()}
+            actionDisabled={togglePause.isPending}
+          />
+        )}
+        {check.last_error && (check.status === 'down' || check.status === 'warning') && !check.in_maintenance && (
+          <StatusBanner
+            tone={check.status === 'down' ? 'danger' : 'warning'}
+            icon={check.status === 'down' ? XCircle : AlertTriangle}
+            title={check.status === 'down' ? 'Service is down' : 'Service is degraded'}
+            body={explainServiceFailure(check.last_error, { timeoutSeconds: check.timeout })}
+            meta={check.last_check_at ? `Last probe ${relativeTime(check.last_check_at)} · ${exactTime(check.last_check_at)}` : undefined}
+            mono
+          />
+        )}
+        {metricsStale && (
+          <StatusBanner
+            tone="warning"
+            icon={AlertCircle}
+            title="Probing, but no samples are being stored"
+            body={`The last probe ran ${relativeTime(check.last_check_at!)} yet no metrics were recorded for this window. Charts and SLA will stay empty until the metrics pipeline is restored.`}
+          />
+        )}
 
-      {(check.in_maintenance || activeWindows.length > 0) && (
-        <MaintenanceBanner
-          windows={activeWindows}
-          supported={maintenance.supported}
-          slaExcludesMaintenance={slaExcludesMaintenance}
-          nowMs={nowTick}
-          onEnd={(w) => endMaintenance.mutate({ window: w, legacyAllowed: true })}
-          ending={endMaintenance.isPending}
+        <SummaryStrip
+          sla24={sla24Q.data}
+          sla7d={sla7dQ.data}
+          sla30d={sla30dQ.data}
+          loading={sla24Q.isLoading || sla7dQ.isLoading || sla30dQ.isLoading}
+          target={policyTarget}
+          days={stripDays}
+          spanLabel={spanLabel}
+          onSelectDay={selectStripDay}
+          ariaLabel={stripAria}
         />
-      )}
-      {!check.enabled && !check.in_maintenance && (
-        <StatusBanner
-          tone="warning"
-          icon={Pause}
-          title="Checks paused"
-          body="The poller will not schedule this check until it is resumed."
-          actionLabel={togglePause.isPending ? 'Resuming…' : 'Resume'}
-          onAction={() => togglePause.mutate()}
-          actionDisabled={togglePause.isPending}
-        />
-      )}
-      {check.last_error && (check.status === 'down' || check.status === 'warning') && !check.in_maintenance && (
-        <StatusBanner
-          tone={check.status === 'down' ? 'danger' : 'warning'}
-          icon={check.status === 'down' ? XCircle : AlertTriangle}
-          title={check.status === 'down' ? 'Service is down' : 'Service is degraded'}
-          body={explainServiceFailure(check.last_error, { timeoutSeconds: check.timeout })}
-          meta={check.last_check_at ? `Last probe ${relativeTime(check.last_check_at)} · ${exactTime(check.last_check_at)}` : undefined}
-          mono
-        />
-      )}
-      {metricsStale && (
-        <StatusBanner
-          tone="warning"
-          icon={AlertCircle}
-          title="Probing, but no samples are being stored"
-          body={`The last probe ran ${relativeTime(check.last_check_at!)} yet no metrics were recorded for this window. Charts and SLA will stay empty until the metrics pipeline is restored.`}
-        />
-      )}
 
-      <HeroStrip
-        check={check}
-        sla24={sla24Q.data}
-        slaRange={sla}
-        rangeLabel={range.label}
-        sla7d={sla7dQ.data}
-        sla30d={sla30dQ.data}
-        loading={sla24Q.isLoading && sla7dQ.isLoading}
-        ongoingOutage={(serverIncidents ? outages.find((o) => o.end == null && !o.clippedStart) : null) ?? wideOngoing ?? outages.find((o) => o.end == null) ?? null}
-        nowTick={nowTick}
-        probeStale={probeStale}
-      />
-
-      <p className="text-xs text-muted">
-        Confirmed availability for the selected window ({range.label}) and fixed 7- and 30-day context. Only confirmed incidents
-        count as downtime; results remain valid for up to two check intervals and longer gaps are no data. Calendar days use {timezoneLabel(nowTick)}.
-      </p>
-      <ThirtyDayStrip
-        days={days}
-        fromTs={fromTs}
-        toTs={toTs}
-        dim={dimDays}
-        onSelectDay={(d) => setCustom(new Date(d.start).toISOString(), new Date(Math.min(d.end, serverNow())).toISOString())}
-      />
-
-      <DetailTabs
-        label="Service detail sections"
-        active={tab}
-        onChange={setTab}
-        tabs={TABS.map((t) => ({ ...t, count: t.key === 'incidents' ? outageTotal + activeAlertCount : 0 }))}
-      />
+        <DetailTabs
+          label="Check sections"
+          active={tab}
+          onChange={setTab}
+          tabs={TABS.map((t) => ({ ...t, count: t.key === 'incidents' ? incidents30d : 0 }))}
+        />
+      </header>
 
       {tab === 'overview' && (
         <DetailTabPanel tab="overview">
-          <div className="space-y-4">
-            <MonitoringSites targetType="service_check" targetId={check.id} />
-            <AvailabilityTimeline
-              points={points}
-              statusHistory={seededHistory}
-              sla={sla}
-              check={check}
-              rangeLabel={range.label}
-              fromTs={fromTs}
-              toTs={toTs}
-            />
-
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)]">
-              <PerformanceChart
-                response={metricsQ.data}
-                points={points}
-                statusHistory={seededHistory}
-                maintenance={maintenance.rangeWindows}
-                intervalSec={check.check_interval || 60}
-                createdAt={check.created_at}
-                rangeLabel={range.label}
-                rangeHours={range.hours}
-                fromTs={fromTs}
-                toTs={toTs}
-                nowMs={nowHalfMinute}
-                loading={metricsQ.isLoading}
-                error={metricsQ.isError}
-                onRetry={() => metricsQ.refetch()}
-                onZoom={zoomTo}
-                stats={[
-                  { label: 'Avg', value: formatMs(avgMs, NO_DATA), title: 'Mean of successful probes in the window' },
-                  { label: 'P95', value: formatMs(p95Ms, NO_DATA), title: 'P95 of all successful probes in the window (appliance)' },
-                  { label: 'Probe failures', value: pct(sla?.probe_error_rate_pct, 2, NO_DATA), title: 'Failed probes ÷ all probes, including unconfirmed failures' },
-                  { label: 'Incidents', value: String(incidentCount) },
-                ]}
-              />
-              <div className="space-y-4">
-                <LatestProbeCard check={check} latest={latestPoint} mode={latestMode} recent={recentProbes} manualProbe={manualProbe} />
-                <HealthScoreCard
-                  score={healthScore.score}
-                  tint={healthScore.tint}
-                  label={healthScore.label}
-                  factors={healthScore.factors}
-                  coverage={healthScore.coverage}
-                  onViewDetails={() => setHsOpen(true)}
+          <div className="flex flex-col gap-4">
+            {story && (
+              <FlappingBanner title={story.title} body={story.body} incidents30d={incidents30d} onView={openIncidents30d} alertRulesHref="/alert-rules" />
+            )}
+            <section className="flex flex-wrap items-stretch gap-3">
+              <div className="flex min-w-0 flex-[2.2_1_37rem]">
+                <PerformanceChart
+                  response={metricsQ.data}
+                  points={points}
+                  statusHistory={seededHistory}
+                  maintenance={maintenance.rangeWindows}
+                  intervalSec={check.check_interval || 60}
+                  createdAt={check.created_at}
+                  rangeLabel={rangeLabel}
+                  rangeHours={range.hours}
+                  fromTs={fromTs}
+                  toTs={toTs}
+                  nowMs={nowHalfMinute}
+                  loading={metricsQ.isLoading}
+                  error={metricsQ.isError}
+                  onRetry={() => metricsQ.refetch()}
+                  onZoom={zoomTo}
+                  p95Ms={p95Ms}
+                  slots={probeSlots}
+                  stats={[
+                    { label: 'Avg', value: formatMs(avgMs, NO_DATA), title: 'Mean of successful probes in the window' },
+                    { label: 'p95', value: formatMs(p95Ms, NO_DATA), title: 'p95 of all successful probes in the window (appliance)' },
+                    { label: 'Max', value: formatMs(maxMs, NO_DATA), title: 'Slowest successful probe in the window', tone: maxMs != null && p95Ms != null && maxMs > p95Ms * 2 ? 'text-warning-fg' : undefined },
+                    {
+                      label: 'Failed',
+                      value: failedProbes != null ? `${failedProbes} of ${sla!.sample_count}` : pct(sla?.probe_error_rate_pct, 2, NO_DATA),
+                      title: 'Failed probes, including failures that recovered before confirmation',
+                      tone: failedProbes == null ? undefined : failedProbes === 0 ? 'text-success-fg' : 'text-warning-fg',
+                    },
+                  ]}
                 />
               </div>
-            </div>
+              <LatestProbeCard check={check} latest={latestPoint} mode={latestMode} recent={recentProbes} manualProbe={manualProbe} siteName={siteName} />
+            </section>
 
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <ActivityLogCard
-                events={activityEvents.length > 0 ? activityEvents : fallbackEvents}
-                rangeLabel={range.label}
-                showingFallback={activityEvents.length === 0 && fallbackEvents.length > 0}
-                onViewAll={() => setEventsOpen(true)}
-                onWiden={() => setPreset(3)}
+            <section className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))]">
+              <RecentIncidentsCard
+                incidents={recent30}
+                total={incidents30d}
+                nowMs={nowTick}
+                loading={incidents30Q.isLoading && wideHistoryLoading}
+                error={incidents30Q.isError && wideHistoryError}
+                onAll={openIncidents30d}
               />
-              <RelatedServicesCard related={related} failed={relatedError} />
-              <ConfigSummaryCard check={check} onEdit={() => setEditOpen(true)} onOpenConfig={() => setTab('config')} />
-            </div>
+              <HealthScoreCard
+                score={healthScore.score}
+                tint={healthScore.tint}
+                label={healthScore.label}
+                factors={healthScore.factors}
+                coverage={healthScore.coverage}
+                onViewDetails={() => setHsOpen(true)}
+                rangeLabel={rangeLabel}
+                sla30d={sla30dQ.data}
+                target={policyTarget.pct}
+              />
+              <SvcCard className="flex flex-col gap-3 p-[18px]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h2 className={H2}>Probe sites and definition</h2>
+                  <button type="button" onClick={() => setTab('config')} className="font-semibold text-primary hover:underline">Configuration</button>
+                </div>
+                <MonitoringSites targetType="service_check" targetId={check.id} variant="rows" />
+                <DefinitionRows check={check} relatedText={relatedText} />
+              </SvcCard>
+            </section>
           </div>
         </DetailTabPanel>
       )}
 
       {tab === 'uptime' && (
         <DetailTabPanel tab="uptime">
-          <div className="space-y-4">
-            <SectionHeading title={`Selected window · ${range.label}`} note="Results for the range chosen above." />
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-              <SloCard sla={sla} rangeLabel={range.label} loading={slaQ.isLoading} error={slaQ.isError} onRetry={() => slaQ.refetch()} fallbackTarget={policyTarget} />
-              <SlaSummaryCard sla={sla} rangeLabel={range.label} loading={slaQ.isLoading} error={slaQ.isError} onRetry={() => slaQ.refetch()} nowMs={nowTick} />
-            </div>
-            <SectionHeading title="Last 30 days · context" note="Fixed to the last 30 calendar days, independent of the selected range." />
-            <UptimeCalendar
-              days={days}
-              fromTs={fromTs}
-              toTs={toTs}
-              dim={dimDays}
-              loading={hourlyQ.isLoading}
-              error={hourlyQ.isError}
-              onRetry={() => hourlyQ.refetch()}
-              onSelectDay={(d) => setCustom(new Date(d.start).toISOString(), new Date(Math.min(d.end, serverNow())).toISOString())}
-              outagesFor={outagesForDay}
-              checkId={check.id}
-              intervalSeconds={check.check_interval || 60}
-              historyLoading={wideHistoryLoading}
-              historyError={wideHistoryError}
-              nowMs={nowTick}
-            />
-            <DailyUptimeChart days={days} fromTs={fromTs} toTs={toTs} dim={dimDays} />
+          <div className="flex flex-col gap-4">
+            <section className="flex flex-wrap items-stretch gap-3">
+              <SloBudgetCard sla={sla} rangeLabel={rangeLabel} fallbackTarget={policyTarget} loading={slaQ.isLoading} error={slaQ.isError} onRetry={() => slaQ.refetch()} />
+              <AvailabilityByWindow
+                rows={windowRows}
+                target={target30}
+                insights={windowInsights(sla7dQ.data, sla30dQ.data, { sinceMs: check.status === 'down' ? (ongoing?.start ?? null) : (Number.isFinite(upSince) ? upSince : null), down: check.enabled && check.status === 'down' }, nowTick)}
+              />
+            </section>
+            <section className="flex flex-wrap items-start gap-3">
+              <UptimeCalendar
+                days={days}
+                fromTs={fromTs}
+                toTs={toTs}
+                dim={dimDays}
+                loading={hourlyQ.isLoading}
+                error={hourlyQ.isError}
+                onRetry={() => hourlyQ.refetch()}
+                onSelectDay={(d) => setCustom(new Date(d.start).toISOString(), new Date(Math.min(d.end, serverNow())).toISOString())}
+                outagesFor={outagesForDay}
+                checkId={check.id}
+                intervalSeconds={check.check_interval || 60}
+                historyLoading={wideHistoryLoading}
+                historyError={wideHistoryError}
+                nowMs={nowTick}
+              />
+              <ReadingTheMonth notes={notes} total={incidents30d} onOpenIncidents={openIncidents30d} loading={hourlyQ.isLoading} />
+            </section>
           </div>
         </DetailTabPanel>
       )}
@@ -838,6 +967,7 @@ export function ServiceCheckDetailPage() {
       {tab === 'incidents' && (
         <DetailTabPanel tab="incidents">
           <IncidentsTab
+            check={check}
             checkId={id}
             intervalSec={check.check_interval || 60}
             timeoutSec={check.timeout}
@@ -857,7 +987,7 @@ export function ServiceCheckDetailPage() {
             }}
             fromISO={range.fromISO}
             toISO={range.toISO}
-            rangeLabel={range.label}
+            rangeLabel={rangeLabel}
             nowMs={nowTick}
             maintenance={maintenance.rangeWindows}
             activeAlertCount={activeCountQ.data}
@@ -866,18 +996,29 @@ export function ServiceCheckDetailPage() {
             ackPending={ackAll.isPending}
             onWiden={() => setPreset(3)}
             onZoom={zoomTo}
+            sla={sla}
+            sla7d={sla7dQ.data}
+            sla30d={sla30dQ.data}
+            onEdit={() => setEditOpen(true)}
           />
         </DetailTabPanel>
       )}
 
       {tab === 'config' && (
         <DetailTabPanel tab="config">
-          <ConfigTab check={check} onEdit={() => setEditOpen(true)} onExport={exportConfig} />
+          <ConfigTab
+            check={check}
+            onEdit={() => setEditOpen(true)}
+            onExport={exportConfig}
+            onAddCertMonitor={certPrefill}
+            onOpenCalendar={() => setTab('uptime')}
+          />
         </DetailTabPanel>
       )}
 
       <ServiceCheckFormDialog open={editOpen} onOpenChange={setEditOpen} check={check} />
       <ServiceCheckFormDialog open={dupOpen} onOpenChange={setDupOpen} check={check} mode="duplicate" />
+      <ServiceCheckFormDialog open={!!certSource} onOpenChange={(o) => { if (!o) setCertSource(null) }} check={certSource ?? undefined} />
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
@@ -922,13 +1063,6 @@ export function ServiceCheckDetailPage() {
           setHsConfig(next)
           saveHealthScoreConfig(next)
         }}
-      />
-      <EventsDialog
-        open={eventsOpen}
-        onOpenChange={setEventsOpen}
-        events={activityEvents.length > 0 ? activityEvents : fallbackEvents}
-        rangeLabel={range.label}
-        checkId={id}
       />
     </div>
   )
@@ -1556,195 +1690,213 @@ const LATEST_TITLE: Record<LatestMode, string> = {
   status: 'Last result',
 }
 
-function LatestProbeCard({ check, latest, mode, recent, manualProbe }: {
+function LatestProbeCard({ check, latest, mode, recent, manualProbe, siteName }: {
   check: ServiceCheckExt
   latest: MetricPoint | null
   mode: LatestMode | null
   recent: MetricPoint[]
   manualProbe: { result: ProbeEvidenceResult; observedAt: string } | null
+  siteName: string | null
 }) {
   const expected = check.http_expected_statuses || String(check.http_expected_status || 200)
-  const authLabel = check.credential_name
-    ? `${check.credential_name} · ${check.credential_auth_type === 'ntlm' ? 'NTLM' : check.credential_auth_type}`
-    : 'No saved credential'
-  const resultLabel = latest?.is_up == null ? NO_DATA : latest.is_up ? 'UP' : 'DOWN'
   const manualAddress = resultManualAddress(latest?.network_diagnostics)
   const canManageConnections = useCan()('system.admin')
-  const resultTone = latest?.is_up == null ? 'text-muted' : latest.is_up ? 'text-success' : 'text-danger'
-  const when = latest?.timestamp
-    ? `${relativeTime(latest.timestamp)} · ${regionalDate(new Date(latest.timestamp), 'time', [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
-    : check.enabled ? 'Waiting for the first probe' : NEVER_CHECKED
+  const nd = latest?.network_diagnostics
+  const total = latest?.response_ms ?? null
+  const pill: { label: string; tone: 'g' | 'r' | 'n' } = latest?.is_up == null
+    ? { label: NO_DATA, tone: 'n' }
+    : latest.is_up
+      ? { label: `Up${latest.status_code != null ? ` · HTTP ${latest.status_code}` : ''}`, tone: 'g' }
+      : { label: `Down${latest.status_code != null ? ` · HTTP ${latest.status_code}` : ''}`, tone: 'r' }
+  const parts = nd && total != null && total > 0 ? [
+    { key: 'dns', label: 'DNS', ms: nd.dns_ms, color: 'rgb(var(--muted) / 0.7)' },
+    { key: 'tcp', label: 'TCP', ms: nd.connect_ms, color: 'rgb(var(--info))' },
+    { key: 'tls', label: 'TLS', ms: nd.tls_ms, color: 'rgb(var(--accent))' },
+  ].filter((p) => p.ms != null && Number.isFinite(p.ms) && (p.ms as number) >= 0) as Array<{ key: string; label: string; ms: number; color: string }> : []
+  const phaseSum = parts.reduce((s, p) => s + p.ms, 0)
+  if (parts.length > 0 && total != null && total - phaseSum >= 0) parts.push({ key: 'wait', label: 'Wait and transfer', ms: total - phaseSum, color: 'rgb(var(--warning))' })
+  const barTotal = Math.max(1, parts.reduce((s, p) => s + p.ms, 0))
+  const msText = (v: number) => (v < 10 ? v.toFixed(1).replace(/\.0$/, '') : String(Math.round(v)))
+  const recentMs = recent.map((p) => p.response_ms).filter((v): v is number => v != null).sort((a, b) => a - b)
+  const median = recentMs.length ? recentMs[Math.floor(recentMs.length / 2)] : null
+  const fromText = latest?.source === 'api-test' ? 'manual probe'
+    : siteName ? `from ${siteName}` : null
 
   return (
-    <SectionCard
-      title={mode ? LATEST_TITLE[mode] : 'Latest probe'}
-      subtitle={mode === 'status' ? 'From the monitor status; individual probe details are not available here' : mode === 'window' ? 'This appliance cannot report probes outside the selected window' : undefined}
-      actions={check.check_type === 'http' ? (
-        <span className="rounded-full border border-border bg-surface2/50 px-2 py-0.5 text-2xs text-muted">Expect HTTP {expected}</span>
-      ) : undefined}
-    >
-      <div className="grid grid-cols-2 gap-2">
-        <ProbeStat label="Result" value={resultLabel} className={resultTone} sub={when} title={latest?.timestamp ? exactTime(latest.timestamp) : undefined} />
-        <ProbeStat
-          label="Response"
-          value={formatMs(latest?.response_ms, NO_DATA)}
-          className="text-info"
-          sub={latest?.status_code != null ? `HTTP ${latest.status_code}` : check.check_type === 'http' ? authLabel : (typeMeta[check.check_type]?.label || '') + ' probe'}
-        />
-      </div>
-      {(latest?.error_message || check.last_error) && latest?.is_up === false && (
-        <div className="mt-2 rounded-md border border-danger/30 bg-danger/10 px-2 py-1.5 text-danger">
-          <ServiceFailureReason reason={latest?.error_message || check.last_error} failureStage={latest?.network_diagnostics?.failure_stage} timeoutSeconds={check.timeout} />
+    <SvcCard className="flex min-w-0 flex-[1_1_21rem] flex-col">
+      <div className="flex flex-col gap-3 px-[18px] pb-3 pt-[18px]">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className={H2}>{mode ? LATEST_TITLE[mode] : 'Latest probe'}</h2>
+          <span className={cn(SUB, MONO)} title={latest?.timestamp ? exactTime(latest.timestamp) : undefined}>
+            {latest?.timestamp ? regionalDate(new Date(latest.timestamp), 'time', [], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : check.enabled ? 'waiting' : NEVER_CHECKED}
+          </span>
         </div>
-      )}
-      {latest?.network_diagnostics && (
-        <div className="mt-3 rounded-md border border-border bg-surface2/30 p-2.5">
-          <div className="text-2xs font-semibold uppercase tracking-wider text-muted">Connection diagnostics · scheduled probe</div>
-          <div className="mt-1 break-all text-xs">{latest.network_diagnostics.remote_ip || 'No connection established'} · {latest.network_diagnostics.ip_version === 'ipv4' ? 'IPv4 only' : latest.network_diagnostics.ip_version === 'ipv6' ? 'IPv6 only' : 'Auto'}</div>
-          <div className="mt-2 grid grid-cols-3 gap-2 text-xs">
-            <span>DNS <b>{formatMs(latest.network_diagnostics.dns_ms)}</b></span>
-            <span>TCP <b>{formatMs(latest.network_diagnostics.connect_ms)}</b></span>
-            <span>TLS <b>{formatMs(latest.network_diagnostics.tls_ms)}</b></span>
-          </div>
-          {latest.network_diagnostics.failure_stage && <div className="mt-1 text-xs text-danger">Failed stage: {latest.network_diagnostics.failure_stage.toUpperCase()}</div>}
-          <p className="mt-1 text-2xs text-muted">Phase times include connection attempts and redirects. A dash means the phase was not observed.</p>
-          {manualAddress && (
-            // An Up result through a manual address must never be read as working DNS.
-            <div role="note" className="mt-2 flex items-start gap-1.5 rounded-md border border-info/30 bg-info/5 px-2 py-1.5 text-xs text-text2">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" aria-hidden />
-              <span>
-                <span className="font-semibold text-text">Manual address.</span> {manualAddressNote([manualAddress])}{' '}
-                {canManageConnections && <Link to={CONNECTIONS_LINK} className="font-medium text-primary underline-offset-2 hover:underline">Manual host addresses</Link>}
-              </span>
-            </div>
-          )}
+        {mode && mode !== 'latest' && (
+          <div className={SUB}>{mode === 'status' ? 'From the monitor status; individual probe details are not available here.' : 'This appliance cannot report probes outside the selected window.'}</div>
+        )}
+        <div className="flex flex-wrap items-baseline gap-4">
+          <Pill tone={pill.tone} className="text-sm">{pill.label}</Pill>
+          <span className={cn(MONO, 'text-3xl font-semibold')}>{formatMs(total, NO_DATA)}</span>
+          {check.check_type === 'http' && <span className={SUB}>expects {expected}</span>}
         </div>
-      )}
-      {latest?.is_up === false && (
-        <div className="mt-2"><ConnectionHints failed checkType={check.check_type} error={latest?.error_message || check.last_error} /></div>
-      )}
-      {manualProbe && (
-        <div className="mt-2 rounded-md border border-border bg-surface2/40 px-2.5 py-2">
-          <div className="flex items-center justify-between text-xs font-semibold">
-            <span className="inline-flex items-center gap-1.5">
-              <Play className="h-3 w-3" /> Manual probe
-              <span className={manualProbe.result.status === 'up' ? 'text-success' : 'text-danger'}>
-                {manualProbe.result.status.toUpperCase()}
-              </span>
-            </span>
-            <span className="font-normal text-muted" title={exactTime(manualProbe.observedAt)}>{relativeTime(manualProbe.observedAt)}</span>
+        {(latest?.error_message || check.last_error) && latest?.is_up === false && (
+          <div className="rounded-lg border border-danger/30 bg-danger/[0.07] px-3 py-2 text-danger-fg">
+            <ServiceFailureReason reason={latest?.error_message || check.last_error} failureStage={nd?.failure_stage} timeoutSeconds={check.timeout} />
           </div>
-          <div className="mt-1 text-xs text-muted">
-            {formatMs(manualProbe.result.response_time_ms)}
-            {manualProbe.result.details?.status_code != null ? ` · HTTP ${manualProbe.result.details.status_code}` : ''}
-            {' · diagnostic only; not counted in status or SLA'}
-          </div>
-          {manualProbe.result.error && <div className="mt-1 text-danger"><ServiceFailureReason reason={manualProbe.result.error} timeoutSeconds={check.timeout} /></div>}
-          <div className="mt-2">
-            <ConnectionHints failed={manualProbe.result.status === 'down'} checkType={check.check_type} diagnosis={manualProbe.result.diagnosis} error={manualProbe.result.error} manualAddresses={manualProbe.result.details?.manual_addresses} />
-          </div>
-          {(manualProbe.result.details?.steps?.length || 0) > 1 && (
-            <div className="mt-2 space-y-1 border-t border-border/60 pt-1.5">
-              {manualProbe.result.details!.steps!.map((s) => (
-                <div key={s.index} className="flex items-center gap-2 text-2xs">
-                  <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', s.status === 'up' ? 'bg-success' : 'bg-danger')} />
-                  <span className="min-w-0 flex-1 truncate" title={s.name}>{s.index}. {s.name}</span>
-                  <span className="shrink-0 tabular-nums text-muted">{s.status_code ?? '—'}</span>
-                  <span className="shrink-0 tabular-nums text-muted">{formatMs(s.response_time_ms)}</span>
+        )}
+        {nd && (
+          <div className="flex flex-col gap-1.5">
+            {parts.length > 0 && total != null && (
+              <>
+                <span className={LABEL}>Where the {formatMs(total)} went</span>
+                <div className="flex h-3.5 overflow-hidden rounded" role="img" aria-label={parts.map((p) => `${p.label} ${msText(p.ms)} ms`).join(', ')}>
+                  {parts.map((p) => <div key={p.key} style={{ width: `${(p.ms / barTotal) * 100}%`, background: p.color }} />)}
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      {recent.length > 0 && (
-        <div className="mt-3 border-t border-border/60 pt-2">
-          <div className="mb-1 text-2xs font-semibold uppercase tracking-wider text-muted">Recent scheduled probes</div>
-          <div className="space-y-1">
-            {recent.slice(0, 5).map((p, i) => (
-              <div key={`${p.timestamp}-${i}`} className="flex items-center gap-2 text-xs">
-                <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', p.is_up ? 'bg-success' : 'bg-danger')} />
-                <span className="w-[68px] shrink-0 tabular-nums text-muted" title={exactTime(p.timestamp)}>
-                  {regionalDate(new Date(p.timestamp), 'time', [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                </span>
-                <span className={cn('font-medium', p.is_up ? 'text-success' : 'text-danger')}>{p.is_up ? 'UP' : 'DOWN'}</span>
-                <span className="tabular-nums text-muted">{formatMs(p.response_ms)}</span>
-                <span className="min-w-0 flex-1 truncate text-muted" title={p.error_message || undefined}>
-                  {p.error_message ? explainServiceFailure(p.error_message, { failureStage: p.network_diagnostics?.failure_stage, timeoutSeconds: check.timeout }) : p.status_code != null ? `HTTP ${p.status_code}` : ''}
+                <div className={cn(MONO, 'flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-text2')}>
+                  {parts.map((p) => <Key key={p.key} color={p.color} label={`${p.label} ${msText(p.ms)}`} />)}
+                </div>
+              </>
+            )}
+            <span className={SUB}>
+              {nd.remote_ip ? <>Resolved to <span className={MONO}>{nd.remote_ip}</span></> : 'No connection established'}
+              {nd.ip_version === 'ipv4' ? ' · IPv4 only' : nd.ip_version === 'ipv6' ? ' · IPv6 only' : ''}
+              {fromText ? ` · ${fromText}` : ''}
+            </span>
+            {nd.failure_stage && <span className="text-xs text-danger-fg">Failed stage: {nd.failure_stage.toUpperCase()}</span>}
+            {manualAddress && (
+              // An Up result through a manual address must never be read as working DNS.
+              <div role="note" className="flex items-start gap-1.5 rounded-md border border-info/30 bg-info/5 px-2 py-1.5 text-xs text-text2">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" aria-hidden />
+                <span>
+                  <span className="font-semibold text-text">Manual address.</span> {manualAddressNote([manualAddress])}{' '}
+                  {canManageConnections && <Link to={CONNECTIONS_LINK} className="font-medium text-primary underline-offset-2 hover:underline">Manual host addresses</Link>}
                 </span>
               </div>
-            ))}
+            )}
           </div>
-        </div>
+        )}
+        {latest?.is_up === false && <ConnectionHints failed checkType={check.check_type} error={latest?.error_message || check.last_error} />}
+        {manualProbe && (
+          <div className="rounded-lg border border-border bg-surface2/40 px-3 py-2">
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5">
+                Manual probe
+                <Pill tone={manualProbe.result.status === 'up' ? 'g' : 'r'}>{manualProbe.result.status === 'up' ? 'Up' : manualProbe.result.status === 'down' ? 'Down' : 'Unknown'}</Pill>
+              </span>
+              <span className="font-normal text-muted" title={exactTime(manualProbe.observedAt)}>{relativeTime(manualProbe.observedAt)}</span>
+            </div>
+            <div className="mt-1 text-xs text-muted">
+              {formatMs(manualProbe.result.response_time_ms)}
+              {manualProbe.result.details?.status_code != null ? ` · HTTP ${manualProbe.result.details.status_code}` : ''}
+              {' · diagnostic only; not counted in status or SLA'}
+            </div>
+            {manualProbe.result.error && <div className="mt-1 text-danger-fg"><ServiceFailureReason reason={manualProbe.result.error} timeoutSeconds={check.timeout} /></div>}
+            <div className="mt-2">
+              <ConnectionHints failed={manualProbe.result.status === 'down'} checkType={check.check_type} diagnosis={manualProbe.result.diagnosis} error={manualProbe.result.error} manualAddresses={manualProbe.result.details?.manual_addresses} />
+            </div>
+            {(manualProbe.result.details?.steps?.length || 0) > 1 && (
+              <div className="mt-2 space-y-1 border-t border-border/60 pt-1.5">
+                {manualProbe.result.details!.steps!.map((s) => (
+                  <div key={s.index} className="flex items-center gap-2 text-2xs">
+                    <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', s.status === 'up' ? 'bg-success' : 'bg-danger')} />
+                    <span className="min-w-0 flex-1 truncate" title={s.name}>{s.index}. {s.name}</span>
+                    <span className="shrink-0 tabular-nums text-muted">{s.status_code ?? '—'}</span>
+                    <span className="shrink-0 tabular-nums text-muted">{formatMs(s.response_time_ms)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {recent.length > 0 && (
+        <table className={TABLE}>
+          <thead>
+            <tr>
+              <th scope="col" className={cn(TH, 'w-[34%]')}>Time</th>
+              <th scope="col" className={cn(TH, 'w-[22%]')}>Result</th>
+              <th scope="col" className={cn(TH, 'w-[22%] text-right')}>Response</th>
+              <th scope="col" className={cn(TH, 'w-[22%] text-right')}>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recent.slice(0, 5).map((p, i) => {
+              const slow = p.is_up && p.response_ms != null && median != null && p.response_ms >= Math.max(200, median * 3)
+              return (
+                <tr key={`${p.timestamp}-${i}`}>
+                  <th scope="row" className={cn(TD, MONO)} title={exactTime(p.timestamp)}>
+                    {regionalDate(new Date(p.timestamp), 'time', [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </th>
+                  <td className={TD}>
+                    <Pill tone={p.is_up ? 'g' : p.is_up === false ? 'r' : 'n'} title={p.error_message ? explainServiceFailure(p.error_message, { failureStage: p.network_diagnostics?.failure_stage, timeoutSeconds: check.timeout }) : undefined}>
+                      {p.is_up ? 'Up' : p.is_up === false ? 'Down' : NO_DATA}
+                    </Pill>
+                  </td>
+                  <td className={cn(TD, 'text-right')}>
+                    {slow ? <Pill tone="w" mono>{formatMs(p.response_ms)}</Pill> : <span className={MONO}>{formatMs(p.response_ms)}</span>}
+                  </td>
+                  <td className={cn(TD, MONO, 'text-right')}>{p.status_code ?? (p.error_message ? shortFailureCause(p.error_message) : '—')}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
       )}
-    </SectionCard>
+    </SvcCard>
   )
 }
 
-function ProbeStat({ label, value, sub, className, title }: { label: string; value: string; sub: string; className?: string; title?: string }) {
-  return (
-    <div className="rounded-lg border border-border bg-surface2/30 px-2.5 py-2" title={title}>
-      <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{label}</div>
-      <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', className)}>{value}</div>
-      <div className="truncate text-2xs text-muted" title={sub}>{sub}</div>
-    </div>
-  )
-}
-
-/* ─── Health score ──────────────────────────────────────────────────────── */
-
-function HealthScoreCard({ score, tint, label, factors, coverage, onViewDetails }: {
+function HealthScoreCard({ score, tint, label, factors, coverage, onViewDetails, rangeLabel, sla30d, target }: {
   score: number | null
   tint: string
   label: string
   factors: HealthFactor[]
   coverage: number
   onViewDetails: () => void
+  rangeLabel: string
+  sla30d?: SlaStats
+  target: number
 }) {
-  const radius = 36
+  const radius = 40
   const circ = 2 * Math.PI * radius
   const offset = circ - ((score ?? 0) / 100) * circ
   const missing = factors.filter((f) => !f.available)
+  const t30 = sla30d?.target_pct ?? target
+  const u30 = sla30d?.uptime_pct
   return (
-    <SectionCard
-      title="Health score"
-      actions={<button type="button" onClick={onViewDetails} className="text-xs text-primary hover:underline">How it's scored</button>}
-    >
+    <SvcCard className="flex flex-col gap-3 p-[18px]">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className={H2}>Health score</h2>
+        <button type="button" onClick={onViewDetails} className="font-semibold text-primary hover:underline">How it is scored</button>
+      </div>
       <div className="flex items-center gap-4">
-        <div className="relative h-[84px] w-[84px] shrink-0" role="img" aria-label={score == null ? 'Health score: no data' : `Health score ${score} of 100, ${label}`}>
-          <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
-            <circle cx="50" cy="50" r={radius} fill="none" stroke="rgb(var(--border))" strokeWidth="8" />
-            <circle cx="50" cy="50" r={radius} fill="none" stroke={tint} strokeWidth="8" strokeLinecap="round" strokeDasharray={circ} strokeDashoffset={offset} />
-          </svg>
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-            <div className="text-2xl font-bold leading-none tabular-nums" style={{ color: tint }}>{score ?? '—'}</div>
-            <div className="text-2xs font-semibold" style={{ color: tint }}>{label}</div>
-          </div>
-        </div>
-        <div className="min-w-0 flex-1 space-y-2">
-          {score == null && <p className="text-xs text-muted">No observed availability in this window. A health score will appear when results are available.</p>}
+        <svg width="88" height="88" viewBox="0 0 96 96" role="img" aria-label={score == null ? 'Health score: no data' : `Health score ${score} of 100, ${label}, for ${rangeLabel}`} className="shrink-0">
+          <circle cx="48" cy="48" r={radius} fill="none" stroke="rgb(var(--border))" strokeWidth="9" />
+          <circle cx="48" cy="48" r={radius} fill="none" stroke={tint} strokeWidth="9" strokeDasharray={circ} strokeDashoffset={offset} transform="rotate(-90 48 48)" />
+          <text x="48" y="56" textAnchor="middle" className="text-2xl font-bold" fill="rgb(var(--text))">{score ?? '—'}</text>
+        </svg>
+        <div className="grid flex-1 grid-cols-[5.5rem_1fr_2rem] items-center gap-x-2.5 gap-y-1.5 text-xs">
+          {score == null && <p className="col-span-3 text-muted">No observed availability in this window.</p>}
           {factors.map((f) => (
-            <div key={f.key} className="flex items-center gap-2 text-2xs">
-              <span className="w-[68px] shrink-0 truncate text-muted">{f.label}</span>
-              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface2">
-                {f.available && (
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{ width: `${f.subScore}%`, background: f.subScore > 90 ? UP_COLOR : f.subScore > 70 ? WARN_COLOR : DOWN_COLOR }}
-                  />
-                )}
+            <div key={f.key} className="contents">
+              <span>{f.label}</span>
+              <div className="h-1.5 overflow-hidden rounded bg-surface2">
+                {f.available && <div className="h-full rounded" style={{ width: `${f.subScore}%`, background: f.subScore > 90 ? UP_COLOR : f.subScore > 70 ? WARN_COLOR : DOWN_COLOR }} />}
               </div>
-              <span className="w-10 shrink-0 text-right font-mono tabular-nums">{f.available ? f.subScore : 'n/a'}</span>
+              <span className={cn(MONO, 'text-right')}>{f.available ? f.subScore : 'n/a'}</span>
             </div>
           ))}
-          {score != null && missing.length > 0 && (
-            <p className="text-2xs text-muted">
-              Coverage {Math.round(coverage * 100)}%: {missing.map((f) => f.label.toLowerCase()).join(', ')} not measured and excluded; remaining weights rescaled.
-            </p>
-          )}
         </div>
       </div>
-    </SectionCard>
+      <div className="rounded-lg bg-surface2/60 px-3 py-2.5 text-xs text-text2">
+        <span className="font-semibold text-text">Scored on the {rangeLabel.replace(/^Last /, 'last ')} only.</span>{' '}
+        {u30 != null
+          ? `Over 30 days this check is at ${formatAvailability(u30, sla30d?.total_downtime_sec, 2)}, ${u30 >= t30 ? 'meeting' : 'below'} its ${t30}% target.`
+          : 'There is no 30-day availability to compare with yet.'}{' '}
+        Switch the range to see the longer-term score.
+        {score != null && missing.length > 0 && ` ${missing.map((f) => f.label.toLowerCase()).join(', ')} not measured (coverage ${Math.round(coverage * 100)}%); remaining weights rescaled.`}
+      </div>
+    </SvcCard>
   )
 }
 
@@ -2131,6 +2283,18 @@ function dayKey(d: Date): string {
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
+/** Calendar cell look per band (board): tinted cells, a solid one under 95%. */
+const CAL_TONE: Record<string, string> = {
+  perfect: 'border-success/40 bg-success/15 text-success-fg',
+  good: 'border-success/25 bg-success/[0.08] text-success-fg',
+  fair: 'border-warning/40 bg-warning/15 text-warning-fg',
+  poor: 'border-danger bg-danger text-on-primary',
+  none: 'border-border bg-surface2/50 text-muted',
+}
+const CAL_WORD: Record<string, string> = {
+  perfect: '99.95%+', good: '99%+', fair: '95 to 99%', poor: 'Under 95%', none: 'Not monitored',
+}
+
 function UptimeCalendar({ days, fromTs, toTs, dim, loading, error, onRetry, onSelectDay, outagesFor, checkId, intervalSeconds, historyLoading, historyError, nowMs }: {
   days: DayUptime[]
   fromTs: number
@@ -2164,18 +2328,17 @@ function UptimeCalendar({ days, fromTs, toTs, dim, loading, error, onRetry, onSe
   const leadPad = days.length ? (new Date(days[0].key + 'T00:00:00Z').getUTCDay() + 6) % 7 : 0
 
   return (
-    <SectionCard
-      title="Uptime calendar"
-      subtitle="Confirmed availability · last 30 days · select a day for incidents and failed checks"
-      actions={
-        <div className="flex items-center gap-3 text-xs">
-          {overall != null && (
-            <span className={cn('font-mono font-semibold tabular-nums', BAND_TEXT[availabilityBand(overall, totalDowntime)])}>{formatAvailability(overall, totalDowntime, 3)}</span>
-          )}
-          {totalDowntime > 0 && <span className="text-muted">{formatDur(totalDowntime)} down</span>}
+    <SvcCard className="flex min-w-0 flex-[1.6_1_36rem] flex-col gap-3 p-[18px]">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className={H2}>Uptime calendar</h2>
+          <div className={SUB}>
+            Confirmed availability per day · {timezoneLabel(nowMs)} · select a day for its incidents
+            {overall != null && <> · <span className={cn(MONO, 'font-semibold', BAND_TEXT[availabilityBand(overall, totalDowntime)])}>{formatAvailability(overall, totalDowntime, 3)}</span> over 30 days</>}
+          </div>
         </div>
-      }
-    >
+        <DayLegend withNone={false} />
+      </div>
       <PanelState loading={loading} error={error} onRetry={onRetry} loadingText="Loading 30 days of uptime…" errorText="Could not load uptime history.">
         {measured.length === 0 && !loading ? (
           <EmptyState
@@ -2187,7 +2350,7 @@ function UptimeCalendar({ days, fromTs, toTs, dim, loading, error, onRetry, onSe
           <>
             <div className="grid grid-cols-7 gap-1.5">
               {WEEKDAYS.map((w) => (
-                <div key={w} aria-hidden className="pb-0.5 text-center text-2xs font-semibold uppercase tracking-wider text-muted">{w}</div>
+                <div key={w} aria-hidden className="pb-0.5 text-2xs font-semibold uppercase tracking-wider text-muted">{w}</div>
               ))}
               {Array.from({ length: leadPad }).map((_, i) => <div key={`pad-${i}`} aria-hidden />)}
               {days.map((d) => {
@@ -2209,34 +2372,21 @@ function UptimeCalendar({ days, fromTs, toTs, dim, loading, error, onRetry, onSe
                     onClick={() => setSelected(isSelected ? null : d.key)}
                     title={aria}
                     className={cn(
-                      'group relative flex h-[62px] flex-col items-center justify-center rounded-lg border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
-                      isSelected ? 'border-primary ring-2 ring-primary/40' : 'border-border hover:border-border-strong',
-                      d.uptimePct == null && 'bg-surface2/40',
+                      'flex min-h-[3.5rem] flex-col items-start justify-between rounded-lg border px-2 py-1.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60',
+                      isSelected ? 'ring-2 ring-primary/60' : 'hover:brightness-95',
+                      CAL_TONE[band],
                       dimOthers && !inRange(d) && !isSelected && 'opacity-60 hover:opacity-100',
                     )}
-                    style={d.uptimePct != null ? { backgroundColor: withAlpha(BAND_FILL[band], band === 'perfect' ? 0.22 : 0.28) } : undefined}
                   >
-                    <span className="text-xs font-semibold tabular-nums text-text">{regionalParts(d.date).day}</span>
-                    <span className={cn('text-2xs font-medium tabular-nums', BAND_TEXT[band])}>{label}</span>
-                    <span
-                      className="absolute inset-x-1.5 bottom-1 h-[3px] rounded-full"
-                      style={{ backgroundColor: BAND_FILL[band] }}
-                    />
+                    <span className="font-mono text-xs font-semibold tabular-nums">{regionalDate(d.date, 'date', undefined, { month: 'short', day: 'numeric' })}</span>
+                    <span className="text-2xs font-medium" title={label}>{CAL_WORD[band]}</span>
                   </button>
                 )
               })}
             </div>
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border/60 pt-3">
-              <div className="flex flex-wrap items-center gap-3 text-2xs text-muted">
-                <Swatch color={BAND_FILL.perfect} label="100% (no confirmed downtime)" />
-                <Swatch color={BAND_FILL.good} label="≥ 99%" />
-                <Swatch color={BAND_FILL.fair} label="≥ 95%" />
-                <Swatch color={BAND_FILL.poor} label="< 95%" />
-                <span className="inline-flex items-center gap-1">
-                  <span className="h-2 w-2 rounded-sm bg-surface2 ring-1 ring-inset ring-border" />No data
-                </span>
-              </div>
+              <span className="text-2xs text-muted">Hover or select a day for its exact availability.</span>
               {worst && (worst.downtimeSec > 0 || (worst.uptimePct as number) < 100) && (
                 <span className="text-xs text-muted">
                   Worst day{' '}
@@ -2343,7 +2493,7 @@ function UptimeCalendar({ days, fromTs, toTs, dim, loading, error, onRetry, onSe
           </>
         )}
       </PanelState>
-    </SectionCard>
+    </SvcCard>
   )
 }
 

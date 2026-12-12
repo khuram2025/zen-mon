@@ -104,7 +104,12 @@ assert.match(settings, /<DialogDescription>/, 'RUM onboarding dialogs must expos
 assert.match(nav, /rumTab\('web-vitals'/, 'sidebar must expose RUM Web Vitals navigation')
 assert.match(nav, /rumTab\('sessions'/, 'sidebar must expose RUM session navigation')
 assert.match(page, /RumTabBar/, 'RUM page must keep in-page section navigation')
-assert.match(page, /ok: 'actions', err: 'long_tasks'/, 'actions histogram must use aggregate interactions and long-task series')
+// 2026-12 redesign: the volume histogram above each explorer was replaced by
+// summary tiles; the Actions tab reads its long-task figures from the
+// whole-scope summary of the actions endpoint instead.
+assert.match(page, /action_kind: 'interactions', summary: 1/, 'actions explorer must list interactions and read the long-task summary')
+const tablesHasSummary = /long_tasks_by_view/.test(tables)
+assert.ok(tablesHasSummary, 'actions explorer must show long tasks by view from the API summary')
 assert.doesNotMatch(page, /isErr=\{\(row\) => action\./, 'actions histogram must not reference an undefined `action`')
 assert.match(tables, /DurationTimeline/, 'session and resource explorers must show duration timelines')
 assert.match(tables, /aria-label=\{`Open action/, 'action rows must be named so they can be opened from the keyboard and a11y tree')

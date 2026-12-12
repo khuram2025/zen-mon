@@ -338,6 +338,17 @@ class ServiceCheckResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ServiceFleetSlowest(BaseModel):
+    id: UUID
+    name: str
+    response_ms: float
+
+
+class ServiceIntervalCount(BaseModel):
+    interval_sec: int
+    count: int
+
+
 class ServiceCheckSummary(BaseModel):
     total: int
     # Enabled monitors; up/down/warning/degraded/unknown count only these.
@@ -351,6 +362,13 @@ class ServiceCheckSummary(BaseModel):
     stale: int = 0
     in_maintenance: int = 0
     server_time: Optional[datetime] = None
+    # Fleet response time from each probing monitor's latest successful result (not stale,
+    # not Down). None when no monitor has a current reading; never 0 for "no data".
+    response_median_ms: Optional[float] = None
+    response_sample_count: int = 0
+    response_slowest: list[ServiceFleetSlowest] = []
+    # Normal probe interval of enabled monitors, most common first.
+    check_intervals: list[ServiceIntervalCount] = []
 
 
 class ServiceMetricPoint(BaseModel):
@@ -369,6 +387,9 @@ class ServiceMetricPoint(BaseModel):
     max_response_ms: Optional[float] = None
     # latest-probes only: True for an on-demand "Test now" probe (poller_id api-test).
     manual: Optional[bool] = None
+    # latest-probes only: where the probe ran: "central" (the controller), a sensor's
+    # poller id (matches monitoring-sites `poller_id`), or "api-test" for a manual probe.
+    source: Optional[str] = None
 
 
 class ServiceMetricResponse(BaseModel):

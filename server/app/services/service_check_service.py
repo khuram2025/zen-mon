@@ -830,6 +830,50 @@ async def delete_service_check(db: AsyncSession, check_id: UUID) -> bool:
     return result.rowcount > 0
 
 
+def fleet_response_summary(checks, now: datetime | None = None, slowest: int = 2) -> dict:
+    """Median and slowest current response across enabled monitors, plus their intervals.
+
+    A response counts only while it is current evidence of a working service: the
+    monitor is enabled, its evidence is not stale and it is not Down (a Down probe
+    has no response time). No reading is None, never 0.
+    """
+    now = now or _utcnow()
+    readings: list[tuple[float, object]] = []
+    intervals: dict[int, int] = {}
+    for sc in checks:
+        if getattr(sc, "enabled", True) is False:
+            continue
+        iv = int(getattr(sc, "check_interval", None) or 60)
+        intervals[iv] = intervals.get(iv, 0) + 1
+        ms = getattr(sc, "last_response_ms", None)
+        if ms is None or getattr(sc, "status", None) in (None, "down", "unknown"):
+            continue
+        try:
+            ms = float(ms)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(ms) or ms < 0 or evidence_freshness(sc, now)[0]:
+            continue
+        readings.append((ms, sc))
+    values = sorted(ms for ms, _ in readings)
+    median = None
+    if values:
+        mid = len(values) // 2
+        median = values[mid] if len(values) % 2 else (values[mid - 1] + values[mid]) / 2
+    top = sorted(readings, key=lambda r: (-r[0], str(getattr(r[1], "name", ""))))[:slowest]
+    return {
+        "response_median_ms": median,
+        "response_sample_count": len(values),
+        "response_slowest": [
+            {"id": sc.id, "name": sc.name, "response_ms": ms} for ms, sc in top
+        ],
+        "check_intervals": [
+            {"interval_sec": k, "count": v}
+            for k, v in sorted(intervals.items(), key=lambda kv: (-kv[1], kv[0]))
+        ],
+    }
+
+
 async def get_service_check_summary(
     db: AsyncSession, visible_tags: list[str] | None = None,
 ) -> ServiceCheckSummary:
@@ -865,7 +909,17 @@ async def get_service_check_summary(
     except Exception:
         import logging
         logging.getLogger(__name__).exception("service summary freshness counts failed")
+    fleet = {}
+    try:
+        rows = (await db.execute(_scope_where(
+            select(ServiceCheck).where(ServiceCheck.enabled.is_(True)), visible_tags,
+        ))).scalars().all()
+        fleet = fleet_response_summary(rows, now)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("service summary fleet response figures failed")
     return ServiceCheckSummary(
+        **fleet,
         total=active + paused,
         active=active,
         up=counts.get("up", 0),

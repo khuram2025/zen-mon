@@ -9,10 +9,11 @@
  */
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { BookOpen, Download, History, LockKeyhole, Pencil } from 'lucide-react'
+import { BookOpen, History, LockKeyhole, Pencil } from 'lucide-react'
 import { api } from '@/lib/api'
 import { cn, relativeTime } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
+import { H2, MONO, Pill, SUB, SvcButton, SvcCard, TABLE, TD } from '@/components/services/design'
 import { withCapability } from './capabilities'
 import { NOT_APPLICABLE, NOT_SET, exactTime } from './format'
 import type { ConfigHistoryEntry, ServiceCheckExt } from './types'
@@ -21,10 +22,10 @@ type InfoRow = { label: string; value: ReactNode; mono?: boolean; title?: string
 
 function Card({ title, subtitle, actions, children }: { title: string; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+    <div className="flex flex-col overflow-hidden rounded-[10px] border border-border bg-surface">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-[18px] py-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold tracking-tight text-text">{title}</h3>
+          <h3 className="text-base font-semibold text-text">{title}</h3>
           {subtitle && <div className="mt-0.5 text-xs text-muted">{subtitle}</div>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
@@ -194,91 +195,230 @@ export function RunbookLink({ url, className }: { url: string; className?: strin
   )
 }
 
-export function ConfigTab({ check, onEdit, onExport }: { check: ServiceCheckExt; onEdit: () => void; onExport: () => void }) {
+type Todo = { key: string; label: string; done: boolean; advice: string }
+
+/** Recommended settings for this check type; only the ones that apply. */
+export function setupChecklist(check: ServiceCheckExt): Todo[] {
+  const http = check.check_type === 'http'
+  const https = http && isHttps(check)
+  const attempts = check.retry_count ?? 1
+  const expected = check.http_expected_statuses || String(check.http_expected_status || 200)
+  const certTracked = check.check_type === 'tls' || (https && (check.tls_days_remaining != null || !!check.tls_expiry_date))
+  const items: Array<Todo | null> = [
+    { key: 'endpoint', label: 'Endpoint and status', done: !!(check.target_url || check.target_host), advice: 'Set the address this check probes.' },
+    http ? { key: 'content', label: 'Content match', done: !!check.http_content_match, advice: `Start with the content match. The check passes on any ${expected}. A login page that loads with an error message would still count as up.` } : null,
+    { key: 'schedule', label: 'Schedule and timeout', done: check.timeout < check.check_interval, advice: 'Make the timeout shorter than the interval so one slow probe cannot run into the next.' },
+    { key: 'owner', label: 'Owner or team', done: !!(check.owner_team || check.business_owner), advice: 'Name an owner or team, so someone is responsible when this check fails.' },
+    { key: 'confirm', label: 'Failure confirmation', done: attempts > 1, advice: 'Confirm failures with a retry. One failed probe marks the check down, so a single network blip becomes an incident.' },
+    { key: 'runbook', label: 'Runbook link', done: !!check.runbook_url, advice: 'Add a runbook link, so whoever is paged knows the first steps.' },
+    { key: 'recovery', label: 'Recovery rule', done: (check.down_check_interval ?? 30) <= check.check_interval, advice: 'Probe at least as often while down as while healthy, so recovery is seen quickly.' },
+    { key: 'criticality', label: 'Criticality', done: !!check.criticality, advice: 'Classify criticality, so alerts and reports can rank this check.' },
+    { key: 'tag', label: 'Tag', done: (check.tags || []).length > 0, advice: 'Add a tag, so the check can be found, grouped and scoped.' },
+    https || check.check_type === 'tls' ? { key: 'cert', label: 'Certificate expiry', done: certTracked, advice: 'Track certificate expiry with a TLS certificate monitor.' } : null,
+  ]
+  return items.filter((x): x is Todo => !!x)
+}
+
+function ordinal(n: number): string {
+  const s = ['th', 'st', 'nd', 'rd'], v = n % 100
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`
+}
+
+const FLOW_TONE: Record<string, string> = {
+  n: 'border-border bg-surface2/50 text-text2',
+  w: 'border-warning/40 bg-warning/[0.08] text-warning-fg',
+  r: 'border-danger/30 bg-danger/[0.06] text-danger-fg',
+  g: 'border-success/40 bg-success/[0.08] text-success-fg',
+}
+
+function RowsTable({ rows }: { rows: Array<{ label: string; value: ReactNode; mono?: boolean }> }) {
+  return (
+    <table className={cn(TABLE, 'table-fixed')}>
+      <tbody>
+        {rows.map((r) => (
+          <tr key={r.label}>
+            <th scope="row" className={cn(TD, 'w-[42%] pl-0 font-normal text-muted')}>{r.label}</th>
+            <td className={cn(TD, 'pr-0', r.mono ? cn(MONO, 'break-all') : 'break-words')}>{r.value}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function BoardCard({ title, actions, children, className }: { title: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+  return (
+    <SvcCard className={cn('flex min-w-0 flex-col gap-3 p-[18px]', className)}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className={H2}>{title}</h2>
+        {actions}
+      </div>
+      {children}
+    </SvcCard>
+  )
+}
+
+const notSet = (tone: 'w' | 'n', text = 'Not set') => <Pill tone={tone}>{text}</Pill>
+
+export function ConfigTab({ check, onEdit, onExport, onAddCertMonitor, onOpenCalendar }: {
+  check: ServiceCheckExt
+  onEdit: () => void
+  onExport: () => void
+  onAddCertMonitor?: () => void
+  onOpenCalendar?: () => void
+}) {
   const steps = check.workflow_steps || []
   const cert = certificateSection(check)
-  const editAction = (
-    <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
-      <Pencil className="h-3 w-3" /> Edit
-    </button>
-  )
+  const todos = setupChecklist(check)
+  const done = todos.filter((t) => t.done).length
+  const firstTodo = todos.find((t) => !t.done)
+  const attempts = check.retry_count ?? 1
+  const gap = check.retry_delay_s ?? 10
+  const down = check.down_check_interval ?? 30
+  const flow: Array<[string, string, string, keyof typeof FLOW_TONE]> = [
+    ['Healthy', `Probe every ${check.check_interval}s`, `Timeout after ${check.timeout}s`, 'n'],
+    ...(attempts > 1 ? [['Failure seen', `Retry every ${gap}s`, `Up to ${attempts} attempts in total`, 'w'] as [string, string, string, 'w']] : []),
+    ['Down confirmed', attempts > 1 ? `After ${ordinal(attempts)} failure` : 'On the first failure', 'Downtime clock starts', 'r'],
+    ['While down', `Probe every ${down}s`, 'To catch recovery early', 'r'],
+    ['Recovered', 'First good probe', `Back to every ${check.check_interval}s`, 'g'],
+  ]
   const target = check.sla_target_pct != null && check.sla_target_pct !== '' ? `${Number(check.sla_target_pct)}%` : 'Appliance default'
+  const editBtn = <SvcButton onClick={onEdit}>Edit</SvcButton>
+  const history = useQuery<{ data: ConfigHistoryEntry[] } | null>({
+    queryKey: ['service-check-history', check.id, 20],
+    queryFn: () => withCapability('history', async () => (await api.get(`/service-checks/${check.id}/history`, { params: { skip: 0, limit: 20 } })).data),
+    retry: false,
+    staleTime: 60_000,
+  })
+  const changes = (history.data?.data || []).filter((h) => h.changes && Object.keys(h.changes).length > 0)
+  const monthAgo = Date.now() - 30 * 86_400_000
+  const recent = changes.filter((h) => Date.parse(h.at) >= monthAgo)
+  const latest = changes[0]
+  const latestField = latest?.changes ? Object.keys(latest.changes)[0] : null
+
   return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        <Card title="Endpoint" subtitle={TYPE_LABEL[check.check_type] || check.check_type} actions={editAction}>
-          <InfoGrid rows={endpointRows(check)} />
-        </Card>
+    <div className="flex flex-col gap-4">
+      <section className="flex flex-wrap gap-3">
+        <BoardCard title="Setup completeness" actions={<span className={cn(MONO, 'font-semibold')}>{done} of {todos.length}</span>} className="flex-[1_1_24rem]">
+          <div className="h-2 overflow-hidden rounded bg-surface2" role="img" aria-label={`${done} of ${todos.length} recommended settings are complete`}>
+            <div className="h-full bg-success" style={{ width: `${(done / Math.max(1, todos.length)) * 100}%` }} />
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+            {todos.map((t) => (
+              <div key={t.key} className="flex items-center gap-2">
+                <span aria-hidden className={cn('h-2.5 w-2.5 shrink-0 rounded-full', t.done ? 'bg-success' : 'bg-warning')} />
+                <span className={t.done ? 'text-text2' : 'font-semibold text-text'}>{t.label}<span className="sr-only">{t.done ? ' (done)' : ' (to do)'}</span></span>
+              </div>
+            ))}
+          </div>
+          {firstTodo
+            ? <div className="rounded-lg bg-warning/[0.08] px-3 py-2.5 text-xs text-text2"><span className="font-semibold text-text">{firstTodo.advice.split('. ')[0]}.</span> {firstTodo.advice.split('. ').slice(1).join('. ')}</div>
+            : <div className="rounded-lg bg-success/[0.08] px-3 py-2.5 text-xs text-text2">Every recommended setting is in place.</div>}
+        </BoardCard>
+        <BoardCard title="How this check decides up and down" className="flex-[2_1_36rem]">
+          <div className="-mt-2 text-xs text-muted">The schedule, confirmation and recovery rules as one sequence</div>
+          <div className="flex flex-wrap items-stretch gap-1.5">
+            {flow.map(([k, h, d, tone], i) => (
+              <div key={k} className="flex flex-[1_1_8rem] items-center gap-1.5">
+                <div className={cn('flex min-h-[5.5rem] flex-1 flex-col gap-0.5 rounded-lg border px-3 py-2.5', FLOW_TONE[tone])}>
+                  <span className="text-2xs font-semibold uppercase tracking-wider">{k}</span>
+                  <span className="font-semibold text-text">{h}</span>
+                  <span className="text-xs text-muted">{d}</span>
+                </div>
+                {i < flow.length - 1 && <span aria-hidden className="text-muted">→</span>}
+              </div>
+            ))}
+          </div>
+          <div className="text-xs text-muted">
+            {attempts > 1
+              ? `${attempts - 1 === 1 ? 'A failed attempt' : `Up to ${attempts - 1} failed attempts`} that recover${attempts - 1 === 1 ? 's' : ''} never count${attempts - 1 === 1 ? 's' : ''} as downtime. They stay visible as failed probes on the Overview chart.`
+              : 'Every failed probe is confirmed at once and counts as downtime until a probe succeeds.'}
+          </div>
+        </BoardCard>
+      </section>
 
-        <Card title="Check schedule">
-          <InfoGrid rows={[
-            { label: 'Normal interval', value: `${check.check_interval}s` },
-            { label: 'Request timeout', value: `${check.timeout}s` },
-            { label: 'Enabled', value: check.enabled ? 'Yes' : 'Paused' },
-            { label: 'Level', value: LEVEL_TEXT[check.level ?? 1] || `L${check.level}` },
-          ]} />
-        </Card>
-
-        <Card title="Failure confirmation">
-          <InfoGrid rows={[
-            { label: 'Attempts to confirm', value: `${check.retry_count ?? 1} total attempts` },
-            { label: 'Retry gap', value: `${check.retry_delay_s ?? 10}s after each failure` },
-            { label: 'On successful retry', value: 'Reset confirmation; remain Up' },
-            { label: 'SLA downtime', value: 'Starts when Down is confirmed' },
-          ]} />
-          <p className="mt-3 text-xs text-muted">Includes the initial attempt. Every failed probe remains in diagnostics. Controller and sensor checks use the same confirmation policy.</p>
-        </Card>
-
-        <Card title="Recovery">
-          <InfoGrid rows={[
-            { label: 'Check while Down', value: `Every ${check.down_check_interval ?? 30}s` },
+      <section className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
+        <BoardCard title="Endpoint" actions={editBtn}>
+          <RowsTable rows={endpointRows(check).map((r) => ({
+            label: r.label,
+            mono: r.mono,
+            value: r.label === 'Content match' && !check.http_content_match ? <Pill tone="w">None required</Pill> : r.value,
+          }))} />
+        </BoardCard>
+        <BoardCard title="Schedule and confirmation" actions={editBtn}>
+          <RowsTable rows={[
+            { label: 'Normal interval', value: `${check.check_interval}s`, mono: true },
+            { label: 'Request timeout', value: `${check.timeout}s`, mono: true },
+            { label: 'Attempts to confirm down', value: attempts > 1 ? `${attempts}, ${gap}s apart` : '1 (no retry)', mono: true },
+            { label: 'Interval while down', value: `${down}s`, mono: true },
             { label: 'Mark recovered', value: 'First successful check' },
-            { label: 'After recovery', value: `Resume ${check.check_interval}s interval` },
             { label: 'Overlapping checks', value: 'Prevented' },
+            { label: 'Level', value: LEVEL_TEXT[check.level ?? 1] || `L${check.level}` },
+            ...(!check.enabled ? [{ label: 'State', value: <Pill tone="n">Paused</Pill> }] : []),
           ]} />
-        </Card>
-
-        <Card title="Ownership & objective" actions={editAction}>
-          <InfoGrid rows={[
-            { label: 'Owner / team', value: check.owner_team || NOT_SET, muted: !check.owner_team },
-            { label: 'Runbook', value: check.runbook_url ? <RunbookLink url={check.runbook_url} /> : NOT_SET, muted: !check.runbook_url, title: check.runbook_url || undefined },
-            { label: 'Business owner', value: check.business_owner || NOT_SET, muted: !check.business_owner },
-            { label: 'Criticality', value: check.criticality ? check.criticality[0].toUpperCase() + check.criticality.slice(1) : 'Not classified', muted: !check.criticality },
+        </BoardCard>
+        <BoardCard title="Ownership and objective" actions={<SvcButton on onClick={onEdit}>Complete</SvcButton>}>
+          <RowsTable rows={[
+            { label: 'Owner or team', value: check.owner_team || notSet('w') },
+            { label: 'Runbook', value: check.runbook_url ? <RunbookLink url={check.runbook_url} /> : notSet('w') },
+            { label: 'Business owner', value: check.business_owner || notSet('n') },
+            { label: 'Criticality', value: check.criticality ? check.criticality[0].toUpperCase() + check.criticality.slice(1) : notSet('w', 'Not classified') },
             { label: 'SLA target', value: target },
-            { label: 'Group', value: check.group_name || 'Unassigned', muted: !check.group_name },
-            { label: 'Depends on', value: check.parent_check_name || 'No dependency', muted: !check.parent_check_name },
+            { label: 'Group', value: check.group_name || notSet('n', 'Unassigned') },
+            { label: 'Depends on', value: check.parent_check_name || notSet('n', 'No dependency') },
           ]} />
-        </Card>
+        </BoardCard>
+      </section>
 
+      <section className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr))]">
         {check.check_type === 'http' && (
-          <Card title="Authentication & transport">
-            <InfoGrid rows={[
-              { label: 'Credential', value: check.credential_name || 'None', muted: !check.credential_name },
-              { label: 'Auth type', value: check.credential_auth_type || NOT_APPLICABLE, muted: !check.credential_auth_type },
-              ...(isHttps(check)
-                ? [{ label: 'Ignore TLS errors', value: check.http_ignore_tls_errors ? 'Yes — certificate not verified' : 'No' }]
-                : [
-                  { label: 'Transport', value: 'Plain HTTP (no certificate)' },
-                  { label: 'Allow insecure auth', value: check.http_allow_insecure_auth ? 'Yes' : 'No' },
-                ]),
-            ]} />
-          </Card>
+          <BoardCard title="Authentication and transport">
+            <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
+              <span className="text-muted">Credential</span><span>{check.credential_name || 'None'}</span>
+              <span className="text-muted">Auth type</span><span>{check.credential_auth_type || NOT_APPLICABLE}</span>
+              {isHttps(check)
+                ? <><span className="text-muted">Ignore TLS errors</span><span>{check.http_ignore_tls_errors ? 'Yes, certificate not verified' : 'No'}</span></>
+                : <><span className="text-muted">Transport</span><span>Plain HTTP (no certificate)</span><span className="text-muted">Allow insecure auth</span><span>{check.http_allow_insecure_auth ? 'Yes' : 'No'}</span></>}
+            </div>
+          </BoardCard>
         )}
-
         {cert && (
-          <Card title="Certificate" subtitle={check.check_type === 'tls' ? 'Collected by this monitor' : 'Reported by HTTPS probes'}>
-            {cert.rows.length > 0 && <InfoGrid rows={cert.rows} />}
-            {cert.note && <p className="text-xs text-muted">{cert.note}</p>}
-          </Card>
+          <BoardCard title="Certificate" actions={<Pill tone={cert.rows.length > 0 ? 'g' : 'w'}>{cert.rows.length > 0 ? 'Tracked' : 'Not tracked'}</Pill>}>
+            {cert.rows.length > 0 && <RowsTable rows={cert.rows.map((r) => ({ label: r.label, value: r.value }))} />}
+            {cert.note && <div className="text-xs text-muted">{cert.note}</div>}
+            {check.check_type === 'http' && onAddCertMonitor && <div><SvcButton onClick={onAddCertMonitor}>Add certificate monitor</SvcButton></div>}
+          </BoardCard>
         )}
-      </div>
+        <BoardCard title="Change history" actions={<span className={SUB}>{history.data === null ? 'Not available' : `${recent.length} change${recent.length === 1 ? '' : 's'} in 30 days`}</span>}>
+          {history.isLoading ? <div className={SUB}>Loading…</div>
+            : !latest || !latestField ? <div className={SUB}>No recorded changes.</div>
+              : (
+                <>
+                  <div className="text-xs">
+                    <span className={MONO}>{exactTime(latest.at)}</span>{' '}
+                    <span><span className="font-semibold">{latest.actor || 'Someone'}</span> changed <span className={MONO}>{latestField}</span> · {relativeTime(latest.at)}</span>
+                  </div>
+                  <div className={cn(MONO, 'rounded-lg bg-surface2/60 px-3 py-2 text-xs')}>
+                    <div className="break-all text-danger-fg">− {renderValue(latest.changes![latestField]?.old)}</div>
+                    <div className="break-all text-success-fg">+ {renderValue(latest.changes![latestField]?.new)}</div>
+                  </div>
+                  {onOpenCalendar && (
+                    <div className={SUB}>
+                      Changes to the target and schedule are noted beside the uptime calendar, so availability before and after can be compared.{' '}
+                      <button type="button" onClick={onOpenCalendar} className="font-semibold text-primary hover:underline">Open calendar</button>
+                    </div>
+                  )}
+                </>
+              )}
+        </BoardCard>
+      </section>
 
       {check.check_type === 'http' && steps.length > 0 && (
         <Card
           title="Authenticated journey"
           subtitle={`Cookie-preserving · ${(check.workflow_operator || 'all').toUpperCase()} rule · ${steps.length} step${steps.length === 1 ? '' : 's'}`}
           actions={check.credential_name ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 text-2xs font-semibold text-success">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 px-2.5 py-1 text-2xs font-semibold text-success-fg">
               <LockKeyhole className="h-3 w-3" /> {check.credential_name} · {check.credential_auth_type}
             </span>
           ) : undefined}
@@ -304,7 +444,7 @@ export function ConfigTab({ check, onEdit, onExport }: { check: ServiceCheckExt;
 
       <Card
         title="Metadata"
-        actions={<Button variant="outline" size="sm" className="h-7" onClick={onExport}><Download className="h-3 w-3" /> Export JSON</Button>}
+        actions={<SvcButton onClick={onExport}>Export JSON</SvcButton>}
       >
         <InfoGrid rows={[
           { label: 'Description', value: check.description || NOT_SET, muted: !check.description },

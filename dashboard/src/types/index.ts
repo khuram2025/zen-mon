@@ -355,6 +355,9 @@ export interface ServiceMetricPoint {
   status_code: number | null
   tls_days_remaining: number | null
   error_message: string | null
+  /** Latest probes only: "central" (this appliance), a sensor's poller id, or "api-test" for a manual probe. */
+  source?: string | null
+  manual?: boolean
 }
 
 export interface ServiceMetricResponse {

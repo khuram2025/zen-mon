@@ -15,7 +15,15 @@ type Monitoring = { controller_enabled: boolean; sensor_ids: string[]; sites: Si
 
 const labels: Record<string, string> = { up: 'Up', down: 'Down', no_data: 'No recent data', disabled: 'Disabled', probe_offline: 'Probe offline', probe_disabled: 'Probe disabled', probe_pending: 'Awaiting authorization' }
 
-export function MonitoringSites({ targetType, targetId, compact = false }: { targetType: 'device' | 'service_check'; targetId: string; compact?: boolean }) {
+const ROW_TONE: Record<string, string> = { up: 'bg-success/15 text-success-fg', down: 'bg-danger/15 text-danger-fg' }
+
+export function MonitoringSites({ targetType, targetId, compact = false, variant = 'cards' }: {
+  targetType: 'device' | 'service_check'
+  targetId: string
+  compact?: boolean
+  /** `rows`: one bordered row per site with a state pill (Service checks board); the parent supplies the heading. */
+  variant?: 'cards' | 'rows'
+}) {
   const qc = useQueryClient()
   const key = ['monitoring-sites', targetType, targetId]
   const endpoint = `/monitoring-sites/${targetType}/${targetId}`
@@ -44,6 +52,72 @@ export function MonitoringSites({ targetType, targetId, compact = false }: { tar
     const name = sensor.site_name || sensor.location || 'Unassigned site'
     groups.set(name, [...(groups.get(name) || []), sensor])
   }
+  const dialog = (
+      <Dialog open={editing} onOpenChange={setEditing}>
+        <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
+          <DialogHeader><DialogTitle>Monitoring sites</DialogTitle></DialogHeader>
+          <p className="text-xs text-muted">Choose one or more locations. Each selected sensor runs the enabled {targetType === 'device' ? 'Ping and SNMP checks' : 'service check'} from its network.</p>
+          <label className="flex cursor-pointer items-center gap-3 rounded-md border border-border p-3">
+            <input type="checkbox" checked={controller} onChange={e => setController(e.target.checked)} />
+            <span className="text-sm font-medium">Controller <span className="text-xs font-normal text-muted">(default)</span></span>
+          </label>
+          {[...groups.entries()].map(([name, sensors]) => <div key={name} className="space-y-1">
+            <h4 className="flex items-center gap-1 py-1 text-xs font-semibold"><MapPin className="h-3 w-3" />{name}</h4>
+            {sensors.map(sensor => {
+              const selected = picked.includes(sensor.id)
+              return <label key={sensor.id} className="flex items-center justify-between gap-3 rounded border border-border/60 p-2 text-xs">
+                <span className="flex items-center gap-2"><input type="checkbox" checked={selected} disabled={(!sensor.available || !query.data?.remote_supported) && !selected}
+                  onChange={e => setPicked(e.target.checked ? [...picked, sensor.id] : picked.filter(id => id !== sensor.id))} />{sensor.name}{sensor.location && sensor.location !== name ? ` · ${sensor.location}` : ''}</span>
+                <span className={sensor.available ? 'text-success' : 'text-muted'}>{sensor.status === 'update_required' ? 'Update required (1.23.5+)' : sensor.status}</span>
+              </label>
+            })}
+          </div>)}
+          {groups.size === 0 && <p className="text-xs text-muted">No sensors are registered yet.</p>}
+          <Link to="/settings/general?tab=sensors" className="text-xs text-primary hover:underline">Assign sensor sites and locations in Settings → Sensors</Link>
+          <DialogFooter><Button variant="outline" onClick={() => setEditing(false)}>Cancel</Button><Button disabled={save.isPending || (!controller && !picked.length)} onClick={() => save.mutate()}>{save.isPending ? 'Saving…' : 'Save monitoring sites'}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+  )
+
+  if (variant === 'rows') {
+    const sites = query.data?.sites ?? []
+    return (
+      <div className="flex flex-col gap-2">
+        {query.isLoading && <p className="text-xs text-muted">Loading monitoring locations…</p>}
+        {query.isError && <div className="text-xs text-danger-fg">Could not load probe sites. <button className="underline" onClick={() => query.refetch()}>Retry</button></div>}
+        {sites.map(site => {
+          const result = site.checks.service ?? Object.values(site.checks)[0]
+          const state = result?.state ?? site.probe_status
+          return (
+            <div key={site.poller_id} className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                  <span className="truncate">{site.poller_id === 'central' ? 'Controller' : site.name}</span>
+                  <span className="rounded-md bg-surface2 px-2 py-0.5 text-xs font-semibold text-text2">{site.poller_id === 'central' ? 'Default site' : site.sensor_name || site.location || 'Sensor'}</span>
+                </div>
+                {result && result.state !== 'disabled' && (
+                  <div className="text-xs text-muted" title={result.availability_pct != null ? `${result.availability_pct.toFixed(1)}% over ${result.samples} observed checks in 24 h` : undefined}>
+                    {result.last_result_at ? `checked ${relativeTime(result.last_result_at)}` : 'awaiting first result'}{result.latency_ms != null ? ` · ${result.latency_ms.toFixed(1)} ms` : ''}
+                  </div>
+                )}
+              </div>
+              <span className={`shrink-0 rounded-md px-2 py-0.5 text-xs font-semibold ${ROW_TONE[state] || 'bg-surface2 text-text2'}`}>{labels[state] || state}</span>
+            </div>
+          )
+        })}
+        {query.data && (
+          <div className="text-xs text-text2">
+            {sites.length === 1
+              ? 'Only one site probes this check. A second site would show whether a failure is the service or the network path. '
+              : `${sites.length} sites probe this check. ${query.data.controller_enabled ? 'Overall status uses the controller.' : 'Overall status uses the configured sensor consensus.'} `}
+            <button type="button" onClick={openEditor} className="font-semibold text-primary hover:underline">Manage sites</button>
+          </div>
+        )}
+        {dialog}
+      </div>
+    )
+  }
+
   return (
     <section className={compact ? 'mt-4 border-t border-border/60 pt-3' : 'rounded-lg border border-border bg-surface p-4'}>
       <div className="mb-3 flex items-center justify-between gap-2">
