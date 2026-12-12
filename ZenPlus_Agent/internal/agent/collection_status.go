@@ -52,6 +52,10 @@ func lossCounters(store *spool.Store, now time.Time) model.LossCounters {
 	if store != nil {
 		pruned, quarantined = store.LossCounts()
 	}
+	if exec := execStoreRef.Load(); exec != nil && exec != store {
+		p, q := exec.LossCounts()
+		pruned, quarantined = pruned+p, quarantined+q
+	}
 	losses.Lock()
 	defer losses.Unlock()
 	if pruned > losses.pruned || quarantined > losses.quarantined {

@@ -22,9 +22,10 @@ import (
 //
 // Command lines never leave the agent raw. "shape" keeps the executable and
 // option names only (as the process sample does); "masked" is an
-// administrator opt-in that also keeps arguments that are paths or URLs
-// without credentials. Secrets, other values and anything that cannot be
-// parsed are redacted here, before the record is spooled.
+// administrator opt-in that keeps a longer allowlist of switch names and
+// fixed keyword values (Bypass, Hidden, …). Every positional argument (paths
+// and URLs included), every other value, unknown option names and anything
+// that cannot be parsed are redacted here, before the record is spooled.
 
 const (
 	execSourceSecurity = "security_4688"
@@ -288,6 +289,10 @@ func safeExecCommandLine(image, commandLine, mode string) string {
 			continue
 		}
 		out, takesNext := maskedArgument(a)
+		if out == "[ARG]" && execKnownValues[strings.ToLower(a)] {
+			// A fixed keyword (a switch's value such as Bypass or Hidden).
+			out = a
+		}
 		parts = append(parts, out)
 		redactNext = takesNext
 	}
@@ -308,6 +313,8 @@ func init() {
 		"/run", "/end", "/change", "/tn", "/tr", "/sc", "/st", "/ru", "/mo", "/f", "/rl", "/it",
 		"-jar", "-cp", "-classpath", "--version", "--help", "--config", "--service", "--verbose", "--profile",
 		"-service", "-config", "-install", "-uninstall", "-start", "-stop",
+		// Sensitive switches are listed so a masked line says what was redacted.
+		"-encodedcommand", "-enc", "-ec", "/rp", "--password", "--token", "--secret", "--api-key",
 	} {
 		execKnownOptions[o] = true
 	}
@@ -364,37 +371,31 @@ func keptOptionName(name string) bool {
 }
 
 // maskedArgument masks one argument in "masked" mode and says whether the
-// next argument is this option's value (and so a secret).
+// next argument is this option's value (and so a secret). Only allowlisted
+// switch names survive (an unknown name, sensitive or not, is [OPTION]);
+// their values survive only as fixed keywords; every positional argument
+// (paths, URLs, KEY=value, text) is [ARG].
 func maskedArgument(a string) (string, bool) {
-	if a == "" {
+	if a == "" || !(strings.HasPrefix(a, "-") || (strings.HasPrefix(a, "/") && !looksLikeUnixPath(a))) {
 		return "[ARG]", false
 	}
-	isOption := strings.HasPrefix(a, "-") || (strings.HasPrefix(a, "/") && !looksLikeUnixPath(a))
-	if isOption {
-		name, value, hasValue := cutOptionValue(a)
-		if sensitiveExecOption(name) && safeOptionName(name) {
-			if hasValue {
-				return name + "=[REDACTED]", false
-			}
-			return name, true
-		}
-		if !keptOptionName(name) {
-			return "[OPTION]", false
-		}
-		if !hasValue {
-			return name, false
-		}
-		return name + "=" + maskedValue(value), false
+	name, value, hasValue := cutOptionValue(a)
+	if !keptOptionName(name) {
+		return "[OPTION]", false
 	}
-	// KEY=value positional (environment-style): the key is shown only when
-	// it names a secret (to say what was redacted), never the value.
-	if k, _, ok := strings.Cut(a, "="); ok && safeOptionName(k) && !strings.ContainsAny(k, `\/:`) {
-		if sensitiveExecOption(k) {
-			return k + "=[REDACTED]", false
+	if sensitiveExecOption(name) {
+		if hasValue {
+			return name + "=[REDACTED]", false
 		}
-		return "[VALUE]", false
+		return name, true
 	}
-	return maskedValue(a), false
+	if !hasValue {
+		return name, false
+	}
+	if execKnownValues[strings.ToLower(value)] {
+		return name + "=" + value, false
+	}
+	return name + "=[VALUE]", false
 }
 
 func cutOptionValue(a string) (string, string, bool) {
@@ -421,58 +422,6 @@ func safeOptionName(name string) bool {
 
 func looksLikeUnixPath(a string) bool {
 	return strings.Count(a, "/") > 1
-}
-
-// maskedValue keeps a value only when it is a file path, a URL without
-// credentials, query or fragment, or a fixed keyword. Everything else,
-// numbers included (PINs, one-time codes), is a value we cannot tell from a
-// secret: [VALUE].
-func maskedValue(v string) string {
-	if v == "" {
-		return "[VALUE]"
-	}
-	if execKnownValues[strings.ToLower(v)] {
-		return v
-	}
-	if u, ok := safeURL(v); ok {
-		return u
-	}
-	if isPlainPath(v) {
-		return truncateUTF8(v, execMaxPathBytes)
-	}
-	return "[VALUE]"
-}
-
-// isPlainPath: a drive or UNC path, or a relative path with a directory
-// separator and a file name, with no characters that suggest embedded data.
-func isPlainPath(v string) bool {
-	if len(v) > execMaxPathBytes || strings.ContainsAny(v, "=;@?&|%<>\"'`$") {
-		return false
-	}
-	drive := len(v) >= 3 && v[1] == ':' && (v[2] == '\\' || v[2] == '/') && unicode.IsLetter(rune(v[0]))
-	unc := strings.HasPrefix(v, `\\`)
-	relative := strings.ContainsAny(v, `\/`) && !strings.Contains(v, "://")
-	if !(drive || unc || relative) {
-		return false
-	}
-	base := execImageName(v)
-	return base == "" || strings.Contains(base, ".") || drive || unc
-}
-
-// safeURL keeps scheme, host and path of an http(s)/ftp URL; a URL with
-// user information, a query or a fragment is not kept (tokens live there).
-func safeURL(v string) (string, bool) {
-	lower := strings.ToLower(v)
-	var scheme string
-	for _, s := range []string{"https://", "http://", "ftp://"} {
-		if strings.HasPrefix(lower, s) {
-			scheme = s
-		}
-	}
-	if scheme == "" || strings.ContainsAny(v, "@?#") || len(v) > execMaxPathBytes {
-		return "", false
-	}
-	return v, true
 }
 
 // splitWindowsCommandLine splits like CommandLineToArgvW. It refuses

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -27,16 +26,20 @@ const (
 	execHashMaxFile   = 256 * 1024 * 1024
 	execHashBudget    = 128 * 1024 * 1024
 	execHashCacheSize = 4096
-	execIntervalS     = 30
+	execIntervalS     = 10
 )
 
-// ProcessExecInterval is how often the record is read (seconds).
-const ProcessExecInterval = execIntervalS
+// ProcessExecInterval is how often the record is read. The plan named a
+// push subscription; the record reads by bookmark instead (Windows keeps
+// every 4688/Sysmon 1 in the log, so completeness does not depend on the
+// read rate; a log that wrapped between reads is reported as a gap).
+const ProcessExecInterval = execIntervalS * time.Second
 
 type execHashEntry struct {
 	size  int64
 	mtime time.Time
 	sum   string
+	sig   string
 	used  time.Time
 }
 
@@ -45,19 +48,27 @@ var execHashCache = struct {
 	by map[string]execHashEntry
 }{by: map[string]execHashEntry{}}
 
-// execHashImage returns the image's SHA-256 and its status: ok, unavailable
-// (gone or unreadable: "hash unavailable", never blank), too_large, budget
-// (left for a later sighting), or not_a_file.
-func execHashImage(path string, budget *int64) (string, string) {
-	if path == "" {
-		return "", "unavailable"
+// execImageFacts returns the image's SHA-256, its hash status and its
+// Authenticode status. The file is opened only through openExecImage (local
+// fixed volume, no reparse point, verified final path) and read only through
+// that handle. Hash status: ok, unavailable (gone or unreadable: "hash
+// unavailable", never blank), not_local, not_a_file, too_large, budget (left
+// for a later sighting), or skipped (Sysmon supplied the hash).
+func execImageFacts(path string, wantHash bool, budget *int64) (sum, hashStatus, signature string) {
+	skipped := func(st string) string {
+		if wantHash {
+			return st
+		}
+		return "skipped"
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return "", "unavailable"
+	f, refused := openExecImage(path)
+	if refused != "" {
+		return "", skipped(refused), refused
 	}
-	if !info.Mode().IsRegular() {
-		return "", "not_a_file"
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", skipped("not_a_file"), "not_a_file"
 	}
 	key := strings.ToLower(path)
 	execHashCache.Lock()
@@ -65,27 +76,23 @@ func execHashImage(path string, budget *int64) (string, string) {
 		e.used = execNow()
 		execHashCache.by[key] = e
 		execHashCache.Unlock()
-		return e.sum, "ok"
+		return e.sum, skipped("ok"), e.sig
 	}
 	execHashCache.Unlock()
 	if info.Size() > execHashMaxFile {
-		return "", "too_large"
+		return "", skipped("too_large"), "too_large"
 	}
 	if *budget < info.Size() {
-		return "", "budget"
+		return "", skipped("budget"), "budget"
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", "unavailable"
-	}
-	defer f.Close()
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, execHashMaxFile+1))
 	*budget -= n
 	if err != nil || n != info.Size() {
-		return "", "unavailable"
+		return "", skipped("unavailable"), "unavailable"
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
+	sum = hex.EncodeToString(h.Sum(nil))
+	signature = execSignature(f)
 	execHashCache.Lock()
 	if len(execHashCache.by) >= execHashCacheSize {
 		var oldest string
@@ -97,69 +104,29 @@ func execHashImage(path string, budget *int64) (string, string) {
 		}
 		delete(execHashCache.by, oldest)
 	}
-	execHashCache.by[key] = execHashEntry{size: info.Size(), mtime: info.ModTime(), sum: sum, used: execNow()}
+	execHashCache.by[key] = execHashEntry{size: info.Size(), mtime: info.ModTime(), sum: sum, sig: signature, used: execNow()}
 	execHashCache.Unlock()
-	return sum, "ok"
+	return sum, skipped("ok"), signature
 }
 
 func isExecKey(key string) bool { return strings.HasPrefix(key, execKeyPrefix) }
 
-// reconcileExecCursors keeps the record's bookmarks next to those of the
-// event filters. The event collector keeps only its own active keys, so the
-// record's keys are put back while it is on and dropped once it is off (a
-// re-enabled record starts with the five-minute look-back, never replays).
-func reconcileExecCursors(enabled bool, cursors map[string]string, r *Result) {
-	if r.EventCursors == nil {
-		hasExec := false
-		for k := range cursors {
-			if isExecKey(k) {
-				hasExec = true
-				break
-			}
-		}
-		if enabled || !hasExec {
-			return
-		}
-		r.EventCursors = map[string]string{}
-		for k, v := range cursors {
-			if !isExecKey(k) {
-				r.EventCursors[k] = v
-			}
-		}
-		return
-	}
-	for k, v := range cursors {
-		if isExecKey(k) {
-			if enabled {
-				if _, kept := r.EventCursors[k]; !kept {
-					r.EventCursors[k] = v
-				}
-			} else {
-				delete(r.EventCursors, k)
-			}
-		}
-	}
+// CollectProcessExec reads the execution record once. Its bookmarks live in
+// the record's own spool (separate from the main queue), so the cursors in
+// and out are the record's only; a source no longer configured is dropped
+// (re-enabling starts with the five-minute look-back, never replays).
+func CollectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, cursors map[string]string) Result {
+	r := Result{Metrics: []model.Metric{}, Inventory: map[string]any{}, Errors: map[string]string{}}
+	started := time.Now()
+	before := cloneStringMap(r.Errors)
+	collectProcessExec(ctx, cfg, cursors, &r)
+	recordRun("process_exec", started, time.Since(started), newErrors(before, r.Errors))
+	return r
 }
 
 func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, cursors map[string]string, r *Result) {
-	if r.EventCursors == nil {
-		r.EventCursors = map[string]string{}
-		for k, v := range cursors {
-			if !isExecKey(k) {
-				r.EventCursors[k] = v
-			}
-		}
-	}
+	r.EventCursors = map[string]string{}
 	queries := execQueries(cfg)
-	active := map[string]bool{}
-	for _, q := range queries {
-		active[q.Key] = true
-	}
-	for k := range r.EventCursors {
-		if isExecKey(k) && !active[k] {
-			delete(r.EventCursors, k)
-		}
-	}
 	maxEvents := bounded(cfg.MaxEvents, execDefaultEvents, execMaxEvents)
 	maxBytes := bounded(cfg.MaxBytes, execDefaultBytes, execMaxBytes)
 	mode := execCommandLineMode(cfg)
@@ -206,16 +173,20 @@ func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, curso
 				r.EventCursors[q.Key] = ev.Bookmark
 				continue
 			}
-			if rec["action"] == "start" && rec["hash_status"] == nil {
+			if rec["action"] == "start" {
 				if cfg.Hash {
 					image, _ := rec["image"].(string)
-					sum, st := execHashImage(image, &hashBudget)
-					rec["hash_status"] = st
-					if sum != "" {
-						rec["sha256"], rec["hash_source"] = sum, "agent"
+					fromSysmon := rec["hash_status"] != nil
+					sum, st, sig := execImageFacts(image, !fromSysmon, &hashBudget)
+					rec["signature"] = sig
+					if !fromSysmon {
+						rec["hash_status"] = st
+						if sum != "" {
+							rec["sha256"], rec["hash_source"] = sum, "agent"
+						}
 					}
-				} else {
-					rec["hash_status"] = "disabled"
+				} else if rec["hash_status"] == nil {
+					rec["hash_status"], rec["signature"] = "disabled", "disabled"
 				}
 			}
 			metric := model.Metric{Kind: "process_exec", Timestamp: time.Now().UTC(), Data: rec}

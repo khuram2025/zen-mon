@@ -190,12 +190,6 @@ func CollectWithEventCursors(ctx context.Context, cfg config.Config, cursors map
 			}
 		})
 	}
-	// The process execution record has its own bookmarks (exec: keys) next to
-	// the event filters' and is read every 30 seconds while it is on.
-	reconcileExecCursors(cfg.Collectors.ProcessExec.Enabled, cursors, &r)
-	if cfg.Collectors.ProcessExec.Enabled && due("process_exec", execIntervalS, now) {
-		run("process_exec", func() { collectProcessExec(ctx, cfg.Collectors.ProcessExec, cursors, &r) })
-	}
 	if cfg.Collectors.Inventory.Enabled && due("inventory", cfg.Collectors.Inventory.IntervalSeconds, now) {
 		run("inventory", func() { collectInventory(ctx, &r) })
 	}
