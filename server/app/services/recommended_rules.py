@@ -182,6 +182,46 @@ CATALOGUE: list[dict[str, Any]] = [
      "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
      "recovery_alert": False, "cooldown": 900,
      "event_match": {"channel": "Security", "event_ids": [4720]}},
+    # File integrity changes (file_change_alerts, migrate-234). They fire only on
+    # folders the server's file integrity policy watches.
+    {"key": "file_program_added", "family": "server", "name": "Program added or changed in a watched folder",
+     "description": "A program or script (exe, dll, sys, msi, PowerShell, batch, VBScript…) was added, replaced "
+                    "or renamed in a folder the server's file integrity policy watches. Programs with a valid "
+                    "signature from Microsoft are left out. Windows agents 1.19.0 and later.",
+     "metric": "host_file_change", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 900,
+     "file_match": {"actions": ["created", "modified", "renamed"],
+                    "extensions": ["bat", "cmd", "com", "dll", "exe", "hta", "msi", "ps1", "psm1", "scr", "sys",
+                                   "vbs"],
+                    "trusted_publishers": ["Microsoft Corporation", "Microsoft Windows"]}},
+    {"key": "file_web_script_added", "family": "server", "name": "Web page or script added or changed",
+     "description": "A server-side web page or handler (aspx, ashx, asmx, asp, cshtml, php, jsp…) was added, "
+                    "replaced or renamed in a folder the file integrity policy watches: on a web server this is "
+                    "how a web shell arrives. Expect it during deployments (use a maintenance window).",
+     "metric": "host_file_change", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "critical", "priority": "P2",
+     "recovery_alert": False, "cooldown": 900,
+     "file_match": {"actions": ["created", "modified", "renamed"],
+                    "extensions": ["asa", "asax", "ascx", "ashx", "asmx", "asp", "aspx", "cer", "cshtml", "jsp",
+                                   "php", "shtml", "soap", "svc", "vbhtml"]}},
+    {"key": "file_web_config_changed", "family": "server", "name": "Web server configuration changed",
+     "description": "A web.config or IIS applicationHost.config file was added, changed, renamed, deleted or had "
+                    "its permissions changed in a folder the file integrity policy watches (application pools, "
+                    "sites, handlers and authentication live there).",
+     "metric": "host_file_change", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 900,
+     "file_match": {"actions": ["created", "modified", "renamed", "deleted", "permissions_changed"],
+                    "names": ["web.config", "applicationHost.config", "administration.config",
+                              "redirection.config"]}},
+    {"key": "file_permissions_changed", "family": "server", "name": "File permissions changed in a watched folder",
+     "description": "The owner or access list of a file or folder changed in a folder the file integrity policy "
+                    "watches.",
+     "metric": "host_file_change", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 3600,
+     "file_match": {"actions": ["permissions_changed"]}},
     # Combined rules (multi-condition rules phase 3): one alert naming both readings.
     {"key": "server_under_pressure", "family": "server", "name": "Server under pressure",
      "description": "CPU and memory both above 90% for 5 minutes on a server: one alert naming both readings.",
@@ -210,7 +250,7 @@ _RULES_SQL = """
     SELECT id::text, name, enabled, metric, operator, threshold, trigger_on, trap_oid, severity,
            pack_key, pack_accepted, device_id, group_id, device_type, location, scope_tag,
            server_id, service_check_id, service_check_group_id, profile_id, if_role, target,
-           event_match
+           event_match, file_match
       FROM alert_rules
 """
 
@@ -247,6 +287,20 @@ def covers(rule: dict, item: dict) -> bool:
         return bool(have and not have.get("provider") and not have.get("field")
                     and have["channel"].casefold() == want["channel"].casefold()
                     and set(want["event_ids"]) <= set(have["event_ids"]))
+    if item["metric"] == "host_file_change":
+        # Covered by a rule that matches at least the same changes: every
+        # recommended kind of change, no folder, no narrower extension or name
+        # list, and no publisher trusted that the recommendation does not trust.
+        from app.services import file_change_alerts as fca
+        have, want = fca.parse(rule.get("file_match")), item["file_match"]
+        if not have or have.get("folder") or not set(want["actions"]) <= set(have["actions"]):
+            return False
+        for key in ("extensions", "names"):
+            mine = {v.casefold() for v in have.get(key) or []}
+            if mine and not (want.get(key) and {v.casefold() for v in want[key]} <= mine):
+                return False
+        trusts = {v.casefold() for v in have.get("trusted_publishers") or []}
+        return trusts <= {v.casefold() for v in want.get("trusted_publishers") or []}
     if item["metric"] in _LEVELLED_METRICS and rule.get("severity") != item["severity"]:
         # Warning and critical recommendations on one metric are separate rules.
         return False
@@ -286,5 +340,5 @@ async def state(db: AsyncSession) -> list[dict]:
 def accepted_record(item: dict) -> str:
     keep = ("metric", "operator", "threshold", "trigger_on", "trap_oid", "min_duration",
             "clear_duration", "severity", "priority", "recovery_alert", "cooldown", "condition_tree",
-            "subject_type", "event_match")
+            "subject_type", "event_match", "file_match")
     return json.dumps({k: item.get(k) for k in keep})

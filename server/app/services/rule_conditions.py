@@ -142,6 +142,7 @@ _ALONE = {
     "host_shutdown": "A restart or shutdown is an event; it needs a rule of its own",
     "host_agent_offline": "Agent offline needs a rule of its own (it is judged on the agent heartbeat)",
     "host_windows_event": "A Windows event is an event; it needs a rule of its own",
+    "host_file_change": "A file change is an event; it needs a rule of its own",
 }
 _LOW = ("<", "<=", "lt", "lte")
 _HIGH = (">", ">=", "gt", "gte")

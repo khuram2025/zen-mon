@@ -198,7 +198,7 @@ FAMILY_LABELS = {
     "hardware": "Hardware", "reboot": "Reboots and restarts", "network": "Network protocols",
     "process": "Processes and services", "apm": "Application performance",
     "endpoint": "Endpoints", "netpath": "Network paths", "netflow": "Traffic",
-    "trap": "SNMP traps", "syslog": "Syslog", "windows_event": "Windows events",
+    "trap": "SNMP traps", "syslog": "Syslog", "windows_event": "Windows events", "file_change": "File changes",
     "template": "Template metrics",
     "configuration": "Configuration", "virtualization": "Virtualisation", "other": "Other",
 }
@@ -217,6 +217,7 @@ _FAMILY_EXACT = {
     "bgp_neighbor_down": "network",
     "host_service_down": "process", "host_process_down": "process",
     "trap": "trap", "syslog": "syslog", "host_windows_event": "windows_event",
+    "host_file_change": "file_change",
     "vm_host_disconnected": "virtualization", "vm_datastore_pct": "virtualization",
     "vm_alarm": "virtualization",
 }

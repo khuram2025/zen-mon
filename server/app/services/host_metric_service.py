@@ -1506,6 +1506,11 @@ async def ingest_host_metric_batch(
     # batch that receives a successful HTTP response with rejected samples.
     accepted = await _persist_metric_groups(agent_id, server_id, batch.batch_id, by_kind)
 
+    if by_kind.get("file_event"):
+        # Alert rules on file changes (migrate-234): matches wait for the evaluator.
+        from app.services import file_change_alerts
+        await file_change_alerts.record_matches(db, server_id, by_kind["file_event"])
+
     if by_kind.get("event_detail") or (batch.inventory or {}).get("event_collection"):
         try:
             await server_event_service.ingest_state(db, server_id, agent_id, by_kind.get("event_detail", []), batch.inventory)

@@ -40,6 +40,12 @@ event IDs and optionally a provider and one event field; it is required for
 that metric and refused for every other one. They are stored as ">= 1" and are
 event alerts: one open row per server, channel and event ID, repeats counted,
 paging again after ``cooldown``; no clear level or hold applies.
+
+File change rules (``host_file_change``, migrate-234,
+``app.services.file_change_alerts``) work the same way on file integrity
+changes: ``file_match`` names the kinds of change and optionally a folder,
+extensions, file names and trusted publishers; one open row per server and
+kind of change.
 """
 
 from __future__ import annotations
@@ -61,6 +67,7 @@ from app.services import alert_rule_scope as rs
 from app.services import rule_conditions as rc
 from app.services import alert_rule_exclusions as rx
 from app.services import host_depth_metrics as hdm
+from app.services import file_change_alerts as fca
 from app.services import windows_event_alerts as wea
 from app.services.alert_priority import priority_for
 from app.services.audit_service import write_audit_log
@@ -76,7 +83,9 @@ _METRIC = ("^(host_cpu_pct|host_memory_pct|host_filesystem_pct|host_disk_util_pc
            "|host_swap_pct|host_disk_latency_ms|host_nic_errors|host_clock_skew_s|host_fs_days_left"
            "|host_auto_service_stopped"
            # Collected Windows events (migrate-222; windows_event_alerts).
-           "|host_windows_event)$")
+           "|host_windows_event"
+           # File integrity changes (migrate-234; file_change_alerts).
+           "|host_file_change)$")
 _OPERATOR = "^(gt|gte|lt|lte|eq|neq|>|<|>=|<=|==|!=)$"
 _HHMM = "^([01][0-9]|2[0-3]):[0-5][0-9]$"
 
@@ -84,7 +93,8 @@ _COLUMNS = (
     "id, name, description, enabled, metric, operator, threshold, "
     "severity, min_duration, clear_duration, cooldown, notify_channels, server_id, target, "
     "recovery_alert, conditions, condition_logic, condition_tree, priority, escalation_policy_id, "
-    "schedule_start, schedule_end, schedule_days, scope_tag, group_id, event_match, created_at, updated_at"
+    "schedule_start, schedule_end, schedule_days, scope_tag, group_id, event_match, file_match, "
+    "created_at, updated_at"
 )
 # Threshold metrics: the ones a reset threshold and clear hold apply to.
 _PCT_METRICS = ("host_cpu_pct", "host_memory_pct", "host_filesystem_pct", "host_disk_util_pct",
@@ -102,10 +112,11 @@ def _metric_rule(metric, operator, threshold, target):
       is optional and lists service name patterns to leave out.
     * host_fs_days_left is "fewer than N days until full": < or <=, N > 0.
     * host_windows_event fires on a matching event: always ">= 1".
+    * host_file_change fires on a matching file change: always ">= 1".
     """
     if metric == "host_auto_service_stopped":
         return "gt", 0.0
-    if metric == wea.METRIC:
+    if metric in (wea.METRIC, fca.METRIC):
         return "gte", 1.0
     if metric == "host_fs_days_left":
         if operator not in _LOW_OPS:
@@ -128,6 +139,19 @@ def _event_match(metric, raw) -> Optional[str]:
     try:
         return json.dumps(wea.validate_match(raw))
     except wea.MatchError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _file_match(metric, raw) -> Optional[str]:
+    """The stored file_match (JSON) of a rule: required for file change rules,
+    refused for every other metric."""
+    if metric != fca.METRIC:
+        if raw:
+            raise HTTPException(422, "Only a file change rule matches file changes")
+        return None
+    try:
+        return json.dumps(fca.validate_match(raw))
+    except fca.MatchError as exc:
         raise HTTPException(422, str(exc)) from exc
 
 
@@ -171,6 +195,8 @@ class HostRuleCreate(BaseModel):
     target: Optional[str] = None
     # Windows event rules only: {"channel", "event_ids", "provider"?, "field"?}.
     event_match: Optional[dict] = None
+    # File change rules only: {"actions", "folder"?, "extensions"?, "names"?, "trusted_publishers"?}.
+    file_match: Optional[dict] = None
     # Two or more conditions joined by AND/OR (rule_conditions); None = one condition.
     condition_tree: Optional[dict] = None
     # None = derived from severity (critical -> P2, warning -> P3, info -> P4).
@@ -199,6 +225,7 @@ class HostRuleUpdate(BaseModel):
     notify_channels: Optional[list[str]] = None
     target: Optional[str] = None
     event_match: Optional[dict] = None
+    file_match: Optional[dict] = None
     # A tree makes the rule combined; an explicit null makes it single again.
     condition_tree: Optional[dict] = None
     priority: Optional[str] = Field(None, pattern="^P[1-4]$")
@@ -341,6 +368,9 @@ def _row(r) -> dict:
         "event_match": wea.parse(getattr(r, "event_match", None)),
         "event_label": (wea.describe(wea.parse(getattr(r, "event_match", None)))
                         if r.metric == wea.METRIC else None),
+        "file_match": fca.parse(getattr(r, "file_match", None)),
+        "file_label": (fca.describe(fca.parse(getattr(r, "file_match", None)))
+                       if r.metric == fca.METRIC else None),
         "created_at": r.created_at,
         "updated_at": r.updated_at,
     }
@@ -439,8 +469,10 @@ async def create_host_rule(
             raise HTTPException(422, "A combined rule keeps each condition's clear level on the condition")
         if data.event_match:
             raise HTTPException(422, "A Windows event rule cannot combine conditions")
+        if data.file_match:
+            raise HTTPException(422, "A file change rule cannot combine conditions")
         combined = _tree_columns(_tree_or_422(data.condition_tree))
-        event_match = None
+        event_match = file_match = None
     else:
         if not data.metric:
             raise HTTPException(422, "Choose what the rule watches")
@@ -449,6 +481,7 @@ async def create_host_rule(
         data.target = _service_target(data.metric, data.target)
         data.operator, data.threshold = _metric_rule(data.metric, data.operator, data.threshold, data.target)
         event_match = _event_match(data.metric, data.event_match)
+        file_match = _file_match(data.metric, data.file_match)
         combined = {"condition_tree": None, "metric": data.metric, "operator": data.operator,
                     "threshold": data.threshold, "target": data.target, "condition_logic": "AND",
                     "conditions": _condition_json(data.metric, data.operator, data.threshold,
@@ -462,13 +495,13 @@ async def create_host_rule(
         " min_duration, clear_duration, cooldown, notify_channels, server_id, target, "
         " recovery_alert, conditions, condition_logic, condition_tree, subject_type, "
         " priority, escalation_policy_id, "
-        " schedule_start, schedule_end, schedule_days, scope_tag, group_id, event_match, created_by) "
+        " schedule_start, schedule_end, schedule_days, scope_tag, group_id, event_match, file_match, created_by) "
         "VALUES (:name, :description, :enabled, :metric, :operator, :threshold, :severity, "
         " :min_duration, :clear_duration, :cooldown, CAST(:notify_channels AS jsonb), :server_id, :target, "
         " :recovery_alert, CAST(:conditions AS jsonb), :condition_logic, CAST(:condition_tree AS jsonb), "
         " 'server', :priority, :escalation_policy_id, "
         " :schedule_start, :schedule_end, CAST(:schedule_days AS jsonb), :scope_tag, :group_id, "
-        " CAST(:event_match AS jsonb), :created_by) "
+        " CAST(:event_match AS jsonb), CAST(:file_match AS jsonb), :created_by) "
         f"RETURNING {_COLUMNS}"
     ), {
         "name": data.name, "description": data.description, "enabled": data.enabled,
@@ -485,6 +518,7 @@ async def create_host_rule(
         "schedule_days": _days(data.schedule_days),
         "scope_tag": scope_tag, "group_id": group_id,
         "event_match": event_match,
+        "file_match": file_match,
         "created_by": user.id,
     })).first()
     await write_audit_log(db, actor=user, action="alert_rule.create", resource_type="alert_rule",
@@ -535,10 +569,13 @@ async def update_host_rule(
             raise HTTPException(422, "A combined rule keeps each condition's clear level on the condition")
         if fields.get("event_match"):
             raise HTTPException(422, "A Windows event rule cannot combine conditions")
+        if fields.get("file_match"):
+            raise HTTPException(422, "A file change rule cannot combine conditions")
         for key in ("metric", "operator", "threshold", "target", "reset_threshold"):
             fields.pop(key, None)
         fields.update(_tree_columns(_tree_or_422(new_tree)))
         fields["event_match"] = None
+        fields["file_match"] = None
         fields["subject_type"] = "server"
     else:
         if tree_given and was_combined:
@@ -559,6 +596,11 @@ async def update_host_rule(
             raw = fields.get("event_match") if "event_match" in fields else (
                 wea.parse(before.get("event_match")) if merged.get("metric") == wea.METRIC else None)
             fields["event_match"] = _event_match(merged.get("metric"), raw)
+        if "file_match" in fields or "metric" in fields:
+            merged = {**before, **fields}
+            raw = fields.get("file_match") if "file_match" in fields else (
+                fca.parse(before.get("file_match")) if merged.get("metric") == fca.METRIC else None)
+            fields["file_match"] = _file_match(merged.get("metric"), raw)
         if "target" in fields or "metric" in fields:
             merged = {**before, **fields}
             if merged.get("metric") == "host_service_down":
@@ -588,7 +630,7 @@ async def update_host_rule(
         if k == "notify_channels":
             sets.append("notify_channels = CAST(:notify_channels AS jsonb)")
             params["notify_channels"] = _channels(v)
-        elif k in ("conditions", "condition_tree", "event_match"):
+        elif k in ("conditions", "condition_tree", "event_match", "file_match"):
             sets.append(f"{k} = CAST(:{k} AS jsonb)")
             params[k] = v
         elif k == "escalation_policy_id":

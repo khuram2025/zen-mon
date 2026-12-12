@@ -15,7 +15,8 @@ This sweep resolves an OPEN event alert whose last occurrence
   (``metadata.udt_dedupe`` of those kinds; port capacity is a level with its
   own recovery and is never expired),
 * NCM configuration-change rows (``metadata.ncm_event = 'config.changed'``),
-* Windows event rows of server rules (``metadata.win_event``, migrate-222).
+* Windows event rows of server rules (``metadata.win_event``, migrate-222),
+* file change rows of server rules (``metadata.file_change``, migrate-234).
 
 Nothing else: baseline anomalies, metric and status incidents, NCM backup
 failures (which recover on the next good backup) and notices are untouched.
@@ -119,7 +120,8 @@ def policy_sentence(s: dict) -> str:
 # ── Selection ────────────────────────────────────────────────────────────────
 
 def event_kind_sql(a: str = "a") -> str:
-    """The event-alert kind of row ``a`` ('trap', 'syslog', 'udt', 'ncm_change', 'windows_event'),
+    """The event-alert kind of row ``a`` ('trap', 'syslog', 'udt', 'ncm_change', 'windows_event',
+    'file_change'),
     NULL for everything that is not an expirable event alert."""
     kinds = ", ".join(f"'{k}'" for k in UDT_EVENT_KINDS)
     return (
@@ -129,6 +131,7 @@ def event_kind_sql(a: str = "a") -> str:
         f" WHEN COALESCE({a}.metadata->>'ncm', 'false') = 'true'"
         f" AND {a}.metadata->>'ncm_event' = 'config.changed' THEN 'ncm_change'"
         f" WHEN {a}.metadata->>'win_event' IS NOT NULL THEN 'windows_event'"
+        f" WHEN {a}.metadata->>'file_change' IS NOT NULL THEN 'file_change'"
         f" END"
     )
 

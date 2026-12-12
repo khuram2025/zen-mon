@@ -61,4 +61,25 @@ Programs started from such a file are still in the execution record (`docs/proce
   - **OK**: otherwise, also while a folder records its first baseline.
 - Retention: category *File changes* (`file_events`), 14 days by default, 1–90, changed on Settings › System status. The table's own TTL is the 14-day default, and the storage watchdog purges the category under disk pressure after flows and process executions.
 
-Not in this phase: alert rules on file changes, the IIS preset (site folders read from `applicationHost.config`), and file changes in fleet search and on the server timeline.
+## Alert rules on file changes
+
+Server rule *File changed in a watched folder* (metric `host_file_change`, migrate-234, `app.services.file_change_alerts`). A rule matches changes the agents already report, and never makes an agent watch more folders. It has the same lifecycle as Windows event rules (`docs/windows-event-alerts.md`).
+
+- **What it matches** (`alert_rules.file_match`): the kinds of change (added, changed, renamed, deleted, permissions changed; at least one), and optionally:
+  - a folder (a drive-letter path; the change must be in it or below),
+  - up to 30 extensions,
+  - up to 20 exact file names,
+  - up to 20 trusted publishers.
+
+  Comparisons ignore case. A rename matches on its new or its old path. A transient pair (created and deleted before it was compared) matches like any change.
+- **Trusted publishers**: a file whose embedded signature is valid (`signed`) and whose signer is one of them never matches, so updates of signed programs from named vendors stay quiet. A catalog signature, an untrusted or invalid signature, a missing publisher name or an unhashed file never counts as trusted.
+- **Ingest** records matches in `server_file_matches`: at most 10 rows per rule, kind of change and batch, with the rest counted. Matching never fails ingest; a batch replay adds nothing.
+- **The host evaluator** applies scope (server, tag, group), exclusions and maintenance. A change on a server in a maintenance window stays in the file change record, but its match is `not_judged` and nothing pages. A match first seen more than an hour after it arrived is `stale` and raises nothing. Otherwise there is one event alert per rule, server and kind of change (`metadata.file_change`; dedupe `rule:<id>:file:<action>`). Repeats are counted on the open alert and page again only after the rule's cooldown. A file change never recovers: `alert_expiry` closes the alert silently after the event-alert window without a new change. Matches are kept 7 days.
+- **Recommended rules** (Alert rules › Recommended, off until accepted):
+  - *Program added or changed in a watched folder*: exe, dll, sys, msi, PowerShell, batch, VBScript and similar; programs with a valid Microsoft signature are left out.
+  - *Web page or script added or changed*: aspx, ashx, asmx, asp, cshtml, php, jsp and similar; critical, P2.
+  - *Web server configuration changed*: web.config, applicationHost.config, administration.config, redirection.config.
+  - *File permissions changed in a watched folder*.
+- A file change rule is a rule of its own: it never combines with other conditions.
+
+Not in this phase: file changes in fleet search.

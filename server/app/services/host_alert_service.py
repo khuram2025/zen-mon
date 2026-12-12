@@ -1822,8 +1822,10 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
     device_links: dict | None = None      # combined rules: server -> linked device
     linked_devices: dict = {}
     lifecycle = None
+    from app.services import file_change_alerts as fca
     from app.services import windows_event_alerts as wea
     windows_pruned = False
+    files_pruned = False
     signals: dict | None = None
     since = 0.0
     counts = {"raised": 0, "resolved": 0}
@@ -1903,6 +1905,16 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
                 await wea.prune(db, now)
                 windows_pruned = True
             await wea.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
+                                    servers=servers, ips=ips, branding=branding)
+            await db.commit()
+            continue
+
+        if rule.metric == fca.METRIC:
+            # File integrity changes (migrate-234): event alerts, one open row per kind of change.
+            if not files_pruned:
+                await fca.prune(db, now)
+                files_pruned = True
+            await fca.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
                                     servers=servers, ips=ips, branding=branding)
             await db.commit()
             continue
