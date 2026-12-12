@@ -22,10 +22,12 @@ export const DEFAULT_SILENCE_SECONDS = 180
 export const MIN_SILENCE_SECONDS = 90
 
 /** One line describing when the rule fires, for the rule list and the Review step. */
-export function serverRuleCondition(r: { metric: string; operator?: string | null; threshold?: number | null; target?: string | null; min_duration?: number | null; condition_tree?: ServerTree | null; event_match?: EventMatch | null }): string {
+export function serverRuleCondition(r: { metric: string; operator?: string | null; threshold?: number | null; target?: string | null; min_duration?: number | null; condition_tree?: ServerTree | null; event_match?: EventMatch | null; file_match?: FileMatch | null; exec_match?: ExecMatch | null }): string {
   if (r.condition_tree && Array.isArray(r.condition_tree.items)) return serverTreeLabel(r.condition_tree)
   const kind = serverMetricKind(r.metric)
   if (kind === 'winevent') return eventMatchLabel(r.event_match)
+  if (kind === 'filechange') return fileMatchLabel(r.file_match)
+  if (kind === 'procexec') return execMatchLabel(r.exec_match)
   if (kind === 'svc') return serviceRuleLabel(r.target)
   if (kind === 'proc') return `Process ${r.target || '?'} not running`
   if (kind === 'event') return serverMetricLabel(r.metric)
@@ -109,6 +111,200 @@ export function eventMatchLabel(m: EventMatch | null | undefined): string {
   if (m.provider) words += ` from ${m.provider}`
   if (m.field) words += ` where ${m.field.name} is ${m.field.value}`
   return words
+}
+
+/* ── File change rules (host_file_change, migrate-234; server: file_change_alerts) ──────────── */
+
+export const FILE_ACTIONS = ['created', 'modified', 'renamed', 'deleted', 'permissions_changed'] as const
+export type FileAction = typeof FILE_ACTIONS[number]
+export const FILE_ACTION_WORDS: Record<FileAction, string> = {
+  created: 'added', modified: 'changed', renamed: 'renamed', deleted: 'deleted', permissions_changed: 'permissions changed',
+}
+/** Limits of one rule (file_change_alerts.MAX_EXTENSIONS / MAX_NAMES / MAX_PUBLISHERS). */
+export const MAX_FILE_EXTENSIONS = 30
+export const MAX_FILE_NAMES = 20
+export const MAX_TRUSTED_PUBLISHERS = 20
+
+/** What a file change rule matches, as stored (``alert_rules.file_match``). */
+export type FileMatch = { actions: FileAction[]; folder?: string; extensions?: string[]; names?: string[]; trusted_publishers?: string[] }
+
+/** The editor's fields: lists as typed, comma separated. */
+export type FileMatchDraft = { actions: FileAction[]; folder: string; extensions: string; names: string; trusted_publishers: string }
+
+export const EMPTY_FILE_MATCH: FileMatchDraft = { actions: ['created', 'modified', 'renamed'], folder: '', extensions: '', names: '', trusted_publishers: '' }
+
+function fileList(text: string): string[] {
+  const out: string[] = []
+  for (const part of String(text || '').split(',')) {
+    const v = part.trim()
+    if (v && !out.includes(v)) out.push(v)
+  }
+  return out
+}
+
+const FILE_FOLDER = /^[A-Za-z]:\\(?:[^\\/:*?"<>|\u0000-\u001f]+(?:\\[^\\/:*?"<>|\u0000-\u001f]+)*)?$/
+
+/** The folder as stored ("C:" becomes "C:\\", a trailing backslash is dropped), or null when it is not one. */
+export function fileFolder(text: string): string | null {
+  let f = String(text || '').trim().replace(/\\+$/, '')
+  if (!f) return ''
+  if (/^[A-Za-z]:$/.test(f)) f += '\\'
+  if (f.length > 260 || !FILE_FOLDER.test(f) || f.split('\\').some((p) => p === '.' || p === '..')) return null
+  return f
+}
+
+/** What stops the match from being saved, or null (mirrors file_change_alerts.validate_match). */
+export function fileMatchProblem(d: FileMatchDraft): string | null {
+  if (!d.actions.length) return 'Choose at least one kind of change.'
+  if (fileFolder(d.folder) === null) return 'The folder must be a local drive-letter path such as C:\\inetpub.'
+  const exts = fileList(d.extensions).map((e) => e.toLowerCase().replace(/^\./, ''))
+  if (exts.some((e) => !/^[a-z0-9_-]{1,16}$/.test(e))) return 'An extension is letters and digits only, such as exe or aspx.'
+  if (exts.length > MAX_FILE_EXTENSIONS) return `A rule matches at most ${MAX_FILE_EXTENSIONS} extensions.`
+  const names = fileList(d.names)
+  if (names.some((n) => n.length > 255 || /[\\/:*?"<>|]/.test(n) || n === '.' || n === '..')) return 'A file name is a name only, without a folder or wildcards.'
+  if (names.length > MAX_FILE_NAMES) return `A rule matches at most ${MAX_FILE_NAMES} file names.`
+  const pubs = fileList(d.trusted_publishers)
+  if (pubs.some((p) => p.length > 256)) return 'A publisher name is at most 256 characters.'
+  if (pubs.length > MAX_TRUSTED_PUBLISHERS) return `A rule trusts at most ${MAX_TRUSTED_PUBLISHERS} publishers.`
+  return null
+}
+
+/** The stored match for the draft, or null when it cannot be saved yet. */
+export function fileMatchPayload(d: FileMatchDraft): FileMatch | null {
+  if (fileMatchProblem(d)) return null
+  const out: FileMatch = { actions: FILE_ACTIONS.filter((a) => d.actions.includes(a)) }
+  const folder = fileFolder(d.folder)
+  if (folder) out.folder = folder
+  const exts = [...new Set(fileList(d.extensions).map((e) => e.toLowerCase().replace(/^\./, '')))].sort()
+  if (exts.length) out.extensions = exts
+  const names = fileList(d.names)
+  if (names.length) out.names = names
+  const pubs = fileList(d.trusted_publishers)
+  if (pubs.length) out.trusted_publishers = pubs
+  return out
+}
+
+/** The editor's fields for a stored match (the default draft for none). */
+export function fileMatchDraft(m: FileMatch | null | undefined): FileMatchDraft {
+  if (!m || !Array.isArray(m.actions) || !m.actions.length) return { ...EMPTY_FILE_MATCH, actions: [...EMPTY_FILE_MATCH.actions] }
+  return { actions: [...m.actions], folder: m.folder || '', extensions: (m.extensions || []).join(', '),
+    names: (m.names || []).join(', '), trusted_publishers: (m.trusted_publishers || []).join(', ') }
+}
+
+/** "Files added or renamed under C:\\inetpub (.aspx), except programs signed by X" (file_change_alerts.describe). */
+export function fileMatchLabel(m: FileMatch | null | undefined): string {
+  if (!m || !m.actions?.length) return 'File change'
+  const acts = m.actions.map((a) => FILE_ACTION_WORDS[a] || a)
+  let what = 'Files ' + (acts.length > 1 ? `${acts.slice(0, -1).join(', ')} or ${acts[acts.length - 1]}` : acts[0])
+  if (m.names?.length) what = `${m.names.join(', ')} ${acts.join(' or ')}`
+  if (m.folder) what += ` under ${m.folder}`
+  if (m.extensions?.length) what += ` (${m.extensions.map((e) => '.' + e).join(', ')})`
+  if (m.trusted_publishers?.length) what += `, except programs signed by ${m.trusted_publishers.join(', ')}`
+  return what
+}
+
+/* ── Process execution rules (host_process_exec, migrate-236; server: process_exec_alerts) ──────────── */
+
+/** Limits of one rule (process_exec_alerts.MAX_NAMES / MAX_FRAGMENTS / MAX_PUBLISHERS). */
+export const MAX_EXEC_NAMES = 20
+export const MAX_EXEC_FRAGMENTS = 10
+export const EXEC_FRAGMENT_MIN = 2
+export const EXEC_FRAGMENT_MAX = 128
+
+/** What a process execution rule matches, as stored (``alert_rules.exec_match``). Never a command line. */
+export type ExecMatch = {
+  image_names?: string[]
+  parent_names?: string[]
+  path_contains?: string[]
+  trusted_publishers?: string[]
+  unsigned_only?: boolean
+}
+
+/** The editor's fields: lists as typed, comma separated. */
+export type ExecMatchDraft = {
+  image_names: string
+  parent_names: string
+  path_contains: string
+  trusted_publishers: string
+  unsigned_only: boolean
+}
+
+export const EMPTY_EXEC_MATCH: ExecMatchDraft = { image_names: '', parent_names: '', path_contains: '', trusted_publishers: '', unsigned_only: false }
+
+/** A comma-separated list without blanks or repeats (ignoring case), like process_exec_alerts._list. */
+function execList(text: string): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const part of String(text || '').split(',')) {
+    const v = part.trim()
+    if (v && !seen.has(v.toLowerCase())) {
+      seen.add(v.toLowerCase())
+      out.push(v)
+    }
+  }
+  return out
+}
+
+/** What stops the match from being saved, or null (mirrors process_exec_alerts.validate_match). */
+export function execMatchProblem(d: ExecMatchDraft): string | null {
+  const badName = (n: string) => n.length > 255 || /[\\/:*?"<>|\u0000-\u001f]/.test(n) || n === '.' || n === '..'
+  const images = execList(d.image_names)
+  if (images.some(badName)) return 'Programs: a program is a file name only (such as cmd.exe), without a folder or wildcards.'
+  if (images.length > MAX_EXEC_NAMES) return `A rule matches at most ${MAX_EXEC_NAMES} programs.`
+  const parents = execList(d.parent_names)
+  if (parents.some(badName)) return 'Parent programs: a program is a file name only (such as w3wp.exe), without a folder or wildcards.'
+  if (parents.length > MAX_EXEC_NAMES) return `A rule matches at most ${MAX_EXEC_NAMES} parent programs.`
+  const frags = execList(d.path_contains)
+  if (frags.some((f) => f.length < EXEC_FRAGMENT_MIN || f.length > EXEC_FRAGMENT_MAX || /[*?"<>|\u0000-\u001f]/.test(f))) {
+    return `A path fragment is plain text of ${EXEC_FRAGMENT_MIN} to ${EXEC_FRAGMENT_MAX} characters, without wildcards, such as \\temp\\.`
+  }
+  if (frags.length > MAX_EXEC_FRAGMENTS) return `A rule matches at most ${MAX_EXEC_FRAGMENTS} path fragments.`
+  if (!images.length && !parents.length && !frags.length) return 'Name at least one program, parent program or path fragment.'
+  const pubs = execList(d.trusted_publishers)
+  if (pubs.some((p) => p.length > 256)) return 'A publisher name is at most 256 characters.'
+  if (pubs.length > MAX_TRUSTED_PUBLISHERS) return `A rule trusts at most ${MAX_TRUSTED_PUBLISHERS} publishers.`
+  return null
+}
+
+/** The stored match for the draft, or null when it cannot be saved yet. */
+export function execMatchPayload(d: ExecMatchDraft): ExecMatch | null {
+  if (execMatchProblem(d)) return null
+  const out: ExecMatch = {}
+  const images = execList(d.image_names)
+  if (images.length) out.image_names = images
+  const parents = execList(d.parent_names)
+  if (parents.length) out.parent_names = parents
+  const frags = execList(d.path_contains)
+  if (frags.length) out.path_contains = frags
+  const pubs = execList(d.trusted_publishers)
+  if (pubs.length) out.trusted_publishers = pubs
+  if (d.unsigned_only) out.unsigned_only = true
+  return out
+}
+
+/** The editor's fields for a stored match (the empty draft for none). */
+export function execMatchDraft(m: ExecMatch | null | undefined): ExecMatchDraft {
+  if (!m || typeof m !== 'object') return { ...EMPTY_EXEC_MATCH }
+  return {
+    image_names: (m.image_names || []).join(', '), parent_names: (m.parent_names || []).join(', '),
+    path_contains: (m.path_contains || []).join(', '), trusted_publishers: (m.trusted_publishers || []).join(', '),
+    unsigned_only: m.unsigned_only === true,
+  }
+}
+
+function execOr(items: string[]): string {
+  return items.length === 1 ? items[0] : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`
+}
+
+/** "cmd.exe or powershell.exe started by w3wp.exe" (process_exec_alerts.describe). */
+export function execMatchLabel(m: ExecMatch | null | undefined): string {
+  if (!m || !(m.image_names?.length || m.parent_names?.length || m.path_contains?.length)) return 'Process started'
+  let what = `${m.image_names?.length ? execOr(m.image_names) : 'Program'} started`
+  if (m.parent_names?.length) what += ` by ${execOr(m.parent_names)}`
+  if (m.path_contains?.length) what += ` from a path containing ${execOr(m.path_contains)}`
+  if (m.unsigned_only) what += ', not signed'
+  if (m.trusted_publishers?.length) what += `, except programs signed by ${m.trusted_publishers.join(', ')}`
+  return what
 }
 
 /* ── Combined rules (condition_tree, migrate-211/212; the shared model is conditionTree.ts) ──────────── */
@@ -253,6 +449,10 @@ export type ServerDraft = {
   condition_tree?: ServerTree | null
   /** Windows event rules: what the rule matches. */
   event_match?: EventMatchDraft
+  /** File change rules: what the rule matches. */
+  file_match?: FileMatchDraft
+  /** Process execution rules: what the rule matches. */
+  exec_match?: ExecMatchDraft
 }
 
 /** Defaults when changing what a server rule watches; preserve valid zero values between percent metrics. */
@@ -261,7 +461,7 @@ export function serverWatchChange(s: Pick<ServerDraft, 'conditions' | 'min_durat
   const previousKind = serverMetricKind(current?.metric)
   const nextKind = serverMetricKind(metric)
   // Events have no recovery: restarts close after their auto-clear time, Windows events expire.
-  const eventKind = (k: ServerMetricKind) => k === 'event' || k === 'winevent'
+  const eventKind = (k: ServerMetricKind) => k === 'event' || k === 'winevent' || k === 'filechange' || k === 'procexec'
   const resetMode = eventKind(nextKind) && !eventKind(previousKind) ? 'none' : s.reset_mode
   const next = serverMetric(metric)
   // A limit carries over only between metrics on the same scale (percent to percent).
@@ -300,6 +500,14 @@ export function serverDraftProblem(s: ServerDraft): { step: 'trigger' | 'scope';
     const problem = eventMatchProblem(s.event_match || EMPTY_EVENT_MATCH)
     if (problem) return { step: 'trigger', message: problem }
   }
+  if (kind === 'filechange') {
+    const problem = fileMatchProblem(s.file_match || EMPTY_FILE_MATCH)
+    if (problem) return { step: 'trigger', message: problem }
+  }
+  if (kind === 'procexec') {
+    const problem = execMatchProblem(s.exec_match || EMPTY_EXEC_MATCH)
+    if (problem) return { step: 'trigger', message: problem }
+  }
   const spec = serverMetric(c.metric)
   if (kind === 'pct' && isServerPercent(c.metric) && !(Number(c.threshold) >= 0 && Number(c.threshold) <= 100)) {
     return { step: 'trigger', message: 'The threshold is a percentage from 0 to 100.' }
@@ -330,6 +538,8 @@ export function serverRulePayload(s: ServerDraft): Record<string, unknown> {
   const c = s.conditions[0]
   const kind = serverMetricKind(c.metric)
   const pct = kind === 'pct'
+  // Windows events, file changes and process starts: event alerts stored as ">= 1" that never recover.
+  const matchKind = kind === 'winevent' || kind === 'filechange' || kind === 'procexec'
   const scope = serverScopeOf(s)
   const filtered = scope === 'tag' || scope === 'group'
   return {
@@ -337,8 +547,8 @@ export function serverRulePayload(s: ServerDraft): Record<string, unknown> {
     description: s.description || null,
     enabled: s.enabled,
     metric: c.metric,
-    operator: pct ? c.operator : kind === 'winevent' ? 'gte' : 'gt',
-    threshold: pct ? Number(c.threshold) : kind === 'winevent' ? 1 : 0,
+    operator: pct ? c.operator : matchKind ? 'gte' : 'gt',
+    threshold: pct ? Number(c.threshold) : matchKind ? 1 : 0,
     severity: s.severity,
     // flag: heartbeat silence before it fires (0 = the default); auto: a breach hold per service;
     // svc/proc fire on the reported state.
@@ -347,13 +557,16 @@ export function serverRulePayload(s: ServerDraft): Record<string, unknown> {
     // restart/shutdown alert stays open after the last event (auto-clear).
     clear_duration: pct || kind === 'event' || kind === 'auto' ? s.clear_duration : null,
     reset_threshold: pct && c.reset_threshold != null ? Number(c.reset_threshold) : null,
-    // A Windows event never recovers: its alert expires after the event-alert window.
-    recovery_alert: kind === 'winevent' ? false : s.reset_mode === 'auto',
+    // A Windows event, file change or process start never recovers: its alert expires after the event-alert window.
+    recovery_alert: matchKind ? false : s.reset_mode === 'auto',
     cooldown: s.cooldown,
     notify_channels: s.notify_channels,
     server_id: scope === 'one' && s.server_id && s.server_id !== '__pick__' ? s.server_id : null,
     // Windows event rules only (the API refuses it on every other metric).
     event_match: kind === 'winevent' ? eventMatchPayload(s.event_match || EMPTY_EVENT_MATCH) : null,
+    // File change rules only (likewise).
+    file_match: kind === 'filechange' ? fileMatchPayload(s.file_match || EMPTY_FILE_MATCH) : null,
+    exec_match: kind === 'procexec' ? execMatchPayload(s.exec_match || EMPTY_EXEC_MATCH) : null,
     // Sent on every save, so an edit that returns to all servers or one server clears them.
     scope_tag: filtered ? String(s.scope_tag || '').trim() || null : null,
     group_id: filtered ? s.group_id || null : null,
@@ -423,5 +636,7 @@ export function serverRuleCopy(r: any): Record<string, unknown> {
     schedule_days: Array.isArray(r.schedule_days) ? r.schedule_days : [],
     condition_tree: r.condition_tree && Array.isArray(r.condition_tree.items) ? r.condition_tree : null,
     event_match: eventMatchDraft(r.event_match),
+    file_match: fileMatchDraft(r.file_match),
+    exec_match: execMatchDraft(r.exec_match),
   })
 }

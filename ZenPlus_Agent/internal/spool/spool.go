@@ -211,7 +211,75 @@ func (s *Store) withReplayGeneration(generation uint64, mutate func() error) err
 }
 
 func (s *Store) Enqueue(batchID string, payload []byte, maxBytes int64) (uint64, error) {
-	return s.enqueue(batchID, payload, maxBytes, nil)
+	return s.enqueue(batchID, payload, maxBytes, nil, nil)
+}
+
+// StateChange edits one named state bucket (for example the file integrity
+// baseline): Reset empties it first, then Delete and Put apply.
+type StateChange struct {
+	Bucket string
+	Reset  bool
+	Put    map[string][]byte
+	Delete []string
+}
+
+func (c StateChange) apply(tx *bolt.Tx) error {
+	if c.Bucket == "" || c.Bucket == string(bucketBatches) || c.Bucket == string(bucketMeta) || c.Bucket == string(bucketQuarantine) {
+		return fmt.Errorf("invalid state bucket %q", c.Bucket)
+	}
+	name := []byte("state_" + c.Bucket)
+	if c.Reset {
+		if tx.Bucket(name) != nil {
+			if err := tx.DeleteBucket(name); err != nil {
+				return err
+			}
+		}
+	}
+	b, err := tx.CreateBucketIfNotExists(name)
+	if err != nil {
+		return err
+	}
+	for _, k := range c.Delete {
+		if err := b.Delete([]byte(k)); err != nil {
+			return err
+		}
+	}
+	for k, v := range c.Put {
+		if err := b.Put([]byte(k), v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// EnqueueWithState queues a batch and applies the state change in one
+// transaction: the state never moves past what was queued. Like event
+// checkpoints, a full queue refuses the batch (and the change) instead of
+// deleting unsent batches.
+func (s *Store) EnqueueWithState(batchID string, payload []byte, maxBytes int64, change StateChange) (uint64, error) {
+	return s.enqueue(batchID, payload, maxBytes, nil, &change)
+}
+
+// ApplyState applies a state change without a batch (e.g. a first baseline,
+// which reports nothing).
+func (s *Store) ApplyState(change StateChange) error {
+	return s.db.Update(change.apply)
+}
+
+// StateEntries returns every entry of a state bucket (empty when none).
+func (s *Store) StateEntries(bucket string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte("state_" + bucket))
+		if b == nil {
+			return nil
+		}
+		return b.ForEach(func(k, v []byte) error {
+			out[string(k)] = append([]byte(nil), v...)
+			return nil
+		})
+	})
+	return out, err
 }
 
 func (s *Store) EventCursors() (map[string]string, error) {
@@ -232,16 +300,16 @@ func (s *Store) EnqueueWithEventCursors(batchID string, payload []byte, maxBytes
 	if cursors == nil {
 		cursors = map[string]string{}
 	}
-	return s.enqueue(batchID, payload, maxBytes, cursors)
+	return s.enqueue(batchID, payload, maxBytes, cursors, nil)
 }
 
-func (s *Store) enqueue(batchID string, payload []byte, maxBytes int64, cursors map[string]string) (uint64, error) {
+func (s *Store) enqueue(batchID string, payload []byte, maxBytes int64, cursors map[string]string, state *StateChange) (uint64, error) {
 	if maxBytes > 0 && int64(len(payload)) > maxBytes {
 		return 0, fmt.Errorf("payload size %d exceeds spool limit %d", len(payload), maxBytes)
 	}
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
-	if cursors != nil && maxBytes > 0 && s.indexBytes+int64(len(payload)) > maxBytes {
+	if (cursors != nil || state != nil) && maxBytes > 0 && s.indexBytes+int64(len(payload)) > maxBytes {
 		return 0, fmt.Errorf("event spool full: collection checkpoint retained for retry")
 	}
 	var seq uint64
@@ -258,6 +326,11 @@ func (s *Store) enqueue(batchID string, payload []byte, maxBytes int64, cursors 
 				return fmt.Errorf("event cursor state exceeds limit")
 			}
 			if err := meta.Put([]byte("event_cursors_v1"), encoded); err != nil {
+				return err
+			}
+		}
+		if state != nil {
+			if err := state.apply(tx); err != nil {
 				return err
 			}
 		}

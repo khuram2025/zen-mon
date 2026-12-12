@@ -458,6 +458,11 @@ async def dispatch_to_channels(db: AsyncSession, channel_ids: list, ctx: dict) -
     # regional event time for chat and webhook payloads (notification_context).
     from app.services import notification_context
     ctx = await notification_context.prepare(db, ctx, branding)
+    # SIEM forwarding (docs/siem-forwarding.md): an alert's trigger, repeat and
+    # end are queued for the destinations that take the alerts stream, beside
+    # the channels and before storm/grouping gates. Never raises.
+    from app.services import siem_forwarding
+    await siem_forwarding.enqueue_alert(db, ctx)
 
     kind = dl.kind_from_ctx(ctx)
     keyed = _key_context(ctx)
@@ -1822,8 +1827,12 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
     device_links: dict | None = None      # combined rules: server -> linked device
     linked_devices: dict = {}
     lifecycle = None
+    from app.services import file_change_alerts as fca
+    from app.services import process_exec_alerts as pea
     from app.services import windows_event_alerts as wea
     windows_pruned = False
+    files_pruned = False
+    execs_pruned = False
     signals: dict | None = None
     since = 0.0
     counts = {"raised": 0, "resolved": 0}
@@ -1903,6 +1912,26 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
                 await wea.prune(db, now)
                 windows_pruned = True
             await wea.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
+                                    servers=servers, ips=ips, branding=branding)
+            await db.commit()
+            continue
+
+        if rule.metric == fca.METRIC:
+            # File integrity changes (migrate-234): event alerts, one open row per kind of change.
+            if not files_pruned:
+                await fca.prune(db, now)
+                files_pruned = True
+            await fca.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
+                                    servers=servers, ips=ips, branding=branding)
+            await db.commit()
+            continue
+
+        if rule.metric == pea.METRIC:
+            # Process execution record (migrate-236): event alerts, one open row per image name.
+            if not execs_pruned:
+                await pea.prune(db, now)
+                execs_pruned = True
+            await pea.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
                                     servers=servers, ips=ips, branding=branding)
             await db.commit()
             continue

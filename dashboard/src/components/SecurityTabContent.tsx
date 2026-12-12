@@ -16,6 +16,7 @@ import {
 import { SessionTimeoutCard } from '@/components/security/SessionTimeoutCard'
 import { ProbeTrustCard } from '@/components/ProbeTrustCard'
 import { ManagementAccessCard } from '@/components/ManagementAccessCard'
+import { SiemForwardingCard } from '@/components/settings/SiemForwardingCard'
 import { api } from '@/lib/api'
 import { apiErrorMessage, cn, copyText } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
@@ -78,6 +79,7 @@ export function SecurityTabContent() {
     <TransportSecurity />
     <ProbeTrustCard />
     <ManagementAccessCard />
+    <SiemForwardingCard />
   </div>
 }
 

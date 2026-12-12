@@ -51,8 +51,9 @@ func TestOnlyLinuxAdvertisesSystemdServices(t *testing.T) {
 	if got := platformCapabilities("linux"); len(got) != 1 || got[0] != systemdServicesCapability {
 		t.Fatalf("linux capabilities = %v", got)
 	}
-	if got := platformCapabilities("windows"); len(got) != 4 || got[0] != processExecCapability || got[1] != collectors.FileCheckCapability ||
-		got[2] != collectors.FileCheckV2Capability || got[3] != collectors.PatchInventoryCapability {
+	if got := platformCapabilities("windows"); len(got) != 5 || got[0] != processExecCapability || got[1] != collectors.FileCheckCapability ||
+		got[2] != collectors.FileCheckV2Capability || got[3] != collectors.PatchInventoryCapability ||
+		got[4] != collectors.FileIntegrityCapability {
 		t.Fatalf("windows capabilities = %v", got)
 	}
 	for _, goos := range []string{"darwin"} {

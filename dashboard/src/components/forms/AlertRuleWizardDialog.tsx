@@ -72,6 +72,10 @@ import {
   SERVER_METRICS,
   eventMatchLabel,
   eventMatchPayload,
+  fileMatchLabel,
+  fileMatchPayload,
+  execMatchLabel,
+  execMatchPayload,
   serverAutoReset,
   serverMetric,
   serverOperators,
@@ -87,10 +91,14 @@ import {
   treeFromDraft,
   SERVER_SCOPE_OPTIONS,
   type EventMatchDraft,
+  type FileMatchDraft,
+  type ExecMatchDraft,
   type ServerScopeMode,
   type ServerTree,
 } from './serverAlertRule'
 import { WindowsEventFields } from './WindowsEventFields'
+import { FileChangeFields } from './FileChangeFields'
+import { ProcessExecFields } from './ProcessExecFields'
 import { TagPicker } from '@/components/tags/TagPicker'
 import { ServicePicker } from './ServicePicker'
 import { groupsApi, treeOrder, type DeviceGroup } from '@/pages/groups/api'
@@ -158,6 +166,10 @@ type WizardState = {
   server_scope: 'all' | 'one' | 'tag' | 'group'
   /** Windows event rules (host_windows_event): channel, event IDs, optional provider and field. */
   event_match: EventMatchDraft
+  /** File change rules (host_file_change): kinds of change, folder, extensions, names, trusted publishers. */
+  file_match: FileMatchDraft
+  /** Process execution rules (host_process_exec): programs, parents, path fragments, trusted publishers, unsigned only. */
+  exec_match: ExecMatchDraft
   service_check_id: string
   service_check_group_id: string
   trap_oid: string
@@ -306,6 +318,10 @@ const DEFAULT_STATE: WizardState = {
   server_scope: 'all',
   // Self-contained like ruleToState (scripts evaluate both without imports): serverAlertRule.EMPTY_EVENT_MATCH.
   event_match: { channel: 'Security', event_ids: '', provider: '', field_name: '', field_value: '' },
+  // serverAlertRule.EMPTY_FILE_MATCH, inlined likewise.
+  file_match: { actions: ['created', 'modified', 'renamed'], folder: '', extensions: '', names: '', trusted_publishers: '' },
+  // serverAlertRule.EMPTY_EXEC_MATCH, inlined likewise.
+  exec_match: { image_names: '', parent_names: '', path_contains: '', trusted_publishers: '', unsigned_only: false },
   service_check_id: '',
   service_check_group_id: '',
   trap_oid: '',
@@ -488,6 +504,19 @@ function ruleToState(rule: any): WizardState {
           provider: rule.event_match.provider || '', field_name: rule.event_match.field?.name || '',
           field_value: rule.event_match.field?.value || '' }
       : { channel: 'Security', event_ids: '', provider: '', field_name: '', field_value: '' },
+    // A file change rule's match as editor fields (serverAlertRule.fileMatchDraft, inlined likewise).
+    file_match: rule.file_match && Array.isArray(rule.file_match.actions) && rule.file_match.actions.length
+      ? { actions: [...rule.file_match.actions], folder: rule.file_match.folder || '',
+          extensions: (rule.file_match.extensions || []).join(', '), names: (rule.file_match.names || []).join(', '),
+          trusted_publishers: (rule.file_match.trusted_publishers || []).join(', ') }
+      : { actions: ['created', 'modified', 'renamed'], folder: '', extensions: '', names: '', trusted_publishers: '' },
+    // A process execution rule's match as editor fields (serverAlertRule.execMatchDraft, inlined likewise).
+    exec_match: rule.exec_match && typeof rule.exec_match === 'object'
+      ? { image_names: (rule.exec_match.image_names || []).join(', '), parent_names: (rule.exec_match.parent_names || []).join(', '),
+          path_contains: (rule.exec_match.path_contains || []).join(', '),
+          trusted_publishers: (rule.exec_match.trusted_publishers || []).join(', '),
+          unsigned_only: rule.exec_match.unsigned_only === true }
+      : { image_names: '', parent_names: '', path_contains: '', trusted_publishers: '', unsigned_only: false },
     service_check_id: rule.service_check_id || '',
     service_check_group_id: rule.service_check_group_id || '',
     trap_oid: rule.trap_oid || '',
@@ -665,7 +694,7 @@ export function AlertRuleWizardDialog({
   // Which timer fields this rule's evaluator honours; the others are hidden or explained.
   const timers = ruleTimers({ metric: first0?.metric, conditions: s.source === 'device' ? s.conditions : null })
   // Events that never recover on their own: traps, syslog, Device Tracker and Windows events (they expire) and route changes.
-  const eventOnly = s.source === 'trap' || s.source === 'syslog' || (isServer && serverKind === 'winevent')
+  const eventOnly = s.source === 'trap' || s.source === 'syslog' || (isServer && (serverKind === 'winevent' || serverKind === 'filechange' || serverKind === 'procexec'))
     || (familySource && (timers.closes === 'expires' || timers.closes === 'none'))
   const nfErrors = useMemo(() => (s.source === 'netflow' ? validateNetflowForm(s.nf) : {}), [s.source, s.nf])
 
@@ -748,7 +777,7 @@ export function AlertRuleWizardDialog({
     queryKey: ['alerts', 'event-expiry'],
     queryFn: async () => (await api.get('/alerts/event-expiry')).data,
     enabled: open && (s.source === 'trap' || s.source === 'syslog' || s.source === 'udt'
-      || (s.source === 'server' && serverMetricKind(s.conditions[0]?.metric) === 'winevent')),
+      || (s.source === 'server' && ['winevent', 'filechange', 'procexec'].includes(serverMetricKind(s.conditions[0]?.metric) || ''))),
     staleTime: 60_000,
     retry: false,
   })
@@ -1723,6 +1752,12 @@ export function AlertRuleWizardDialog({
                             group_id: serverScope === 'tag' || serverScope === 'group' ? s.group_id || null : null,
                           }} />
                       )}
+                      {serverKind === 'filechange' && (
+                        <FileChangeFields value={s.file_match} onChange={(file_match) => setS((st) => ({ ...st, file_match }))} />
+                      )}
+                      {serverKind === 'procexec' && (
+                        <ProcessExecFields value={s.exec_match} onChange={(exec_match) => setS((st) => ({ ...st, exec_match }))} />
+                      )}
                       {spec?.hint && <p className="text-xs text-muted">{spec.hint}</p>}
                       {serverKind === 'event' && <p className="text-xs text-muted">Notifies when the agent reports a new OS boot, restart request or shutdown, with the time it happened. A further restart while the alert is open updates the same alert. Historical backfill does not page. Shutdown evidence may arrive after the next boot.</p>}
                       {serverKind === 'flag' && (
@@ -2492,6 +2527,8 @@ export function AlertRuleWizardDialog({
                     })} />
                     {(serverKind === 'pct' || serverKind === 'auto') && <ReviewRow label="Hold time" value={s.min_duration ? `${s.min_duration}s` : 'Immediate'} />}
                     {serverKind === 'winevent' && <ReviewRow label="Matches" value={eventMatchLabel(eventMatchPayload(s.event_match))} />}
+                    {serverKind === 'filechange' && <ReviewRow label="Matches" value={fileMatchLabel(fileMatchPayload(s.file_match))} />}
+                    {serverKind === 'procexec' && <ReviewRow label="Matches" value={execMatchLabel(execMatchPayload(s.exec_match))} />}
                   </>
                 ) : null}
                 {isServer && isLifecycle && (

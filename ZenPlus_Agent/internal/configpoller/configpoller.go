@@ -433,6 +433,19 @@ func applyControllerConfig(current config.Config, remote model.AgentConfigRespon
 	if p := remote.PatchInventory; p != nil {
 		next.Collectors.PatchInventory = config.PatchInventoryConfig{Updates: p.Updates, ScheduledTasks: p.ScheduledTasks}
 	}
+	// ...and file integrity: no policy means off.
+	next.Collectors.FileIntegrity = config.FileIntegrityConfig{}
+	if p := remote.FileIntegrity; p != nil && p.Enabled {
+		next.Collectors.FileIntegrity = config.FileIntegrityConfig{
+			Enabled: true, Paths: make([]config.FileIntegrityPath, 0, len(p.Paths)),
+			Exclude: append([]string(nil), p.Exclude...), MaxFiles: p.MaxFiles,
+			HashBytesPerMinute: p.HashBytesPerMinute, MaxFileBytes: p.MaxFileBytes,
+		}
+		for _, w := range p.Paths {
+			next.Collectors.FileIntegrity.Paths = append(next.Collectors.FileIntegrity.Paths,
+				config.FileIntegrityPath{Path: w.Path, Recursive: w.Recursive})
+		}
+	}
 	applyFeatureFlag(remote.FeatureFlags, "event_details", &next.Collectors.EventLog.DetailsEnabled)
 	if next.Collectors.EventLog.DetailsEnabled {
 		// Event collection has its own traffic budget, independent of a fast CPU policy.

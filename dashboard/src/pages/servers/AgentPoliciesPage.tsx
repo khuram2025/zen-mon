@@ -29,6 +29,8 @@ import {
   type EventFilterMode, type EventLogFilter,
 } from '@/lib/eventLogFilters'
 import type { AgentPolicy, UpdateRing } from '@/types/servers'
+import { fileIntegrityFolderError } from './fileIntegrity'
+import { applyIISPreset, IIS_RECOMMENDED_RULES } from './policyPresets'
 import { useCan } from '@/stores/auth'
 
 type Platform = AgentPolicy['platform']
@@ -266,7 +268,36 @@ type PolicyFormState = {
   process_execution: ProcessExecutionPolicy
   /** Installed updates and scheduled tasks (Windows agent 1.18.0+): off by default. */
   patch_inventory: PatchInventoryPolicy
+  /** File integrity monitoring (Windows agent 1.19.0+): off by default. */
+  file_integrity: FileIntegrityPolicy
 }
+
+/** cardinality_limits.file_integrity (docs/file-integrity.md). Folders are exact local drive-letter folders;
+ *  the agent also keeps them inside its own file check allow list. */
+type FileIntegrityPolicy = {
+  enabled: boolean
+  paths: { path: string; recursive: boolean }[]
+  exclude: string[]
+  max_files: number
+  hash_bytes_per_minute: number
+  max_file_bytes: number
+  /** Also watch the IIS sites' folders and the IIS configuration folder (read by the agent). */
+  iis_sites: boolean
+}
+
+const DEFAULT_FILE_INTEGRITY: FileIntegrityPolicy = {
+  enabled: false, paths: [], exclude: [], max_files: 20000, hash_bytes_per_minute: 256 * 1024 * 1024,
+  max_file_bytes: 64 * 1024 * 1024, iis_sites: false,
+}
+
+function fileIntegrityOf(limits: Record<string, unknown> | null | undefined): FileIntegrityPolicy {
+  const raw = limits?.file_integrity
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_FILE_INTEGRITY, paths: [], exclude: [] }
+  const r = raw as Partial<FileIntegrityPolicy>
+  return { ...DEFAULT_FILE_INTEGRITY, ...r, paths: Array.isArray(r.paths) ? r.paths.map((x) => ({ ...x })) : [],
+    exclude: Array.isArray(r.exclude) ? [...r.exclude] : [] }
+}
+
 
 /** cardinality_limits.patch_inventory (docs/patch-inventory.md). A policy
  *  without it (every policy saved before 1.25.56) collects neither list. */
@@ -318,6 +349,7 @@ const EMPTY_FORM: PolicyFormState = {
   event_profile: 0, event_filter_mode: 'add', event_max_events: 200, event_max_bytes: 262144,
   event_message_bytes: 2048, event_interval_s: 60, process_execution: { ...DEFAULT_PROCESS_EXECUTION },
   patch_inventory: { updates: false, scheduled_tasks: false },
+  file_integrity: { ...DEFAULT_FILE_INTEGRITY, paths: [], exclude: [] },
 }
 
 const splitLines = (v: string) => v.split('\n').map((x) => x.trim()).filter(Boolean)
@@ -470,6 +502,7 @@ function PolicyFormDialog({
         event_interval_s: Number(policy.cardinality_limits?.event_interval_s ?? 60),
         process_execution: processExecutionOf(policy.cardinality_limits),
         patch_inventory: patchInventoryOf(policy.cardinality_limits),
+        file_integrity: fileIntegrityOf(policy.cardinality_limits),
       })
     } else {
       setS(EMPTY_FORM)
@@ -491,7 +524,9 @@ function PolicyFormDialog({
         cardinality_limits: { ...(policy?.cardinality_limits || {}), event_profile: s.event_profile,
           event_filter_mode: s.event_filter_mode, event_max_events: s.event_max_events, event_max_bytes: s.event_max_bytes,
           event_message_bytes: s.event_message_bytes, event_interval_s: s.event_interval_s,
-          process_execution: s.process_execution, patch_inventory: s.patch_inventory },
+          process_execution: s.process_execution, patch_inventory: s.patch_inventory,
+          file_integrity: { ...s.file_integrity, paths: s.file_integrity.paths
+            .map((p) => ({ ...p, path: p.path.trim() })).filter((p) => p.path) } },
         name: s.name.trim(),
         description: s.description.trim() || null,
         platform: s.platform,
@@ -537,6 +572,18 @@ function PolicyFormDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
+          {s.platform !== 'linux' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface2/40 p-2">
+              <p className="text-xs text-muted">
+                IIS web server preset: IIS event role and security events, W3SVC/WAS watch, execution record (command
+                line shape only), file integrity on the IIS sites and configuration. It fills the form; review and save.
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => {
+                setS(applyIISPreset(s))
+                toast.success(`IIS preset applied to the form. Then accept on Alert rules › Recommended: ${IIS_RECOMMENDED_RULES.join('; ')}.`)
+              }}>Apply IIS preset</Button>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <FormField label="Name" required>
               <Input
@@ -684,6 +731,9 @@ function PolicyFormDialog({
                 aria-label="Scheduled tasks" /> Scheduled tasks (programs only, never arguments)</label>
             </div>
           )}
+          {s.platform !== 'linux' && (
+            <FileIntegrityFields value={s.file_integrity} onChange={(file_integrity) => setS({ ...s, file_integrity })} />
+          )}
           <FormField label="Disk ignore" hint="Comma-separated mount points to skip">
             <Input
               value={s.disk_ignore}
@@ -782,6 +832,80 @@ function ProcessExecutionFields({ value: v, admin, onChange }: {
             <Input disabled={locked} type="number" required min={50} max={2000} value={v.max_events}
               onChange={(e) => onChange({ ...v, max_events: Number(e.target.value) })} />
           </FormField>
+        </div>
+      )}
+    </div>
+  )
+}
+
+const MIB = 1024 * 1024
+
+function FileIntegrityFields({ value: v, onChange }: {
+  value: FileIntegrityPolicy
+  onChange: (v: FileIntegrityPolicy) => void
+}) {
+  const setPath = (i: number, patch: Partial<{ path: string; recursive: boolean }>) =>
+    onChange({ ...v, paths: v.paths.map((p, j) => (j === i ? { ...p, ...patch } : p)) })
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-medium">File integrity</div>
+          <p className="text-xs text-muted">Reports files created, modified, renamed, deleted or given new permissions in the folders named here, with SHA-256 and program signatures; never file content. The first scan of a folder records its baseline silently. Kept 14 days by default (System status › retention). Windows agent 1.19.0 or later; each folder must also be inside the server's local file check allow list.</p>
+        </div>
+        <Switch checked={v.enabled} onCheckedChange={(enabled) => onChange({ ...v, enabled })} aria-label="File integrity" />
+      </div>
+      {v.enabled && (
+        <div className="space-y-3">
+          <label className="flex items-start gap-2 text-xs">
+            <Switch checked={!!v.iis_sites} onCheckedChange={(iis_sites) => onChange({ ...v, iis_sites })} aria-label="IIS sites" />
+            <span><span className="font-medium text-text">IIS sites</span> — also watch the folder of every site in IIS&apos;s
+              configuration, and the configuration folder itself (application pools, authentication, handlers). Sites added
+              later are picked up within 5 minutes. Counts towards the 20 folders; the configuration folder comes first.</span>
+          </label>
+          <FormField label="Folders" hint="Up to 20 exact local folders, such as C:\inetpub\wwwroot">
+            <div className="space-y-2">
+              {v.paths.map((p, i) => {
+                const err = fileIntegrityFolderError(p.path)
+                return (
+                  <div key={i} className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Input className="h-8 font-mono" value={p.path} placeholder="C:\inetpub\wwwroot" aria-label={`Folder ${i + 1}`}
+                        onChange={(e) => setPath(i, { path: e.target.value })} />
+                      <label className="flex shrink-0 items-center gap-1 text-xs"><Switch checked={p.recursive}
+                        onCheckedChange={(recursive) => setPath(i, { recursive })} aria-label={`Subfolders of folder ${i + 1}`} /> Subfolders</label>
+                      <Button type="button" variant="ghost" size="sm" aria-label={`Remove folder ${i + 1}`}
+                        onClick={() => onChange({ ...v, paths: v.paths.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" /></Button>
+                    </div>
+                    {p.path.trim() && err && <p role="alert" className="text-xs text-danger">{err}</p>}
+                  </div>
+                )
+              })}
+              {v.paths.length < 20 && (
+                <Button type="button" variant="outline" size="sm"
+                  onClick={() => onChange({ ...v, paths: [...v.paths, { path: '', recursive: true }] })}><Plus className="mr-1 h-4 w-4" /> Add folder</Button>
+              )}
+              {!v.iis_sites && v.paths.every((p) => !p.path.trim()) && <p className="text-xs text-warning">Name at least one folder, or watch the IIS sites.</p>}
+            </div>
+          </FormField>
+          <FormField label="Leave out" hint="Comma-separated names or relative paths, * and ? allowed (for example *.log, App_Data\cache)">
+            <Input value={v.exclude.join(', ')} aria-label="Leave out"
+              onChange={(e) => onChange({ ...v, exclude: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
+          </FormField>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <FormField label="Files per folder" hint="100–100,000">
+              <Input type="number" min={100} max={100000} value={v.max_files}
+                onChange={(e) => onChange({ ...v, max_files: Number(e.target.value) })} />
+            </FormField>
+            <FormField label="Hashing per minute (MiB)" hint="1–2,048">
+              <Input type="number" min={1} max={2048} value={Math.round(v.hash_bytes_per_minute / MIB)}
+                onChange={(e) => onChange({ ...v, hash_bytes_per_minute: Number(e.target.value) * MIB })} />
+            </FormField>
+            <FormField label="Largest file hashed (MiB)" hint="Larger files are compared by size and time">
+              <Input type="number" min={1} max={1024} value={Math.max(1, Math.round(v.max_file_bytes / MIB))}
+                onChange={(e) => onChange({ ...v, max_file_bytes: Number(e.target.value) * MIB })} />
+            </FormField>
+          </div>
         </div>
       )}
     </div>

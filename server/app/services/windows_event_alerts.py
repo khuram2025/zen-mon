@@ -384,7 +384,7 @@ async def record_matches(db, server_id: str, events: list[dict]) -> int:
                                      "message": str(e.get("message") or "")[:event_alerts.MESSAGE_MAX * 4],
                                      "fields": json.dumps(e.get("fields") or {}, ensure_ascii=False),
                                      "extra": extra})
-            written = 0
+            written, new_rows = 0, []
             for row in rows:
                 res = await db.execute(text(
                     """INSERT INTO server_event_matches
@@ -394,10 +394,16 @@ async def record_matches(db, server_id: str, events: list[dict]) -> int:
                                :level, :message, CAST(:fields AS jsonb), :extra)
                        ON CONFLICT (rule_id, server_id, event_uid) DO NOTHING"""), row)
                 written += res.rowcount or 0
-            return written
+                if res.rowcount:
+                    new_rows.append(row)
     except Exception:
         logger.exception("Windows event rule matching failed for server %s; events kept, no alert", server_id)
         return 0
+    if new_rows:
+        # SIEM forwarding (docs/siem-forwarding.md); never raises.
+        from app.services import siem_forwarding
+        await siem_forwarding.enqueue_event_matches(db, server_id, new_rows)
+    return written
 
 
 # ── 2. The evaluator ────────────────────────────────────────────────────────
@@ -606,6 +612,7 @@ async def _notify(db, rule, match: dict, hostname: str, ip: str, log_name: str, 
     from app.services import alert_phrasing as ap
     from app.services import host_alert_service as has
     from app.services import notification_context
+    from app.services import siem_forwarding
 
     sev = rule.severity or "warning"
     now = datetime.now(timezone.utc)
@@ -643,6 +650,9 @@ async def _notify(db, rule, match: dict, hostname: str, ip: str, log_name: str, 
         "alert_id": str(alert_id),
         "delivery_event": event,
         "is_recovery": False,
+        # The sentence quotes the event's message: SIEM forwarding withholds it
+        # for events whose text carries command lines (docs/siem-forwarding.md).
+        "text_excluded": siem_forwarding.text_excluded(log_name, event_id),
         **alert_funnel.notification_fields(sev, getattr(rule, "priority", None), trigger=True),
         **incident,
     })

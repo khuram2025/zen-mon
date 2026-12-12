@@ -7,9 +7,11 @@
  * pct: a reading compared with a limit (percentages and, despite the name, the depth metrics: what the host
  * API calls a threshold metric, with a clear level and a clear hold); svc/proc: a named service or process;
  * flag: agent offline; event: restart/shutdown; auto: an automatic service stopped (no limit; the target
- * lists services to leave out); winevent: a collected Windows event (channel + event IDs, an event alert).
+ * lists services to leave out); winevent: a collected Windows event (channel + event IDs, an event alert);
+ * filechange: a file integrity change (kinds of change, folder, extensions, names; an event alert);
+ * procexec: a process start in the execution record (programs, parents, path fragments; an event alert).
  */
-export type ServerMetricKind = 'pct' | 'svc' | 'proc' | 'flag' | 'event' | 'auto' | 'winevent'
+export type ServerMetricKind = 'pct' | 'svc' | 'proc' | 'flag' | 'event' | 'auto' | 'winevent' | 'filechange' | 'procexec'
 
 export type ServerMetric = {
   value: string
@@ -50,6 +52,8 @@ export const SERVER_METRICS: ReadonlyArray<ServerMetric> = [
   { value: 'host_restart', label: 'Server restart / unexpected shutdown', kind: 'event' },
   { value: 'host_shutdown', label: 'Server shutdown requested / reported', kind: 'event' },
   { value: 'host_windows_event', label: 'Windows event logged', kind: 'winevent' },
+  { value: 'host_file_change', label: 'File changed in a watched folder', kind: 'filechange' },
+  { value: 'host_process_exec', label: 'Program started (execution record)', kind: 'procexec' },
 ]
 
 export function serverMetric(metric: string | null | undefined): ServerMetric | undefined {

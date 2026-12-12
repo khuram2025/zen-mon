@@ -1107,7 +1107,8 @@ async def server_events(
 
 
 _EXEC_AGENT_SQL = """
-SELECT a.platform, a.capabilities, COALESCE(p.cardinality_limits, fb.cardinality_limits) AS cardinality_limits
+SELECT a.platform, a.capabilities, COALESCE(p.cardinality_limits, fb.cardinality_limits) AS cardinality_limits,
+       a.file_integrity_status, a.file_integrity_status_at
 FROM agents a
 LEFT JOIN agent_policies p ON p.id = a.policy_id
 LEFT JOIN agent_policies fb ON p.id IS NULL
@@ -1174,6 +1175,94 @@ async def server_process_executions(
             "truncated": len(rows) >= limit, "record": record,
             "policy": {k: policy[k] for k in ("enabled", "sources", "exits", "command_line", "hash")},
             "command_lines_visible": admin}
+
+
+@router.get("/{server_id}/file-events")
+async def server_file_events(
+    server_id: UUID,
+    hours: int = Query(24, ge=1, le=2160),
+    action: Optional[str] = Query(None, pattern="^(created|modified|renamed|deleted|permissions_changed)$"),
+    path: Optional[str] = Query(None, max_length=256),
+    sha256: Optional[str] = Query(None, pattern="^[0-9a-fA-F]{64}$"),
+    limit: int = Query(500, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """Changes in the server's watched folders (docs/file-integrity.md), with
+    the agent's last folder status. Never file content."""
+    from app.core.database import get_ch_client
+    from app.services import file_integrity as fi
+
+    head = (await db.execute(text("SELECT tags FROM servers WHERE id = :id"), {"id": server_id})).mappings().first()
+    if not head or not scoping.entity_visible(head["tags"], await scoping.visible_tags(db, user)):
+        raise HTTPException(404, "Server not found")
+    agent = (await db.execute(text(_EXEC_AGENT_SQL), {"id": server_id})).mappings().first()
+    caps = agent["capabilities"] if agent else []
+    if isinstance(caps, str):
+        caps = json.loads(caps or "[]")
+    limits = agent["cardinality_limits"] if agent else {}
+    if isinstance(limits, str):
+        limits = json.loads(limits or "{}")
+    policy = fi.policy_of(limits)
+    if not agent or agent["platform"] != "windows":
+        state = "not_windows"
+    elif fi.CAPABILITY not in (caps or []):
+        state = "unsupported"
+    else:
+        state = "on" if policy["enabled"] else "off"
+    status = agent["file_integrity_status"] if agent else None
+    if isinstance(status, str):
+        status = json.loads(status or "null")
+    status_at = agent["file_integrity_status_at"] if agent else None
+    since, until = fi.window(hours)
+    sql, params = fi.query_sql(action=action, path=path, sha256=sha256)
+    params.update({"server_id": str(server_id), "since": since.replace(tzinfo=None),
+                   "until": until.replace(tzinfo=None), "limit": limit})
+
+    def _query():
+        client = get_ch_client()
+        res = client.query(sql, parameters=params)
+        return [dict(zip(res.column_names, row)) for row in res.result_rows]
+
+    try:
+        rows = await asyncio.to_thread(_query)
+    except Exception as exc:
+        logger.warning("file event query failed: %s", exc)
+        raise HTTPException(503, "File change store unavailable") from exc
+    return {"items": fi.present(rows), "hours": hours, "truncated": len(rows) >= limit, "monitoring": state,
+            "policy": {"paths": policy["paths"], "exclude": policy["exclude"]},
+            "status": status, "status_at": status_at.isoformat() if status_at else None}
+
+
+@router.get("/{server_id}/timeline")
+async def server_timeline(
+    server_id: UUID,
+    hours: Optional[int] = Query(None, ge=1, le=2160),
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    sources: Optional[str] = Query(None, max_length=200),
+    limit: int = Query(500, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """One time-ordered view of the server (docs/server-timeline.md):
+    executions, file changes, Windows events, service, software and update
+    changes, restarts and alerts, each with its original and receipt time and
+    the agent's clock offset. Never command-line text."""
+    from app.core.security import user_has_permission
+    from app.services import fleet_search
+    from app.services import server_timeline as tl
+
+    head = (await db.execute(text("SELECT tags FROM servers WHERE id = :id"), {"id": server_id})).mappings().first()
+    if not head or not scoping.entity_visible(head["tags"], await scoping.visible_tags(db, user)):
+        raise HTTPException(404, "Server not found")
+    try:
+        wanted = tl.parse_sources(sources)
+        start, end = tl.window(hours=hours, since=since, until=until, max_hours=await fleet_search.max_hours(db))
+    except tl.TimelineError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await tl.build(db, str(server_id), since=start, until=end, sources=wanted, limit=limit,
+                          can_view_alerts=await user_has_permission(db, user, "alerts.view"))
 
 
 @router.get("/{server_id}/software")
@@ -2551,6 +2640,16 @@ async def _guard_process_execution(db: AsyncSession, user: User, before: Any, af
             await write_audit_log(db, actor=user, action="agent_policy.patch_inventory", resource_type="agent_policy",
                                   resource_id=policy_id, metadata={"policy": policy_name, "before": pold,
                                                                    "after": pnew}, required=True)
+        except Exception as exc:
+            raise HTTPException(503, "The change could not be audit-logged; nothing was saved") from exc
+    from app.services import file_integrity as fi
+
+    fold, fnew = fi.policy_of(before), fi.policy_of(after)
+    if fold != fnew:
+        try:
+            await write_audit_log(db, actor=user, action="agent_policy.file_integrity", resource_type="agent_policy",
+                                  resource_id=policy_id, metadata={"policy": policy_name, "before": fold,
+                                                                   "after": fnew}, required=True)
         except Exception as exc:
             raise HTTPException(503, "The change could not be audit-logged; nothing was saved") from exc
     old, new = px.policy_of(before), px.policy_of(after)

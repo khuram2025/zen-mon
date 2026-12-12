@@ -50,12 +50,13 @@ STATE_LABELS = {
 PROBLEM_STATES = frozenset({"error", "late"})
 
 MODULES = ("heartbeat", "enrolment", "version", "policy", "metrics", "processes", "events",
-           "services", "inventory", "patches", "executions", "clock", "prerequisites", "data_loss")
+           "services", "inventory", "patches", "executions", "file_integrity", "clock", "prerequisites",
+           "data_loss")
 MODULE_LABELS = {
     "heartbeat": "Heartbeat", "enrolment": "Enrolment", "version": "Agent version", "policy": "Policy applied",
     "metrics": "Performance metrics", "processes": "Processes", "events": "Windows events",
     "services": "Services", "inventory": "Software inventory", "patches": "Updates and tasks",
-    "executions": "Process executions",
+    "executions": "Process executions", "file_integrity": "File integrity",
     "clock": "Clock offset",
     "prerequisites": "Event prerequisites", "data_loss": "Data loss",
 }
@@ -405,6 +406,69 @@ def executions_cell(row: dict, status: Optional[dict], now: Optional[datetime] =
     return cell("ok", at, ", ".join(labels[s["source"]] for s in answering))
 
 
+def file_integrity_cell(row: dict, now: Optional[datetime] = None) -> dict:
+    """File integrity (docs/file-integrity.md): off unless the policy turns it
+    on. From the agent's folder status (agents.file_integrity_status, sent at
+    least every 5 minutes while on): Error when a folder named in the policy
+    is refused or failed, Attention when a folder holds more files than the
+    limit or changes are still waiting to be compared; Unknown before a first
+    report, Late when reports stopped. A folder still being recorded for the
+    first time is OK (its baseline is silent)."""
+    from app.services import file_integrity as fi
+
+    now = now or datetime.now(timezone.utc)
+    if row.get("platform") not in (None, "windows"):
+        return cell("na")
+    policy = fi.policy_of(_json_obj(row.get("cardinality_limits")))
+    if not policy["enabled"]:
+        return cell("off", None, "not turned on in the agent policy")
+    if fi.CAPABILITY not in _caps(row.get("capabilities")):
+        return cell("unsupported", None, "Windows agent 1.19.0 or later watches folders")
+    block = _json_obj(row.get("file_integrity_status"))
+    at = _aware(row.get("file_integrity_status_at"))
+    if not block or at is None:
+        return cell("unknown", None, "no folder status reported yet")
+    if (now - at).total_seconds() > fi.STATUS_STALE_S:
+        return cell("late", at, f"no folder status for {_ago((now - at).total_seconds())}")
+    roots = [r for r in block.get("roots") or [] if isinstance(r, dict)]
+    reported = {str(r.get("path") or "").lower() for r in roots}
+    missing = [p["path"] for p in policy["paths"] if p["path"].lower() not in reported]
+    failed = [f"{r.get('path')}: {r.get('error') or r.get('state')}" for r in roots
+              if r.get("state") in ("refused", "error")]
+    iis = block.get("iis") if isinstance(block.get("iis"), dict) else None
+    if policy.get("iis_sites") and iis and iis.get("state") == "error":
+        failed.append(f"IIS sites: {iis.get('error') or 'the IIS configuration could not be read'}")
+    if failed:
+        return cell("error", at, "; ".join(failed))
+    if missing:
+        # The agent has not applied the policy's folder list yet.
+        return cell("unknown", at, "not reported yet: " + ", ".join(missing))
+    if policy.get("iis_sites") and not iis:
+        return cell("unknown", at, "IIS sites not reported yet")
+    notes = [f"{r.get('path')}: {r.get('error') or 'file limit reached'}" for r in roots if r.get("state") == "limit"]
+    if policy.get("iis_sites") and iis:
+        skipped = iis.get("skipped") or {}
+        if iis.get("state") == "not_installed":
+            notes.append("IIS sites: IIS is not installed on this server")
+        if skipped.get("limit"):
+            notes.append(f"IIS sites: {skipped['limit']} not watched (more than 20 folders or 100 sites)")
+        if skipped.get("variable") or skipped.get("not_local"):
+            notes.append(f"IIS sites: {int(skipped.get('variable') or 0) + int(skipped.get('not_local') or 0)} "
+                         "folders not watched (not a local drive-letter path or not a system path variable)")
+    if block.get("not_hashed"):
+        notes.append(f"{block['not_hashed']} files not hashed yet (hashing budget)")
+    if block.get("pending", 0) > 1000:
+        notes.append(f"{block['pending']} changes waiting to be compared")
+    if notes:
+        return cell("warning", at, "; ".join(notes))
+    files = sum(int(r.get("files") or 0) for r in roots)
+    baselining = sum(1 for r in roots if r.get("state") == "baselining")
+    detail = f"{len(roots)} folder{'s' if len(roots) != 1 else ''}, {files} items"
+    if baselining:
+        detail += f" ({baselining} recording their first baseline)"
+    return cell("ok", at, detail)
+
+
 def patches_cell(row: dict, now: Optional[datetime] = None) -> dict:
     """Installed updates and scheduled tasks (docs/patch-inventory.md): off
     unless the policy turns either on; Unknown before a first list, Late when
@@ -550,6 +614,7 @@ SELECT DISTINCT ON (s.id)
        a.capabilities, a.config_apply_error, a.config_fetched_at, a.config_fetched_policy_id,
        a.config_fetched_policy_at, a.clock_skew_s, a.clock_skew_at, a.collection_status,
        a.collection_status_at, a.process_execution_status, a.process_execution_status_at,
+       a.file_integrity_status, a.file_integrity_status_at,
        us.updates_reported_at, us.updates_complete, us.update_count,
        us.tasks_reported_at, us.tasks_complete, us.task_count,
        COALESCE(p.id, fb.id) AS policy_id_effective, COALESCE(p.name, fb.name) AS policy_name,
@@ -585,6 +650,7 @@ def build_row(row: dict, states: dict, latest: dict, recent: Optional[dict], now
     cells.update(collector_cells(row, assessed, status))
     cells["patches"] = patches_cell(row, now)
     cells["executions"] = executions_cell(row, status, now)
+    cells["file_integrity"] = file_integrity_cell(row, now)
     cells["clock"] = clock_cell(row, status)
     cells["prerequisites"] = prerequisites_cell(row, status, now, needed_prerequisites(row))
     cells["data_loss"] = data_loss_cell(row, status, recent)

@@ -381,4 +381,7 @@ def validated_limits(raw: dict) -> dict:
     from app.services import patch_inventory
     if patch_inventory.POLICY_KEY in raw:
         raw[patch_inventory.POLICY_KEY] = patch_inventory.validated_policy(raw[patch_inventory.POLICY_KEY])
+    from app.services import file_integrity
+    if file_integrity.POLICY_KEY in raw:
+        raw[file_integrity.POLICY_KEY] = file_integrity.validated_policy(raw[file_integrity.POLICY_KEY])
     return raw

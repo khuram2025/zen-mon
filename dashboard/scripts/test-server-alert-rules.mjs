@@ -325,9 +325,94 @@ assert(wiz.includes('<CombinedReplay'), 'the builder offers a replay over stored
   assert.equal(st.source, 'server')
   assert.deepEqual(st.event_match, { channel: 'Security', event_ids: '1102', provider: '', field_name: 'A', field_value: 'b' })
   assert(wiz.includes('<WindowsEventFields'), 'the wizard edits the channel and event IDs')
-  assert(wiz.includes("(isServer && serverKind === 'winevent')"), 'a Windows event rule closes like other event alerts')
+  assert(wiz.includes("(isServer && (serverKind === 'winevent' || serverKind === 'filechange' || serverKind === 'procexec'))"), 'a Windows event rule closes like other event alerts')
   const fields = fs.readFileSync('src/components/forms/WindowsEventFields.tsx', 'utf8')
   assert(fields.includes("api.post('/host-alert-rules/windows-event-coverage'"), 'the editor checks which servers collect the events')
+}
+
+// File change rules (host_file_change, migrate-234): kinds of change and filters, saved as an event alert.
+{
+  const fm = { ...S.EMPTY_FILE_MATCH, folder: ' c:\\inetpub\\ ', extensions: '.ASPX, exe, aspx', trusted_publishers: 'Microsoft Corporation' }
+  assert.equal(S.fileMatchProblem(fm), null)
+  assert.deepEqual(S.fileMatchPayload(fm), { actions: ['created', 'modified', 'renamed'], folder: 'c:\\inetpub',
+    extensions: ['aspx', 'exe'], trusted_publishers: ['Microsoft Corporation'] })
+  assert.equal(S.fileMatchPayload({ ...fm, folder: 'D:' }).folder, 'D:\\')
+  assert.match(S.fileMatchProblem({ ...fm, actions: [] }), /at least one kind/)
+  for (const bad of ['\\\\srv\\share', 'C:\\a\\..\\b', 'C:\\web*', 'inetpub']) {
+    assert.match(S.fileMatchProblem({ ...fm, folder: bad }), /drive-letter/, bad)
+  }
+  assert.match(S.fileMatchProblem({ ...fm, extensions: 'a.b' }), /letters and digits/)
+  assert.match(S.fileMatchProblem({ ...fm, names: 'site\\web.config' }), /name only/)
+  assert.match(S.fileMatchProblem({ ...fm, extensions: Array.from({ length: 31 }, (_, i) => `e${i}`).join(',') }), /at most 30/)
+  assert.equal(S.fileMatchLabel(S.fileMatchPayload(fm)),
+    'Files added, changed or renamed under c:\\inetpub (.aspx, .exe), except programs signed by Microsoft Corporation')
+  assert.equal(S.fileMatchLabel({ actions: ['modified'], names: ['web.config'] }), 'web.config changed')
+  assert.equal(S.serverRuleCondition({ metric: 'host_file_change', file_match: { actions: ['created'], extensions: ['aspx'] } }),
+    'Files added (.aspx)')
+
+  const draft = { ...S_DRAFT(), ...S.serverWatchChange(S_DRAFT(), 'host_file_change'), file_match: fm }
+  assert.equal(draft.reset_mode, 'none', 'a file change never recovers')
+  assert.equal(S.serverDraftProblem(draft), null)
+  assert.equal(S.serverDraftProblem({ ...draft, file_match: { ...fm, actions: [] } }).message, 'Choose at least one kind of change.')
+  const body = S.serverRulePayload({ ...draft, reset_mode: 'auto' })
+  assert.deepEqual([body.metric, body.operator, body.threshold, body.recovery_alert, body.clear_duration, body.min_duration, body.event_match],
+    ['host_file_change', 'gte', 1, false, null, 0, null])
+  assert.deepEqual(body.file_match.actions, ['created', 'modified', 'renamed'])
+  assert.equal(S.serverRulePayload(S_DRAFT()).file_match, null, 'other server rules send no file match')
+  const saved = { id: 'r2', name: 'Web shell', metric: 'host_file_change', operator: 'gte', threshold: 1, severity: 'critical',
+    cooldown: 900, file_match: { actions: ['created'], folder: 'C:\\inetpub', extensions: ['aspx'] }, subject_type: 'server' }
+  assert.deepEqual(S.serverRuleCopy(saved).file_match, saved.file_match, 'Duplicate keeps what the rule matches')
+  const st = W.ruleToState(saved)
+  assert.equal(st.source, 'server')
+  assert.deepEqual(st.file_match, { actions: ['created'], folder: 'C:\\inetpub', extensions: 'aspx', names: '', trusted_publishers: '' })
+  assert(wiz.includes('<FileChangeFields'), 'the wizard edits what a file change rule matches')
+  assert(wiz.includes("label=\"Matches\" value={fileMatchLabel(fileMatchPayload(s.file_match))}"), 'the Review step names the match')
+}
+
+// Process execution rules (host_process_exec, migrate-236): programs, parents, path fragments; an event alert.
+{
+  const em = { ...S.EMPTY_EXEC_MATCH, image_names: ' cmd.exe, powershell.exe, CMD.EXE ', parent_names: 'w3wp.exe' }
+  assert.equal(S.execMatchProblem(em), null)
+  assert.deepEqual(S.execMatchPayload(em), { image_names: ['cmd.exe', 'powershell.exe'], parent_names: ['w3wp.exe'] })
+  assert.equal(S.execMatchLabel(S.execMatchPayload(em)), 'cmd.exe or powershell.exe started by w3wp.exe')
+  assert.match(S.execMatchProblem(S.EMPTY_EXEC_MATCH), /at least one program/)
+  assert.match(S.execMatchProblem({ ...S.EMPTY_EXEC_MATCH, unsigned_only: true, trusted_publishers: 'X' }), /at least one program/)
+  assert.match(S.execMatchProblem({ ...em, image_names: 'C:\\Windows\\cmd.exe' }), /file name only/)
+  assert.match(S.execMatchProblem({ ...em, parent_names: 'w3wp*.exe' }), /file name only/)
+  assert.match(S.execMatchProblem({ ...em, path_contains: '\\' }), /2 to 128/)
+  assert.match(S.execMatchProblem({ ...em, path_contains: '\\te?p\\' }), /without wildcards/)
+  assert.match(S.execMatchProblem({ ...em, path_contains: Array.from({ length: 11 }, (_, i) => `\\d${i}\\`).join(',') }), /at most 10/)
+  assert.match(S.execMatchProblem({ ...em, image_names: Array.from({ length: 21 }, (_, i) => `p${i}.exe`).join(',') }), /at most 20/)
+  const folders = { ...S.EMPTY_EXEC_MATCH, path_contains: '\\temp\\, \\inetpub\\', trusted_publishers: 'Microsoft Corporation', unsigned_only: true }
+  assert.deepEqual(S.execMatchPayload(folders), { path_contains: ['\\temp\\', '\\inetpub\\'],
+    trusted_publishers: ['Microsoft Corporation'], unsigned_only: true })
+  assert.equal(S.execMatchLabel(S.execMatchPayload(folders)),
+    'Program started from a path containing \\temp\\ or \\inetpub\\, not signed, except programs signed by Microsoft Corporation')
+  assert.equal(S.serverRuleCondition({ metric: 'host_process_exec', exec_match: { parent_names: ['w3wp.exe'] } }),
+    'Program started by w3wp.exe')
+
+  const draft = { ...S_DRAFT(), ...S.serverWatchChange(S_DRAFT(), 'host_process_exec'), exec_match: em }
+  assert.equal(draft.reset_mode, 'none', 'a process start never recovers')
+  assert.equal(S.serverDraftProblem(draft), null)
+  assert.equal(S.serverDraftProblem({ ...draft, exec_match: S.EMPTY_EXEC_MATCH }).message,
+    'Name at least one program, parent program or path fragment.')
+  const body = S.serverRulePayload({ ...draft, reset_mode: 'auto' })
+  assert.deepEqual([body.metric, body.operator, body.threshold, body.recovery_alert, body.clear_duration, body.min_duration,
+    body.event_match, body.file_match], ['host_process_exec', 'gte', 1, false, null, 0, null, null])
+  assert.deepEqual(body.exec_match, { image_names: ['cmd.exe', 'powershell.exe'], parent_names: ['w3wp.exe'] })
+  assert.equal(S.serverRulePayload(S_DRAFT()).exec_match, null, 'other server rules send no process match')
+  assert(!JSON.stringify(body).includes('command_line'), 'a process rule never names a command line')
+  const saved = { id: 'r3', name: 'IIS child', metric: 'host_process_exec', operator: 'gte', threshold: 1, severity: 'critical',
+    cooldown: 900, exec_match: { parent_names: ['w3wp.exe'], unsigned_only: true }, subject_type: 'server' }
+  assert.deepEqual(S.serverRuleCopy(saved).exec_match, saved.exec_match, 'Duplicate keeps what the rule matches')
+  const st = W.ruleToState(saved)
+  assert.equal(st.source, 'server')
+  assert.deepEqual(st.exec_match, { image_names: '', parent_names: 'w3wp.exe', path_contains: '', trusted_publishers: '', unsigned_only: true })
+  assert(wiz.includes('<ProcessExecFields'), 'the wizard edits what a process execution rule matches')
+  assert(wiz.includes("label=\"Matches\" value={execMatchLabel(execMatchPayload(s.exec_match))}"), 'the Review step names the match')
+  const fields = fs.readFileSync('src/components/forms/ProcessExecFields.tsx', 'utf8')
+  assert(/process execution record turned on in the server's agent\s+policy/.test(fields), 'the editor says the record must be on')
+  assert(/never makes it\s+collect more/.test(fields), 'the editor says the rule never makes the agent collect more')
 }
 
 // Wording: no third-party product names in the wizard.

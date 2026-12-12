@@ -39,6 +39,7 @@ type execHashEntry struct {
 	id   imageIdentity
 	sum  string
 	sig  string
+	pub  string
 	used time.Time
 }
 
@@ -58,6 +59,14 @@ var execHashCache = struct {
 // never blank), not_local, not_a_file, too_large, budget (left for a later
 // sighting), or skipped (Sysmon supplied the hash).
 func execImageFacts(path string, wantHash, useCache bool, budget *int64) (sum, hashStatus, signature string) {
+	sum, hashStatus, signature, _ = execImageDetails(path, wantHash, useCache, budget)
+	return sum, hashStatus, signature
+}
+
+// execImageDetails is execImageFacts plus the signer of an embedded
+// signature (execPublisher, read from the same handle; "" unless the status
+// is "signed"), cached with the hash for the same file identity.
+func execImageDetails(path string, wantHash, useCache bool, budget *int64) (sum, hashStatus, signature, publisher string) {
 	skipped := func(st string) string {
 		if wantHash {
 			return st
@@ -69,12 +78,12 @@ func execImageFacts(path string, wantHash, useCache bool, budget *int64) (sum, h
 		refused = "unavailable"
 	}
 	if refused != "" {
-		return "", skipped(refused), refused
+		return "", skipped(refused), refused, ""
 	}
 	defer f.Close()
 	before, err := identityOf(f)
 	if err != nil {
-		return "", skipped("unavailable"), "unavailable"
+		return "", skipped("unavailable"), "unavailable", ""
 	}
 	key := strings.ToLower(path)
 	if useCache {
@@ -83,28 +92,31 @@ func execImageFacts(path string, wantHash, useCache bool, budget *int64) (sum, h
 			e.used = execNow()
 			execHashCache.by[key] = e
 			execHashCache.Unlock()
-			return e.sum, skipped("ok"), e.sig
+			return e.sum, skipped("ok"), e.sig, e.pub
 		}
 		execHashCache.Unlock()
 	}
 	if before.size > execHashMaxFile {
-		return "", skipped("too_large"), "too_large"
+		return "", skipped("too_large"), "too_large", ""
 	}
 	if *budget < before.size {
-		return "", skipped("budget"), "budget"
+		return "", skipped("budget"), "budget", ""
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, execHashMaxFile+1))
 	*budget -= n
 	if err != nil || n != before.size {
-		return "", skipped("unavailable"), "unavailable"
+		return "", skipped("unavailable"), "unavailable", ""
 	}
 	sum = hex.EncodeToString(h.Sum(nil))
 	signature = execSignature(f)
+	if signature == "signed" {
+		publisher = execPublisher(f)
+	}
 	if after, err := identityOf(f); err != nil || after != before {
 		// Written while it was read: neither the hash nor the signature
 		// describes one version of the file.
-		return "", skipped("unavailable"), "unavailable"
+		return "", skipped("unavailable"), "unavailable", ""
 	}
 	execHashCache.Lock()
 	if len(execHashCache.by) >= execHashCacheSize {
@@ -117,9 +129,9 @@ func execImageFacts(path string, wantHash, useCache bool, budget *int64) (sum, h
 		}
 		delete(execHashCache.by, oldest)
 	}
-	execHashCache.by[key] = execHashEntry{id: before, sum: sum, sig: signature, used: execNow()}
+	execHashCache.by[key] = execHashEntry{id: before, sum: sum, sig: signature, pub: publisher, used: execNow()}
 	execHashCache.Unlock()
-	return sum, skipped("ok"), signature
+	return sum, skipped("ok"), signature, publisher
 }
 
 func isExecKey(key string) bool { return strings.HasPrefix(key, execKeyPrefix) }
@@ -251,8 +263,13 @@ func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, curso
 				if cfg.Hash {
 					image, _ := rec["image"].(string)
 					fromSysmon := rec["hash_status"] != nil
-					sum, st, sig := execImageFacts(image, !fromSysmon, true, &hashBudget)
+					sum, st, sig, pub := execImageDetails(image, !fromSysmon, true, &hashBudget)
 					rec["signature"] = sig
+					if pub != "" {
+						// The signer of a valid embedded signature: what a
+						// rule's trusted publishers compare with.
+						rec["publisher"] = truncateUTF8(pub, 256)
+					}
 					if !fromSysmon {
 						rec["hash_status"] = st
 						if sum != "" {
