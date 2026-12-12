@@ -16,8 +16,19 @@ import (
 // opened handle's final path (openExecImage).
 
 const (
-	imageNotLocal = "not_local"
+	imageNotLocal    = "not_local"
+	execMaxPathDepth = 64
 )
+
+// imageIdentity ties a cached hash and signature to one version of one file.
+// A file replaced by another of equal size and modification time differs in
+// file ID or change time (and USN, where the volume keeps a journal).
+type imageIdentity struct {
+	volume, file uint64
+	size         int64
+	mtime, ctime int64
+	usn          int64
+}
 
 func execImagePathAllowed(p string) bool {
 	if len(p) < 4 || len(p) > execMaxPathBytes || !utf8.ValidString(p) {

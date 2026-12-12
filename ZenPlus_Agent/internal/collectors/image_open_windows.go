@@ -29,9 +29,13 @@ var (
 )
 
 // openExecImage opens an image for reading only after execImagePathAllowed,
-// on a local fixed volume, never through a reparse point, and only when the
-// opened handle's final path is the requested path (a junction or symbolic
-// link in a parent folder would change it). Everything after this reads the
+// on a local fixed volume, and never through a reparse point anywhere on the
+// path: every parent folder is opened first, from the volume root down,
+// without following a reparse point, refused when it is one, and held
+// without FILE_SHARE_DELETE until the image is open, so no folder on the
+// path can be renamed or replaced by a junction while it is walked. The
+// image itself is opened the same way and its final path must equal the
+// requested one (8.3 names expanded). Everything after this reads the
 // returned handle; the path is not used again.
 func openExecImage(path string) (*os.File, string) {
 	if !execImagePathAllowed(path) {
@@ -41,15 +45,27 @@ func openExecImage(path string) (*os.File, string) {
 	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
 		return nil, imageNotLocal
 	}
-	name, err := windows.UTF16PtrFromString(path)
-	if err != nil {
+	parts := strings.Split(path[3:], `\`)
+	if len(parts) > execMaxPathDepth {
 		return nil, imageNotLocal
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_SEQUENTIAL_SCAN, 0)
-	if err != nil {
-		return nil, "unavailable"
+	var held []windows.Handle
+	defer func() {
+		for _, h := range held {
+			windows.CloseHandle(h)
+		}
+	}()
+	for i := range parts[:len(parts)-1] {
+		dir := path[:3] + strings.Join(parts[:i+1], `\`)
+		h, refused := openPathComponent(dir, true)
+		if refused != "" {
+			return nil, refused
+		}
+		held = append(held, h)
+	}
+	h, refused := openPathComponent(path, false)
+	if refused != "" {
+		return nil, refused
 	}
 	keep := false
 	defer func() {
@@ -60,16 +76,7 @@ func openExecImage(path string) (*os.File, string) {
 	if t, err := windows.GetFileType(h); err != nil || t != windows.FILE_TYPE_DISK {
 		return nil, "not_a_file"
 	}
-	var info windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
-		return nil, "unavailable"
-	}
-	if info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|fileAttributeDevice) != 0 {
-		return nil, imageNotLocal
-	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
-		return nil, "not_a_file"
-	}
+	name, _ := windows.UTF16PtrFromString(path)
 	buf := make([]uint16, execMaxPathBytes+16)
 	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), volumeNameDOS)
 	if err != nil || n == 0 || int(n) >= len(buf) {
@@ -77,12 +84,92 @@ func openExecImage(path string) (*os.File, string) {
 	}
 	final := strings.TrimPrefix(windows.UTF16ToString(buf[:n]), `\\?\`)
 	if !strings.EqualFold(final, path) && !strings.EqualFold(final, longPath(name, path)) {
-		// Short (8.3) names are expanded first; a junction or symbolic link
-		// keeps its own name there, so a redirection still differs.
 		return nil, imageNotLocal
 	}
 	keep = true
 	return os.NewFile(uintptr(h), path), ""
+}
+
+// openPathComponent opens one folder (held, listing access so its sharing
+// mode applies: no FILE_SHARE_DELETE, so it cannot be renamed or removed
+// while held) or the image (read, shared fully: the agent never blocks an
+// update or a delete; a change while it is read is caught by the identity
+// check after reading). A reparse point or device is refused.
+func openPathComponent(p string, dir bool) (windows.Handle, string) {
+	name, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return 0, imageNotLocal
+	}
+	access := uint32(windows.GENERIC_READ)
+	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
+	flags := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT | windows.FILE_FLAG_SEQUENTIAL_SCAN)
+	if dir {
+		access = windows.FILE_LIST_DIRECTORY | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE
+		share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
+		flags = windows.FILE_FLAG_OPEN_REPARSE_POINT | windows.FILE_FLAG_BACKUP_SEMANTICS
+	}
+	h, err := windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, flags, 0)
+	if err != nil {
+		return 0, "unavailable"
+	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		windows.CloseHandle(h)
+		return 0, "unavailable"
+	}
+	isDir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	switch {
+	case info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|fileAttributeDevice) != 0:
+		windows.CloseHandle(h)
+		return 0, imageNotLocal
+	case dir != isDir:
+		windows.CloseHandle(h)
+		return 0, "not_a_file"
+	}
+	return h, ""
+}
+
+type fileBasicInfo struct {
+	CreationTime, LastAccessTime, LastWriteTime, ChangeTime int64
+	FileAttributes                                          uint32
+	_                                                       uint32
+}
+
+// identityOf is what a cached hash is tied to: volume serial, file ID, size,
+// last-write and change time, and the file's USN where the volume keeps a
+// change journal (it advances on every write and cannot be set back).
+func identityOf(f *os.File) (imageIdentity, error) {
+	h := windows.Handle(f.Fd())
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return imageIdentity{}, err
+	}
+	var basic fileBasicInfo
+	if err := windows.GetFileInformationByHandleEx(h, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic))); err != nil {
+		return imageIdentity{}, err
+	}
+	return imageIdentity{
+		volume: uint64(info.VolumeSerialNumber),
+		file:   uint64(info.FileIndexHigh)<<32 | uint64(info.FileIndexLow),
+		size:   int64(info.FileSizeHigh)<<32 | int64(info.FileSizeLow),
+		mtime:  basic.LastWriteTime,
+		ctime:  basic.ChangeTime,
+		usn:    fileUSN(h),
+	}, nil
+}
+
+func fileUSN(h windows.Handle) int64 {
+	buf := make([]byte, 1024)
+	var n uint32
+	if err := windows.DeviceIoControl(h, windows.FSCTL_READ_FILE_USN_DATA, nil, 0, &buf[0], uint32(len(buf)), &n, nil); err != nil || n < 8 {
+		return 0
+	}
+	major := *(*uint16)(unsafe.Pointer(&buf[4]))
+	off := map[uint16]uint32{2: 24, 3: 40}[major] // USN_RECORD_V2 / V3 (128-bit file IDs, ReFS)
+	if off == 0 || n < off+8 {
+		return 0
+	}
+	return *(*int64)(unsafe.Pointer(&buf[off]))
 }
 
 func longPath(name *uint16, path string) string {

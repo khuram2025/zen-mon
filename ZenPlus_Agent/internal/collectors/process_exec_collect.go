@@ -36,11 +36,10 @@ const (
 const ProcessExecInterval = execIntervalS * time.Second
 
 type execHashEntry struct {
-	size  int64
-	mtime time.Time
-	sum   string
-	sig   string
-	used  time.Time
+	id   imageIdentity
+	sum  string
+	sig  string
+	used time.Time
 }
 
 var execHashCache = struct {
@@ -50,11 +49,15 @@ var execHashCache = struct {
 
 // execImageFacts returns the image's SHA-256, its hash status and its
 // Authenticode status. The file is opened only through openExecImage (local
-// fixed volume, no reparse point, verified final path) and read only through
-// that handle. Hash status: ok, unavailable (gone or unreadable: "hash
-// unavailable", never blank), not_local, not_a_file, too_large, budget (left
-// for a later sighting), or skipped (Sysmon supplied the hash).
-func execImageFacts(path string, wantHash bool, budget *int64) (sum, hashStatus, signature string) {
+// fixed volume, no reparse point on the path, verified final path) and read
+// only through that handle. A cached result is used only for the same file
+// identity (volume, file ID, size, write and change time, USN), and a result
+// is kept only when the identity is unchanged after reading; useCache false
+// (an on-demand assessment) always reads the file. Hash status: ok,
+// unavailable (gone, unreadable or changed while read: "hash unavailable",
+// never blank), not_local, not_a_file, too_large, budget (left for a later
+// sighting), or skipped (Sysmon supplied the hash).
+func execImageFacts(path string, wantHash, useCache bool, budget *int64) (sum, hashStatus, signature string) {
 	skipped := func(st string) string {
 		if wantHash {
 			return st
@@ -66,33 +69,40 @@ func execImageFacts(path string, wantHash bool, budget *int64) (sum, hashStatus,
 		return "", skipped(refused), refused
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return "", skipped("not_a_file"), "not_a_file"
+	before, err := identityOf(f)
+	if err != nil {
+		return "", skipped("unavailable"), "unavailable"
 	}
 	key := strings.ToLower(path)
-	execHashCache.Lock()
-	if e, ok := execHashCache.by[key]; ok && e.size == info.Size() && e.mtime.Equal(info.ModTime()) {
-		e.used = execNow()
-		execHashCache.by[key] = e
+	if useCache {
+		execHashCache.Lock()
+		if e, ok := execHashCache.by[key]; ok && e.id == before {
+			e.used = execNow()
+			execHashCache.by[key] = e
+			execHashCache.Unlock()
+			return e.sum, skipped("ok"), e.sig
+		}
 		execHashCache.Unlock()
-		return e.sum, skipped("ok"), e.sig
 	}
-	execHashCache.Unlock()
-	if info.Size() > execHashMaxFile {
+	if before.size > execHashMaxFile {
 		return "", skipped("too_large"), "too_large"
 	}
-	if *budget < info.Size() {
+	if *budget < before.size {
 		return "", skipped("budget"), "budget"
 	}
 	h := sha256.New()
 	n, err := io.Copy(h, io.LimitReader(f, execHashMaxFile+1))
 	*budget -= n
-	if err != nil || n != info.Size() {
+	if err != nil || n != before.size {
 		return "", skipped("unavailable"), "unavailable"
 	}
 	sum = hex.EncodeToString(h.Sum(nil))
 	signature = execSignature(f)
+	if after, err := identityOf(f); err != nil || after != before {
+		// Written while it was read: neither the hash nor the signature
+		// describes one version of the file.
+		return "", skipped("unavailable"), "unavailable"
+	}
 	execHashCache.Lock()
 	if len(execHashCache.by) >= execHashCacheSize {
 		var oldest string
@@ -104,7 +114,7 @@ func execImageFacts(path string, wantHash bool, budget *int64) (sum, hashStatus,
 		}
 		delete(execHashCache.by, oldest)
 	}
-	execHashCache.by[key] = execHashEntry{size: info.Size(), mtime: info.ModTime(), sum: sum, sig: signature, used: execNow()}
+	execHashCache.by[key] = execHashEntry{id: before, sum: sum, sig: signature, used: execNow()}
 	execHashCache.Unlock()
 	return sum, skipped("ok"), signature
 }
@@ -177,7 +187,7 @@ func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, curso
 				if cfg.Hash {
 					image, _ := rec["image"].(string)
 					fromSysmon := rec["hash_status"] != nil
-					sum, st, sig := execImageFacts(image, !fromSysmon, &hashBudget)
+					sum, st, sig := execImageFacts(image, !fromSysmon, true, &hashBudget)
 					rec["signature"] = sig
 					if !fromSysmon {
 						rec["hash_status"] = st

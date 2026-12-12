@@ -1,0 +1,34 @@
+package agent
+
+import (
+	"testing"
+	"time"
+)
+
+func TestExecHealthIsSentOnChangeAndPeriodically(t *testing.T) {
+	m := &execHealthMemo{}
+	inv := func(state string, collected int) map[string]any {
+		return map[string]any{"process_execution": map[string]any{
+			"command_line": "shape", "hash": true, "exits": false, "checked_at": time.Now().String(),
+			"sources": []map[string]any{{"source": "security_4688", "state": state, "collected": collected, "gap": false}},
+		}}
+	}
+	t0 := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+	ok := execHealthKey(inv("ok", 0))
+	if !m.due(ok, t0) {
+		t.Fatal("the first status is always sent")
+	}
+	m.sent(ok, t0)
+	// Counters and times are not health: an idle stream stays quiet...
+	if m.due(execHealthKey(inv("ok", 3)), t0.Add(time.Minute)) {
+		t.Fatal("a counter change alone must not queue a status batch")
+	}
+	// ...until the interval passes,
+	if !m.due(ok, t0.Add(execHealthEvery)) {
+		t.Fatal("an idle stream must still report its health periodically")
+	}
+	// and at once when a source changes state.
+	if !m.due(execHealthKey(inv("absent", 0)), t0.Add(time.Minute)) {
+		t.Fatal("a source that stops answering must be reported at once")
+	}
+}

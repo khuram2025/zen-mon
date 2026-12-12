@@ -142,11 +142,16 @@ func decodeExecEvent(raw string, mode string) (map[string]any, error) {
 		rec["image"] = clip(f["NewProcessName"], execMaxPathBytes)
 		rec["parent_image"] = clip(f["ParentProcessName"], execMaxPathBytes)
 		// The new process's account is the target where Windows names one
-		// (Windows 10 / Server 2016 and later), else the creator.
+		// (Windows 10 / Server 2016 and later), else the creator. A side
+		// may carry only a SID (names "-"): the SID is kept and the account
+		// left blank, and the appliance shows the SID in its place.
 		user, sid, logon := f["TargetDomainName"], f["TargetUserSid"], f["TargetLogonId"]
 		name := f["TargetUserName"]
-		if name == "" || name == "-" {
+		if !realAccount(name) && !realSID(sid) {
 			user, name, sid, logon = f["SubjectDomainName"], f["SubjectUserName"], f["SubjectUserSid"], f["SubjectLogonId"]
+		}
+		if !realSID(sid) {
+			sid = ""
 		}
 		rec["user"] = clip(joinAccount(user, name), execMaxFieldBytes)
 		rec["user_sid"] = clip(sid, 128)
@@ -212,6 +217,18 @@ func hexOrDecimal(v string) uint64 {
 	}
 	n, _ := strconv.ParseUint(v, 10, 64)
 	return n
+}
+
+func realAccount(name string) bool {
+	name = strings.TrimSpace(name)
+	return name != "" && name != "-"
+}
+
+// realSID: a SID that names an account (S-1-0-0, the NULL SID, is how 4688
+// says "same as the creator").
+func realSID(sid string) bool {
+	sid = strings.TrimSpace(sid)
+	return strings.HasPrefix(sid, "S-1-") && sid != "S-1-0-0"
 }
 
 func joinAccount(domain, name string) string {

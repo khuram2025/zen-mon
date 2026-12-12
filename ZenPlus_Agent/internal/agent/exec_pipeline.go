@@ -3,6 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -39,10 +42,11 @@ func runExecCollection(ctx context.Context, cfg config.Config, store *spool.Stor
 	collectCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	result := collectors.CollectProcessExec(collectCtx, cfg.Collectors.ProcessExec, cursors)
-	if len(result.Metrics) == 0 && sameCursors(cursors, result.EventCursors) {
+	now := time.Now().UTC()
+	health := execHealthKey(result.Inventory)
+	if len(result.Metrics) == 0 && sameCursors(cursors, result.EventCursors) && !execHealth.due(health, now) {
 		return false
 	}
-	now := time.Now().UTC()
 	seq := uint64(now.UnixNano())
 	seqEnd := seq
 	if len(result.Metrics) > 0 {
@@ -80,7 +84,45 @@ func runExecCollection(ctx context.Context, cfg config.Config, store *spool.Stor
 		noteLoss(lossSpoolFull, now)
 		return false
 	}
+	execHealth.sent(health, now)
 	return true
+}
+
+// Source health (which sources answer, read errors, a wrapped log) reaches
+// the appliance even while no process starts: a batch with only the status
+// block is queued when the health changed, or every execHealthEvery.
+const execHealthEvery = 5 * time.Minute
+
+type execHealthMemo struct {
+	mu  sync.Mutex
+	key string
+	at  time.Time
+}
+
+var execHealth execHealthMemo
+
+func (m *execHealthMemo) due(key string, now time.Time) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return key != m.key || now.Sub(m.at) >= execHealthEvery
+}
+
+func (m *execHealthMemo) sent(key string, now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.key, m.at = key, now
+}
+
+// execHealthKey is the status block without its counters and times: what
+// changes when a source starts or stops answering.
+func execHealthKey(inventory map[string]any) string {
+	block, _ := inventory["process_execution"].(map[string]any)
+	sources, _ := block["sources"].([]map[string]any)
+	parts := []string{fmt.Sprint(block["command_line"], block["hash"], block["exits"])}
+	for _, s := range sources {
+		parts = append(parts, fmt.Sprint(s["source"], s["state"], s["error"], s["gap"]))
+	}
+	return strings.Join(parts, "|")
 }
 
 func sameCursors(a, b map[string]string) bool {

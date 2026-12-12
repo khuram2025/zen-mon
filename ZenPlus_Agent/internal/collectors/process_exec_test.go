@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"zenplus-agent/internal/config"
 )
@@ -307,22 +308,22 @@ func TestCollectProcessExecBudgetsHashesAndSysmonAbsence(t *testing.T) {
 	// A gone image is "unavailable", never blank; a cached image needs no
 	// budget; a link is never followed.
 	budget := int64(execHashBudget)
-	if sum, st, _ := execImageFacts(filepath.Join(dir, "gone.exe"), true, &budget); sum != "" || st != "unavailable" {
+	if sum, st, _ := execImageFacts(filepath.Join(dir, "gone.exe"), true, true, &budget); sum != "" || st != "unavailable" {
 		t.Fatalf("gone = %q %q", sum, st)
 	}
 	budget = 1
-	if _, st, _ := execImageFacts(filepath.Join(dir, "cmd.exe"), true, &budget); st != "ok" {
+	if _, st, _ := execImageFacts(filepath.Join(dir, "cmd.exe"), true, true, &budget); st != "ok" {
 		t.Fatalf("a cached hash needs no budget: %q", st)
 	}
 	other := filepath.Join(dir, "other.exe")
 	_ = os.WriteFile(other, []byte("more bytes"), 0o600)
-	if _, st, _ := execImageFacts(other, true, &budget); st != "budget" {
+	if _, st, _ := execImageFacts(other, true, true, &budget); st != "budget" {
 		t.Fatalf("over budget = %q", st)
 	}
 	link := filepath.Join(dir, "link.exe")
 	if err := os.Symlink(other, link); err == nil {
 		budget = execHashBudget
-		if sum, st, _ := execImageFacts(link, true, &budget); sum != "" || st == "ok" {
+		if sum, st, _ := execImageFacts(link, true, true, &budget); sum != "" || st == "ok" {
 			t.Fatalf("a symbolic link must not be read: %q %q", sum, st)
 		}
 	}
@@ -372,5 +373,87 @@ func TestSignatureStatus(t *testing.T) {
 		if got := signatureStatus(hr); got != want {
 			t.Errorf("0x%08X = %q, want %q", hr, got, want)
 		}
+	}
+}
+
+// A file replaced by another of equal size and modification time is hashed
+// again (Codex, 5063801: both Windows machines served the stale hash).
+func TestImageHashCacheFollowsFileIdentity(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "tool.exe")
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	facts := func(useCache bool) string {
+		t.Helper()
+		budget := int64(execHashBudget)
+		sum, st, _ := execImageFacts(p, true, useCache, &budget)
+		if st != "ok" {
+			t.Fatalf("status %q", st)
+		}
+		return sum
+	}
+	write(p, "AAAAAAAA")
+	first := facts(true)
+	// Replaced by rename (a new file ID), same size and time.
+	write(p+".new", "BBBBBBBB")
+	if err := os.Rename(p+".new", p); err != nil {
+		t.Fatal(err)
+	}
+	second := facts(true)
+	if second == first {
+		t.Fatal("a replaced file kept its old hash")
+	}
+	// Rewritten in place (same file ID), same size and time: the change time moves.
+	time.Sleep(20 * time.Millisecond)
+	write(p, "CCCCCCCC")
+	third := facts(true)
+	if third == second {
+		t.Fatal("a file rewritten in place kept its old hash")
+	}
+	// An assessment never uses the cache: it reads (and spends budget) every time.
+	budget := int64(execHashBudget)
+	if _, st, _ := execImageFacts(p, true, false, &budget); st != "ok" || budget != execHashBudget-8 {
+		t.Fatalf("assessment read: %q, budget left %d", st, budget)
+	}
+}
+
+func TestDecodeAccountFallsBackToTheSID(t *testing.T) {
+	ev := func(fields string) map[string]any {
+		t.Helper()
+		x := `<Event><System><EventID>4688</EventID><TimeCreated SystemTime="2026-12-12T08:00:00.0000000Z"/>` +
+			`<EventRecordID>7</EventRecordID><Channel>Security</Channel></System><EventData>` +
+			`<Data Name="NewProcessId">0x10</Data><Data Name="ProcessId">0x4</Data>` +
+			`<Data Name="NewProcessName">C:\Windows\System32\cmd.exe</Data>` + fields + `</EventData></Event>`
+		rec, err := decodeExecEvent(x, "shape")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	// Only a SID, names "-": the SID is kept, the account left blank (the
+	// appliance shows the SID in its place).
+	rec := ev(`<Data Name="SubjectUserSid">S-1-5-21-1-2-3-1001</Data><Data Name="SubjectUserName">-</Data>` +
+		`<Data Name="SubjectDomainName">-</Data><Data Name="TargetUserSid">S-1-0-0</Data><Data Name="TargetUserName">-</Data>`)
+	if rec["user"] != "" || rec["user_sid"] != "S-1-5-21-1-2-3-1001" {
+		t.Fatalf("subject SID only: %q %q", rec["user"], rec["user_sid"])
+	}
+	// A target SID without a name is the new process's account, not the creator.
+	rec = ev(`<Data Name="SubjectUserSid">S-1-5-18</Data><Data Name="SubjectUserName">HOST$</Data>` +
+		`<Data Name="SubjectDomainName">CORP</Data><Data Name="TargetUserSid">S-1-5-21-9-9-9-500</Data><Data Name="TargetUserName">-</Data>`)
+	if rec["user"] != "" || rec["user_sid"] != "S-1-5-21-9-9-9-500" {
+		t.Fatalf("target SID only: %q %q", rec["user"], rec["user_sid"])
+	}
+	rec = ev(`<Data Name="SubjectUserSid">S-1-5-18</Data><Data Name="SubjectUserName">HOST$</Data>` +
+		`<Data Name="SubjectDomainName">CORP</Data><Data Name="TargetUserSid">S-1-0-0</Data><Data Name="TargetUserName">-</Data>`)
+	if rec["user"] != `CORP\HOST$` || rec["user_sid"] != "S-1-5-18" {
+		t.Fatalf("subject: %q %q", rec["user"], rec["user_sid"])
 	}
 }

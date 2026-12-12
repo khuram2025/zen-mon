@@ -23,3 +23,18 @@ func openExecImage(path string) (*os.File, string) {
 }
 
 func execSignature(*os.File) string { return "not_checked" }
+
+// identityOf outside Windows: device, inode, size, modification and status
+// change times.
+func identityOf(f *os.File) (imageIdentity, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return imageIdentity{}, err
+	}
+	id := imageIdentity{size: info.Size(), mtime: info.ModTime().UnixNano()}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		id.volume, id.file = uint64(st.Dev), uint64(st.Ino)
+		id.ctime = statChangeTime(st)
+	}
+	return id, nil
+}
