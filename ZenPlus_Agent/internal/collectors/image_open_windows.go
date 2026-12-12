@@ -4,9 +4,11 @@ package collectors
 
 import (
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -38,16 +40,23 @@ var (
 // requested one (8.3 names expanded). Everything after this reads the
 // returned handle; the path is not used again.
 func openExecImage(path string) (*os.File, string) {
+	f, _, refused := openGuardedPath(path, false)
+	return f, refused
+}
+
+// openGuardedPath is openExecImage's walk; with allowDir the last component
+// may also be a directory (the file check reports which it is).
+func openGuardedPath(path string, allowDir bool) (*os.File, bool, string) {
 	if !execImagePathAllowed(path) {
-		return nil, imageNotLocal
+		return nil, false, imageNotLocal
 	}
 	root, err := windows.UTF16PtrFromString(path[:3])
 	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
-		return nil, imageNotLocal
+		return nil, false, imageNotLocal
 	}
 	parts := strings.Split(path[3:], `\`)
 	if len(parts) > execMaxPathDepth {
-		return nil, imageNotLocal
+		return nil, false, imageNotLocal
 	}
 	var held []windows.Handle
 	defer func() {
@@ -57,15 +66,19 @@ func openExecImage(path string) (*os.File, string) {
 	}()
 	for i := range parts[:len(parts)-1] {
 		dir := path[:3] + strings.Join(parts[:i+1], `\`)
-		h, refused := openPathComponent(dir, true)
+		h, _, refused := openPathComponent(dir, componentDir)
 		if refused != "" {
-			return nil, refused
+			return nil, false, refused
 		}
 		held = append(held, h)
 	}
-	h, refused := openPathComponent(path, false)
+	last := componentFile
+	if allowDir {
+		last = componentAny
+	}
+	h, isDir, refused := openPathComponent(path, last)
 	if refused != "" {
-		return nil, refused
+		return nil, false, refused
 	}
 	keep := false
 	defer func() {
@@ -74,59 +87,79 @@ func openExecImage(path string) (*os.File, string) {
 		}
 	}()
 	if t, err := windows.GetFileType(h); err != nil || t != windows.FILE_TYPE_DISK {
-		return nil, "not_a_file"
+		return nil, false, "not_a_file"
 	}
 	name, _ := windows.UTF16PtrFromString(path)
 	buf := make([]uint16, execMaxPathBytes+16)
 	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), volumeNameDOS)
 	if err != nil || n == 0 || int(n) >= len(buf) {
-		return nil, "unavailable"
+		return nil, false, "unavailable"
 	}
 	final := strings.TrimPrefix(windows.UTF16ToString(buf[:n]), `\\?\`)
 	if !strings.EqualFold(final, path) && !strings.EqualFold(final, longPath(name, path)) {
-		return nil, imageNotLocal
+		return nil, false, imageNotLocal
 	}
 	keep = true
-	return os.NewFile(uintptr(h), path), ""
+	return os.NewFile(uintptr(h), path), isDir, ""
 }
+
+const (
+	componentDir = iota
+	componentFile
+	componentAny
+)
 
 // openPathComponent opens one folder (held, listing access so its sharing
 // mode applies: no FILE_SHARE_DELETE, so it cannot be renamed or removed
 // while held) or the image (read, shared fully: the agent never blocks an
 // update or a delete; a change while it is read is caught by the identity
 // check after reading). A reparse point or device is refused.
-func openPathComponent(p string, dir bool) (windows.Handle, string) {
+//
+// componentAny (the file check's last component) opens a file or a folder:
+// read access (which for a folder is listing, plus READ_CONTROL for its
+// owner), shared fully, with backup semantics so a folder can be opened at
+// all (the agent never enables the backup privilege, so ACLs still apply).
+func openPathComponent(p string, mode int) (windows.Handle, bool, string) {
 	name, err := windows.UTF16PtrFromString(p)
 	if err != nil {
-		return 0, imageNotLocal
+		return 0, false, imageNotLocal
 	}
 	access := uint32(windows.GENERIC_READ)
 	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE)
 	flags := uint32(windows.FILE_FLAG_OPEN_REPARSE_POINT | windows.FILE_FLAG_SEQUENTIAL_SCAN)
-	if dir {
+	switch mode {
+	case componentDir:
 		access = windows.FILE_LIST_DIRECTORY | windows.FILE_READ_ATTRIBUTES | windows.SYNCHRONIZE
 		share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE
 		flags = windows.FILE_FLAG_OPEN_REPARSE_POINT | windows.FILE_FLAG_BACKUP_SEMANTICS
+	case componentAny:
+		flags |= windows.FILE_FLAG_BACKUP_SEMANTICS
 	}
 	h, err := windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, flags, 0)
 	if err != nil {
-		return 0, "unavailable"
+		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
+			return 0, false, imageNotFound
+		}
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			return 0, false, imageDenied
+		}
+		return 0, false, "unavailable"
 	}
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
 		windows.CloseHandle(h)
-		return 0, "unavailable"
+		return 0, false, "unavailable"
 	}
 	isDir := info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 	switch {
 	case info.FileAttributes&(windows.FILE_ATTRIBUTE_REPARSE_POINT|fileAttributeDevice) != 0:
 		windows.CloseHandle(h)
-		return 0, imageNotLocal
-	case dir != isDir:
+		return 0, false, imageNotLocal
+	case mode == componentDir && !isDir, mode == componentFile && isDir:
 		windows.CloseHandle(h)
-		return 0, "not_a_file"
+		return 0, false, "not_a_file"
 	}
-	return h, ""
+	return h, isDir, ""
 }
 
 type fileBasicInfo struct {
@@ -282,4 +315,45 @@ func catalogSignature(f *os.File) string {
 		return "signed_catalog"
 	}
 	return status
+}
+
+// fileCreatedOwner: the creation time and the owner (DOMAIN\name, else the
+// SID; the name lookup may ask a domain controller, so it is bounded to 3 s
+// and the SID is reported when it does not answer). Read from the handle.
+func fileCreatedOwner(f *os.File) (time.Time, string) {
+	h := windows.Handle(f.Fd())
+	var created time.Time
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err == nil {
+		created = time.Unix(0, info.CreationTime.Nanoseconds()).UTC()
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return created, ""
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil {
+		return created, ""
+	}
+	sid := owner.String()
+	named := make(chan string, 1)
+	go func() {
+		account, domain, _, err := owner.LookupAccount("")
+		switch {
+		case err != nil || account == "":
+			named <- ""
+		case domain != "":
+			named <- domain + `\` + account
+		default:
+			named <- account
+		}
+	}()
+	select {
+	case n := <-named:
+		if n != "" {
+			return created, n
+		}
+	case <-time.After(3 * time.Second):
+	}
+	return created, sid
 }

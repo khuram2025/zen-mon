@@ -16,7 +16,14 @@ import (
 // opened handle's final path (openExecImage).
 
 const (
-	imageNotLocal    = "not_local"
+	imageNotLocal = "not_local"
+	// imageNotFound: the volume answered that the file or a folder on its
+	// path does not exist. The record reports it as unavailable; a file
+	// check reports not_found (a definite answer, never a guess).
+	imageNotFound = "not_found"
+	// imageDenied: access denied or a sharing violation (the record reports
+	// unavailable; a file check reports could_not_check, "access denied").
+	imageDenied      = "denied"
 	execMaxPathDepth = 64
 )
 

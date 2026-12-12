@@ -62,7 +62,11 @@ def test_server_routes_need_server_permissions_not_apm():
     for r in server_rows:
         assert r["kind"] == "module:servers" or r["kind"].startswith("guarded"), r
         assert not any(p.startswith("apm.") for p in r["permissions"]), r
-        if r["kind"].startswith("guarded"):
+        if r["kind"] == "guarded:admin":
+            # Administrator-only server actions (the on-demand file check,
+            # docs/file-check.md) need the superuser, never a team permission.
+            assert r["permissions"] == ["system.admin"] and r["path"].startswith("/api/v1/agent-fleet/file-checks"), r
+        elif r["kind"].startswith("guarded"):
             assert all(p.startswith("servers.") for p in r["permissions"]), r
     apm_rows = [r for r in _ROWS if r["path"].startswith("/api/v1/apm/") and r["kind"].startswith(("module", "guarded"))]
     assert apm_rows and not any(p.startswith("servers.") for r in apm_rows for p in r["permissions"])

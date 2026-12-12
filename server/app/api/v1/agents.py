@@ -1915,6 +1915,11 @@ async def commands_poll(
     )
 
 
+def file_checks_marker() -> dict:
+    from app.services import file_checks
+    return dict(file_checks.RESULT_MARKER)
+
+
 @router.post("/commands/{command_id}/result")
 async def commands_result(
     command_id: UUID,
@@ -1932,6 +1937,8 @@ async def commands_result(
         raise HTTPException(404, "Command not found")
     if str(row["agent_id"]) != str(agent["id"]):
         raise HTTPException(403, "Command not addressed to this agent")
+    # A file check's answer is stored once, normalised, in file_check_targets.
+    is_file_check = row["command"] == "file_check"
     await db.execute(
         text("""INSERT INTO agent_command_results (command_id, success, output, error_message)
                 VALUES (:cid, :ok, :out, :err)
@@ -1942,8 +1949,8 @@ async def commands_result(
                     received_at = NOW()"""),
         {
             "cid": command_id, "ok": data.success,
-            "out": json.dumps(data.output or {}),
-            "err": data.error_message,
+            "out": json.dumps(file_checks_marker() if is_file_check else (data.output or {})),
+            "err": ((data.error_message or "")[:300] or None) if is_file_check else data.error_message,
         },
     )
     await db.execute(
@@ -1961,6 +1968,10 @@ async def commands_result(
         success=data.success,
         error_message=data.error_message,
     )
+    if is_file_check:
+        from app.services import file_checks
+        await file_checks.record_result(db, command_id=command_id, success=data.success,
+                                        output=data.output or {}, error=data.error_message)
     from app.services.apm_agent_service import reconcile_apm_command_result
     await reconcile_apm_command_result(
         db,

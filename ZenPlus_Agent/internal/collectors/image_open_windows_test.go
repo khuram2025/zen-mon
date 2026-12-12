@@ -3,11 +3,13 @@
 package collectors
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+	"zenplus-agent/internal/config"
 )
 
 func TestNativeImageSignatureOffline(t *testing.T) {
@@ -117,5 +119,46 @@ func TestNativeImageHashCacheFollowsFileIdentity(t *testing.T) {
 	c := hash()
 	if a == b || b == c {
 		t.Fatalf("stale hash after replacement: %s %s %s", a, b, c)
+	}
+}
+
+// File check on a real volume: a file (owner, created, SHA-1/MD5 on request,
+// catalog signature for cmd.exe), a zero-byte file, a directory, a missing
+// path, and a junction (refused, never followed).
+func TestNativeFileCheck(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	junction := filepath.Join(dir, "j")
+	haveJunction := exec.Command("cmd", "/c", "mklink", "/J", junction, target).Run() == nil
+	if haveJunction {
+		if err := os.WriteFile(filepath.Join(target, "x.txt"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmdExe := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+	paths := []string{cmdExe, empty, dir, filepath.Join(dir, "gone.txt"), filepath.Join(junction, "x.txt")}
+	got := CheckFiles(context.Background(), paths, FileCheckHashes{SHA1: true, MD5: true}, config.FileCheckConfig{})
+	c := got[0]
+	if c.State != FileFound || c.Kind != "file" || c.Owner == "" || c.Created == "" || len(c.SHA1) != 40 || len(c.MD5) != 32 ||
+		(c.Signature != "signed" && c.Signature != "signed_catalog") {
+		t.Fatalf("cmd.exe = %+v", c)
+	}
+	if e := got[1]; e.State != FileFound || e.Size == nil || *e.Size != 0 {
+		t.Fatalf("zero-byte file = %+v", e)
+	}
+	if d := got[2]; d.State != FileFound || d.Kind != "directory" || d.Owner == "" || d.SHA256 != "" {
+		t.Fatalf("directory = %+v", d)
+	}
+	if g := got[3]; g.State != FileNotFound {
+		t.Fatalf("missing = %+v", g)
+	}
+	if haveJunction {
+		if j := got[4]; j.State != FileCouldNotCheck {
+			t.Fatalf("through a junction = %+v", j)
+		}
 	}
 }

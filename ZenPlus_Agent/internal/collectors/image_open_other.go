@@ -4,22 +4,48 @@ package collectors
 
 import (
 	"os"
+	"strconv"
 	"syscall"
+	"time"
 )
 
 // openExecImage outside Windows (tests and the Linux build): never follows a
 // symbolic link and opens regular files only. The record itself is Windows
 // only.
 func openExecImage(path string) (*os.File, string) {
+	f, _, refused := openGuardedPath(path, false)
+	return f, refused
+}
+
+func openGuardedPath(path string, allowDir bool) (*os.File, bool, string) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return nil, "unavailable"
+		switch {
+		case os.IsNotExist(err):
+			return nil, false, imageNotFound
+		case os.IsPermission(err):
+			return nil, false, imageDenied
+		}
+		return nil, false, "unavailable"
 	}
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+	info, err := f.Stat()
+	isDir := err == nil && info.IsDir()
+	if err != nil || !(info.Mode().IsRegular() || allowDir && isDir) {
 		f.Close()
-		return nil, "not_a_file"
+		return nil, false, "not_a_file"
 	}
-	return f, ""
+	return f, isDir, ""
+}
+
+// fileCreatedOwner outside Windows: creation time is not reported; the owner
+// is the numeric user id (tests only).
+func fileCreatedOwner(f *os.File) (time.Time, string) {
+	if info, err := f.Stat(); err == nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			return time.Time{}, "uid:" + strconv.FormatUint(uint64(st.Uid), 10)
+		}
+	}
+	return time.Time{}, ""
 }
 
 func execSignature(*os.File) string { return "not_checked" }

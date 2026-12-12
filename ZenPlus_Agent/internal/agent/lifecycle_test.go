@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+	"zenplus-agent/internal/collectors"
 
 	"zenplus-agent/internal/config"
 	"zenplus-agent/internal/enroll"
@@ -50,7 +51,7 @@ func TestOnlyLinuxAdvertisesSystemdServices(t *testing.T) {
 	if got := platformCapabilities("linux"); len(got) != 1 || got[0] != systemdServicesCapability {
 		t.Fatalf("linux capabilities = %v", got)
 	}
-	if got := platformCapabilities("windows"); len(got) != 1 || got[0] != processExecCapability {
+	if got := platformCapabilities("windows"); len(got) != 2 || got[0] != processExecCapability || got[1] != collectors.FileCheckCapability {
 		t.Fatalf("windows capabilities = %v", got)
 	}
 	for _, goos := range []string{"darwin"} {

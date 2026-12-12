@@ -1,6 +1,10 @@
 package agent
 
-import goruntime "runtime"
+import (
+	goruntime "runtime"
+
+	"zenplus-agent/internal/collectors"
+)
 
 // systemdServicesCapability tells the controller this agent reads systemd
 // services (Linux). The controller then turns service collection on for it
@@ -18,7 +22,7 @@ func platformCapabilities(goos string) []string {
 	case "linux":
 		return []string{systemdServicesCapability}
 	case "windows":
-		return []string{processExecCapability}
+		return []string{processExecCapability, collectors.FileCheckCapability}
 	}
 	return nil
 }

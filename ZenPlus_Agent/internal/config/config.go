@@ -30,33 +30,36 @@ const (
 var embeddedControllerURL string
 
 type Config struct {
-	Version                  int               `yaml:"version" json:"version"`
-	ConfigVersion            int               `yaml:"config_version,omitempty" json:"config_version,omitempty"`
-	ConfigETag               string            `yaml:"config_etag,omitempty" json:"config_etag,omitempty"`
-	AgentID                  string            `yaml:"agent_id,omitempty" json:"agent_id,omitempty"`
-	ServerID                 string            `yaml:"server_id,omitempty" json:"server_id,omitempty"`
-	AgentName                string            `yaml:"agent_name,omitempty" json:"agent_name,omitempty"`
-	ControllerURL            string            `yaml:"controller_url" json:"controller_url"`
-	PolicyID                 string            `yaml:"policy_id,omitempty" json:"policy_id,omitempty"`
-	ProxyURL                 string            `yaml:"proxy_url,omitempty" json:"proxy_url,omitempty"`
-	VerifyTLS                bool              `yaml:"verify_tls" json:"verify_tls"`
-	DataDir                  string            `yaml:"data_dir" json:"data_dir"`
-	HeartbeatIntervalSeconds int               `yaml:"heartbeat_interval_seconds" json:"heartbeat_interval_seconds"`
-	UploadIntervalSeconds    int               `yaml:"upload_interval_seconds" json:"upload_interval_seconds"`
-	ConfigIntervalSeconds    int               `yaml:"config_interval_seconds" json:"config_interval_seconds"`
-	CollectIntervalSeconds   int               `yaml:"collect_interval_seconds" json:"collect_interval_seconds"`
-	CollectorTimeoutSeconds  int               `yaml:"collector_timeout_seconds" json:"collector_timeout_seconds"`
-	UpdateRing               string            `yaml:"update_ring,omitempty" json:"update_ring,omitempty"`
-	DiskIgnore               []string          `yaml:"disk_ignore,omitempty" json:"disk_ignore,omitempty"`
-	NetworkIgnore            []string          `yaml:"network_ignore,omitempty" json:"network_ignore,omitempty"`
-	CompressUploads          bool              `yaml:"compress_uploads,omitempty" json:"compress_uploads,omitempty"`
-	APM                      APMConfig         `yaml:"apm" json:"apm"`
-	Collectors               CollectorConfig   `yaml:"collectors" json:"collectors"`
-	Spool                    SpoolConfig       `yaml:"spool" json:"spool"`
-	Security                 SecurityConfig    `yaml:"security" json:"security"`
-	Limits                   LimitsConfig      `yaml:"limits" json:"limits"`
-	Labels                   map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
-	Extra                    map[string]any    `yaml:"extra,omitempty" json:"extra,omitempty"`
+	Version                  int             `yaml:"version" json:"version"`
+	ConfigVersion            int             `yaml:"config_version,omitempty" json:"config_version,omitempty"`
+	ConfigETag               string          `yaml:"config_etag,omitempty" json:"config_etag,omitempty"`
+	AgentID                  string          `yaml:"agent_id,omitempty" json:"agent_id,omitempty"`
+	ServerID                 string          `yaml:"server_id,omitempty" json:"server_id,omitempty"`
+	AgentName                string          `yaml:"agent_name,omitempty" json:"agent_name,omitempty"`
+	ControllerURL            string          `yaml:"controller_url" json:"controller_url"`
+	PolicyID                 string          `yaml:"policy_id,omitempty" json:"policy_id,omitempty"`
+	ProxyURL                 string          `yaml:"proxy_url,omitempty" json:"proxy_url,omitempty"`
+	VerifyTLS                bool            `yaml:"verify_tls" json:"verify_tls"`
+	DataDir                  string          `yaml:"data_dir" json:"data_dir"`
+	HeartbeatIntervalSeconds int             `yaml:"heartbeat_interval_seconds" json:"heartbeat_interval_seconds"`
+	UploadIntervalSeconds    int             `yaml:"upload_interval_seconds" json:"upload_interval_seconds"`
+	ConfigIntervalSeconds    int             `yaml:"config_interval_seconds" json:"config_interval_seconds"`
+	CollectIntervalSeconds   int             `yaml:"collect_interval_seconds" json:"collect_interval_seconds"`
+	CollectorTimeoutSeconds  int             `yaml:"collector_timeout_seconds" json:"collector_timeout_seconds"`
+	UpdateRing               string          `yaml:"update_ring,omitempty" json:"update_ring,omitempty"`
+	DiskIgnore               []string        `yaml:"disk_ignore,omitempty" json:"disk_ignore,omitempty"`
+	NetworkIgnore            []string        `yaml:"network_ignore,omitempty" json:"network_ignore,omitempty"`
+	CompressUploads          bool            `yaml:"compress_uploads,omitempty" json:"compress_uploads,omitempty"`
+	APM                      APMConfig       `yaml:"apm" json:"apm"`
+	Collectors               CollectorConfig `yaml:"collectors" json:"collectors"`
+	Spool                    SpoolConfig     `yaml:"spool" json:"spool"`
+	Security                 SecurityConfig  `yaml:"security" json:"security"`
+	Limits                   LimitsConfig    `yaml:"limits" json:"limits"`
+	// FileCheck limits the appliance's on-demand file checks to local paths
+	// this host allows. Local only: the controller can never change it.
+	FileCheck FileCheckConfig   `yaml:"file_check,omitempty" json:"file_check,omitempty"`
+	Labels    map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Extra     map[string]any    `yaml:"extra,omitempty" json:"extra,omitempty"`
 }
 
 type APMConfig struct {
@@ -162,6 +165,14 @@ type SecurityConfig struct {
 	ConfigPublicKey        string `yaml:"config_public_key,omitempty" json:"config_public_key,omitempty"`
 	ControllerCAFile       string `yaml:"controller_ca_file,omitempty" json:"controller_ca_file,omitempty"`
 	AllowInsecureTransport bool   `yaml:"allow_insecure_transport,omitempty" json:"allow_insecure_transport,omitempty"`
+}
+
+// FileCheckConfig: path prefixes (drive-letter, case-insensitive, matched at a
+// folder boundary). An empty allow list allows every local fixed path; deny
+// always wins.
+type FileCheckConfig struct {
+	Allow []string `yaml:"allow,omitempty" json:"allow,omitempty"`
+	Deny  []string `yaml:"deny,omitempty" json:"deny,omitempty"`
 }
 
 type LimitsConfig struct {

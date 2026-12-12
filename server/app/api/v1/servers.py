@@ -42,7 +42,7 @@ from app.services.agent_package_names import (
     version_key,
 )
 from app.services.tag_service import canonicalize_tags
-from app.core.security import get_current_user, require_permission
+from app.core.security import get_current_user, require_admin_user, require_permission
 from app.services.filesystem_monitoring import pg_capacity_filter
 from app.models.user import User
 from app.schemas.agent import (
@@ -1290,7 +1290,13 @@ async def server_commands(
                 LIMIT :lim"""),
         {"sid": server_id, "lim": limit},
     )).mappings().all()
-    return {"items": [dict(r) for r in rows]}
+    items = [dict(r) for r in rows]
+    for item in items:
+        if item["command"] == "file_check" and isinstance(item.get("params"), dict):
+            # Paths and indicators are shown only in the administrators' File
+            # check tab, never in the command history.
+            item["params"] = {"file_check_id": item["params"].get("file_check_id")}
+    return {"items": items}
 
 
 @router.get("/{server_id}/agent")
@@ -2892,6 +2898,70 @@ async def list_fleet(
         "total": total, "page": page, "page_size": page_size,
         "summary": summary,
     }
+
+
+class FileCheckRequest(BaseModel):
+    server_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    group_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    paths: list[str] = Field(..., min_length=1, max_length=10)
+    extra_hashes: list[str] = Field(default_factory=list, max_length=2)
+    match_hashes: list[str] = Field(default_factory=list, max_length=50)
+    reason: Optional[str] = Field(None, max_length=500)
+
+
+@fleet_router.post("/file-checks")
+async def start_file_check(
+    body: FileCheckRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_user),
+):
+    """On-demand file check (docs/file-check.md): asks up to 500 servers
+    (by server, tag or group) whether up to 10 exact local paths exist
+    (presence, kind, size, times, owner, SHA-256, signature, optional
+    SHA-1/MD5 to match indicators; never content). Administrators only,
+    audit-logged (refused when the entry cannot be stored)."""
+    from app.services import file_checks
+    try:
+        paths = file_checks.validated_paths(body.paths)
+        algos, match = file_checks.validated_hashes(body.extra_hashes, body.match_hashes)
+        check_id, servers = await file_checks.start(
+            db, user=user, server_ids=[str(s) for s in body.server_ids], tags=body.tags,
+            group_ids=[str(g) for g in body.group_ids], paths=paths, hash_algorithms=algos, match_hashes=match,
+            reason=body.reason, visible=await scoping.visible_tags(db, user))
+    except file_checks.FileCheckError as exc:
+        await db.rollback()
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        await write_audit_log(db, actor=user, action="file_check.started", resource_type="file_check",
+                              resource_id=check_id, metadata={
+                                  "paths": paths, "servers": servers, "tags": body.tags,
+                                  "group_ids": [str(g) for g in body.group_ids], "hashes": algos,
+                                  "indicators": len(match), "reason": body.reason}, required=True)
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(503, "The file check could not be audit-logged; nothing was sent") from exc
+    await db.commit()
+    return {"id": check_id, "servers": servers}
+
+
+@fleet_router.get("/file-checks")
+async def list_file_checks(db: AsyncSession = Depends(get_db), user: User = Depends(require_admin_user)):
+    from app.services import file_checks
+    return {"items": await file_checks.recent(db), "limits": {
+        "paths": file_checks.MAX_PATHS, "servers": file_checks.MAX_SERVERS, "running": file_checks.MAX_RUNNING,
+        "match_hashes": file_checks.MAX_MATCH_HASHES, "selectors": file_checks.MAX_SELECTORS,
+        "expires_minutes": int(file_checks.EXPIRES_AFTER.total_seconds() // 60),
+        "retention_days": await file_checks.retention_days(db)}}
+
+
+@fleet_router.get("/file-checks/{check_id}")
+async def get_file_check(check_id: UUID, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin_user)):
+    from app.services import file_checks
+    found = await file_checks.load(db, str(check_id), visible=await scoping.visible_tags(db, user))
+    if not found:
+        raise HTTPException(404, "File check not found")
+    return found
 
 
 @fleet_router.get("/coverage")

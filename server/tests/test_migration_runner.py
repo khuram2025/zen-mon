@@ -310,7 +310,7 @@ def _canonical_constraint_psql(migration, *, canonical: bool, calls: list):
 
 
 def test_status_detects_canonical_constraint_definition_drift(tmp_path):
-    filename = "migrate-125-agent-command-set-monitoring-profile.sql"
+    filename = "migrate-228-agent-command-file-check.sql"
     write(tmp_path / filename, "SELECT 1;")
     migration = runner.discover_migrations(tmp_path)[0]
     report = runner.new_report()
@@ -331,7 +331,7 @@ def test_status_detects_canonical_constraint_definition_drift(tmp_path):
 
 
 def test_apply_heals_canonical_constraint_definition_drift(tmp_path):
-    filename = "migrate-125-agent-command-set-monitoring-profile.sql"
+    filename = "migrate-228-agent-command-file-check.sql"
     write(tmp_path / filename, "SELECT 1;")
     migration = runner.discover_migrations(tmp_path)[0]
     report = runner.new_report()

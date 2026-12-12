@@ -107,11 +107,52 @@ assert.equal(H.VERDICT_TONE.not_in_inventory === 'success', false)
 const [gh, gl] = H.gapsCsv([gap('=evil', 'not_in_inventory')]).trim().split('\r\n')
 assert(gh.startsWith('Host,Names,Addresses,Verdict'))
 assert(gl.startsWith("'=evil,"), 'a formula-like value is neutralised')
-assert(page.includes("params.get('tab') === 'hosts'") && page.includes('<HostsWithoutAgentPanel />'), 'the second tab')
+assert(page.includes("tabParam === 'hosts'") && page.includes('<HostsWithoutAgentPanel />'), 'the second tab')
 const panel = fs.readFileSync('src/pages/servers/HostsWithoutAgentPanel.tsx', 'utf8')
 assert(panel.includes("api.get('/agent-fleet/hosts-without-agent')") && panel.includes('enabled: !scoped'),
   'scoped users never fetch the list')
 assert(panel.includes("useCan()('servers.manage')"), 'reviews need servers.manage')
 assert(!/text-\[\d+px\]/.test(panel), 'rem type scale only')
 
+const F = await load(`export * from './src/pages/servers/fileCheck'`)
+const parsed = F.parsePaths('C:\\inetpub\\x.aspx\n c:\\INETPUB\\x.aspx \n\n\\\\srv\\share\\x\nC:\\a\\..\\b\nC:\\x*.aspx\nD:\\a b\\c.dll')
+assert.deepEqual(parsed.paths, ['C:\\inetpub\\x.aspx', 'D:\\a b\\c.dll'], 'paths deduplicated ignoring case')
+assert.deepEqual(parsed.invalid, ['\\\\srv\\share\\x', 'C:\\a\\..\\b', 'C:\\x*.aspx'], 'UNC, relative parts and wildcards refused')
+const hp = F.parseHashes(`${'A'.repeat(64)}, ${'b'.repeat(40)} ${'b'.repeat(40)}\nxyz ${'c'.repeat(33)}`)
+assert.deepEqual(hp.hashes, ['a'.repeat(64), 'b'.repeat(40)])
+assert.deepEqual(hp.invalid, ['xyz', 'c'.repeat(33)])
+const ans = (path, state, extra = {}) => ({ path, state, reason: null, kind: null, size: null, created: null, modified: null,
+  owner: null, checked_at: 'c', sha256: null, sha1: null, md5: null, signature: null, matched: null, ...extra })
+const fcheck = {
+  id: 'c1', requested_by: 'admin', paths: ['C:\\x.exe', 'C:\\e.txt'], hash_algorithms: ['md5'], match_hashes: ['d'.repeat(32)],
+  selection: {}, reason: null, server_count: 4, created_at: '2026-12-12T08:00:00Z', expires_at: '',
+  targets: [
+    { server_id: 'a', server_name: '=web', state: 'answered', reason: null, completed_at: 't', files: [
+      ans('C:\\x.exe', 'found', { kind: 'file', size: 3, owner: 'BUILTIN\\Administrators', sha256: 'ab', md5: 'd'.repeat(32), matched: true }),
+      ans('C:\\e.txt', 'found', { kind: 'file', size: 0 })] },
+    { server_id: 'b', server_name: 'db', state: 'unavailable', reason: 'the agent is older than 1.17.0', files: [], completed_at: 't' },
+    { server_id: 'c', server_name: 'app', state: 'pending', reason: null, files: [], completed_at: null },
+    { server_id: 'd', server_name: 'iis', state: 'answered', reason: null, completed_at: 't', files: [
+      ans('C:\\x.exe', 'could_not_check', { reason: 'access denied' })] },
+  ],
+  summary: { servers: {}, paths: [] },
+}
+assert.equal(F.answerFor(fcheck.targets[1], 'C:\\x.exe').state, 'unavailable', 'a server that did not answer is never not found')
+assert.equal(F.answerFor(fcheck.targets[2], 'C:\\x.exe').state, 'pending')
+assert.equal(F.answerFor(fcheck.targets[3], 'C:\\e.txt').state, 'could_not_check', 'a path the agent skipped could not be checked')
+const fl = F.fileCheckCsv(fcheck).trim().split('\r\n')
+assert(fl[0].startsWith('Server,Path,State,Reason,Kind,Size (bytes),Created,Modified,Owner,Checked at,SHA-256,SHA-1 (matching only),MD5 (matching only)'))
+assert(fl[1].startsWith("'=web,C:\\x.exe,Found,,file,3,"), 'formula-like server names neutralised')
+assert(fl[1].endsWith(',yes'), 'indicator matches exported')
+assert(fl[2].includes(',Found,,file,0,'), 'a zero-byte file keeps its size')
+assert(fl[3].includes(',Unavailable,the agent is older than 1.17.0,'))
+assert(fl[5].includes(',Waiting,'))
+assert(fl[7].includes(',Could not check,access denied,'))
+assert(page.includes('<FileCheckPanel />') && page.includes("tabParam === 'files'"), 'the third tab')
+const fpanel = fs.readFileSync('src/pages/servers/FileCheckPanel.tsx', 'utf8')
+assert(fpanel.includes("useCan()('system.admin')") && fpanel.includes('enabled: admin'), 'administrators only')
+assert(fpanel.includes('tags: tagNames') && fpanel.includes('group_ids: [...groups]'), 'tag and group selection')
+assert(!/text-\[\d+px\]/.test(fpanel), 'rem type scale only')
+
+console.log('File check: paths and hashes parsed like the server, unanswered servers unavailable (never not found), could-not-check kept apart, zero bytes, CSV escapes formulas, tag/group selection, admin-only tab.')
 console.log('Collection coverage: filters by module and state (unknown never OK), CSV export escapes formulas and quotes, sidebar entry with servers.view and page catalog, agent_data_lost in the wizard; hosts without an agent: filters, review keys, links, CSV and the tab.')
