@@ -178,6 +178,14 @@ func Run(ctx context.Context, opts Options) error {
 	defer execStore.Close()
 	execStoreRef.Store(execStore)
 	defer execStoreRef.Store(nil)
+	// File integrity's own bounded queue, which also keeps its baseline (fim_pipeline.go).
+	fimStore, err := spool.Open(paths.FimSpoolDB)
+	if err != nil {
+		return err
+	}
+	defer fimStore.Close()
+	fimStoreRef.Store(fimStore)
+	defer fimStoreRef.Store(nil)
 	startedAt := time.Now().UTC()
 	// Publish a safe startup view before enrollment or the first collection can
 	// spend time waiting on the controller. This keeps the all-users dashboard
@@ -284,6 +292,15 @@ func Run(ctx context.Context, opts Options) error {
 	execUploads.SetEnabled(enrollment.Enrolled && !sup.authFailed)
 	execTicker := time.NewTicker(collectors.ProcessExecInterval)
 	defer execTicker.Stop()
+	fim := newFimPipeline(fimStore, log.Printf)
+	defer fim.Close()
+	fimUploads := newUploadWorker(ctx, fimStore)
+	defer fimUploads.Close()
+	fimGeneration := fimUploads.SetUploader(up)
+	fimUploads.SetNotBefore(sup.notBefore)
+	fimUploads.SetEnabled(enrollment.Enrolled && !sup.authFailed)
+	fimTicker := time.NewTicker(collectors.FileIntegrityInterval)
+	defer fimTicker.Stop()
 
 	collectInterval := config.Duration(cfg.CollectIntervalSeconds, time.Minute)
 	heartbeatInterval := config.Duration(cfg.HeartbeatIntervalSeconds, 30*time.Second)
@@ -353,6 +370,14 @@ func Run(ctx context.Context, opts Options) error {
 			if outcome.Generation == execGeneration && outcome.Err != nil {
 				log.Printf("execution record upload: %v", outcome.Err)
 			}
+		case outcome := <-fimUploads.Outcomes():
+			if outcome.Generation == fimGeneration && outcome.Err != nil {
+				log.Printf("file integrity upload: %v", outcome.Err)
+			}
+		case <-fimTicker.C:
+			if fim.run(ctx, cfg, enrollment, log.Printf) {
+				wakeUploads = true
+			}
 		case <-execTicker.C:
 			if runExecCollection(ctx, cfg, execStore, enrollment, log.Printf) {
 				wakeUploads = true
@@ -400,22 +425,27 @@ func Run(ctx context.Context, opts Options) error {
 		if !uploadEnabled {
 			uploads.SetEnabled(false)
 			execUploads.SetEnabled(false)
+			fimUploads.SetEnabled(false)
 		}
 		if up != workerUploader {
 			workerGeneration = uploads.SetUploader(up)
 			execGeneration = execUploads.SetUploader(up)
+			fimGeneration = fimUploads.SetUploader(up)
 			workerUploader = up
 			runtimeConnectionHash = runtimeConnectionFingerprint(cfg, enrollment)
 			wakeUploads = true
 		}
 		uploads.SetNotBefore(sup.notBefore)
 		execUploads.SetNotBefore(sup.notBefore)
+		fimUploads.SetNotBefore(sup.notBefore)
 		if uploadEnabled {
 			uploads.SetEnabled(true)
 			execUploads.SetEnabled(true)
+			fimUploads.SetEnabled(true)
 			if wakeUploads {
 				uploads.Wake()
 				execUploads.Wake()
+				fimUploads.Wake()
 			}
 		}
 		syncTickers()

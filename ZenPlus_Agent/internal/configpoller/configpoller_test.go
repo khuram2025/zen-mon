@@ -649,3 +649,33 @@ func TestPatchInventoryPolicyIsControllerOwned(t *testing.T) {
 		t.Fatal("a removed policy must turn the list off")
 	}
 }
+
+func TestFileIntegrityPolicyIsControllerOwned(t *testing.T) {
+	base := `{"config_version":3,"policy_id":"p","etag":"e","metric_interval_s":30,"upload_interval_s":60,` +
+		`"process_top_n":25,"service_watchlist":[],"process_watchlist":[],"event_log_filters":[],"disk_ignore":[],` +
+		`"network_ignore":[],"cardinality_limits":{},"feature_flags":{},"update_ring":"stable","signed_at":"2026-12-12T00:00:00Z"`
+	old, err := decodeConfig([]byte(base+`}`), config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Collectors.FileIntegrity.Enabled {
+		t.Fatal("no policy must mean off")
+	}
+	got, err := decodeConfig([]byte(base+`,"file_integrity":{"enabled":true,"paths":[{"path":"C:\\inetpub\\wwwroot","recursive":true}],`+
+		`"exclude":["*.log"],"max_files":500,"hash_bytes_per_minute":1048576,"max_file_bytes":4096}}`), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := got.Collectors.FileIntegrity
+	if !f.Enabled || len(f.Paths) != 1 || f.Paths[0].Path != `C:\inetpub\wwwroot` || !f.Paths[0].Recursive ||
+		f.Exclude[0] != "*.log" || f.MaxFiles != 500 || f.HashBytesPerMinute != 1048576 || f.MaxFileBytes != 4096 {
+		t.Fatalf("policy not applied: %+v", f)
+	}
+	off, err := decodeConfig([]byte(base+`,"file_integrity":{"enabled":false,"paths":[{"path":"C:\\x","recursive":true}]}}`), got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Collectors.FileIntegrity.Enabled || len(off.Collectors.FileIntegrity.Paths) != 0 {
+		t.Fatal("a policy turned off must stop watching")
+	}
+}

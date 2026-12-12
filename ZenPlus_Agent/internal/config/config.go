@@ -87,6 +87,26 @@ type CollectorConfig struct {
 	// PatchInventory (1.18.0): installed updates and scheduled tasks in the
 	// inventory, each off unless the controller's policy turns it on.
 	PatchInventory PatchInventoryConfig `yaml:"patch_inventory" json:"patch_inventory"`
+	// FileIntegrity (1.19.0): watched folders, off unless the controller's
+	// policy turns it on. This host's file_check allow/deny lists still apply.
+	FileIntegrity FileIntegrityConfig `yaml:"file_integrity" json:"file_integrity"`
+}
+
+// FileIntegrityConfig is the controller's file integrity policy
+// (docs/file-integrity.md).
+type FileIntegrityConfig struct {
+	Enabled            bool                `yaml:"enabled" json:"enabled"`
+	Paths              []FileIntegrityPath `yaml:"paths,omitempty" json:"paths,omitempty"`
+	Exclude            []string            `yaml:"exclude,omitempty" json:"exclude,omitempty"`
+	MaxFiles           int                 `yaml:"max_files,omitempty" json:"max_files,omitempty"`
+	HashBytesPerMinute int64               `yaml:"hash_bytes_per_minute,omitempty" json:"hash_bytes_per_minute,omitempty"`
+	MaxFileBytes       int64               `yaml:"max_file_bytes,omitempty" json:"max_file_bytes,omitempty"`
+}
+
+// FileIntegrityPath is one watched folder.
+type FileIntegrityPath struct {
+	Path      string `yaml:"path" json:"path"`
+	Recursive bool   `yaml:"recursive" json:"recursive"`
 }
 
 // PatchInventoryConfig: Updates adds inventory.updates and the once-a-minute

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const AgentVersion = "1.18.0"
+const AgentVersion = "1.19.0"
 
 var AgentCapabilities = []string{
 	"event_details_v1",
@@ -267,12 +267,15 @@ type AgentConfigResponse struct {
 	ProcessExecution *ProcessExecutionPolicy `json:"process_execution,omitempty"`
 	// PatchInventory is sent only to agents announcing patch_inventory_v1;
 	// absent means both lists are off.
-	PatchInventory *PatchInventoryPolicy  `json:"patch_inventory,omitempty"`
-	FeatureFlags   BoolMap                `json:"feature_flags"`
-	UpdateRing     string                 `json:"update_ring"`
-	Signature      *string                `json:"signature"`
-	SignedAt       time.Time              `json:"signed_at"`
-	Raw            map[string]interface{} `json:"-"`
+	PatchInventory *PatchInventoryPolicy `json:"patch_inventory,omitempty"`
+	// FileIntegrity is sent only to agents announcing file_integrity_v1 while
+	// the policy turns it on; absent means off.
+	FileIntegrity *FileIntegrityPolicy   `json:"file_integrity,omitempty"`
+	FeatureFlags  BoolMap                `json:"feature_flags"`
+	UpdateRing    string                 `json:"update_ring"`
+	Signature     *string                `json:"signature"`
+	SignedAt      time.Time              `json:"signed_at"`
+	Raw           map[string]interface{} `json:"-"`
 }
 
 type EventLogFilter struct {
@@ -468,6 +471,23 @@ func (m *BoolMap) UnmarshalJSON(data []byte) error {
 	}
 	*m = out
 	return nil
+}
+
+// FileIntegrityPolicy is the controller's file integrity policy (see
+// config.FileIntegrityConfig).
+type FileIntegrityPolicy struct {
+	Enabled            bool                `json:"enabled"`
+	Paths              []FileIntegrityPath `json:"paths"`
+	Exclude            []string            `json:"exclude"`
+	MaxFiles           int                 `json:"max_files"`
+	HashBytesPerMinute int64               `json:"hash_bytes_per_minute"`
+	MaxFileBytes       int64               `json:"max_file_bytes"`
+}
+
+// FileIntegrityPath is one watched folder.
+type FileIntegrityPath struct {
+	Path      string `json:"path"`
+	Recursive bool   `json:"recursive"`
 }
 
 // PatchInventoryPolicy turns the update and scheduled task lists on.
