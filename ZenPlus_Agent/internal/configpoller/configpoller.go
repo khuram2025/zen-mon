@@ -437,7 +437,8 @@ func applyControllerConfig(current config.Config, remote model.AgentConfigRespon
 	next.Collectors.FileIntegrity = config.FileIntegrityConfig{}
 	if p := remote.FileIntegrity; p != nil && p.Enabled {
 		next.Collectors.FileIntegrity = config.FileIntegrityConfig{
-			Enabled: true, Paths: make([]config.FileIntegrityPath, 0, len(p.Paths)),
+			IISSites: p.IISSites,
+			Enabled:  true, Paths: make([]config.FileIntegrityPath, 0, len(p.Paths)),
 			Exclude: append([]string(nil), p.Exclude...), MaxFiles: p.MaxFiles,
 			HashBytesPerMinute: p.HashBytesPerMinute, MaxFileBytes: p.MaxFileBytes,
 		}

@@ -795,6 +795,17 @@ def send_syslog(dest: dict, records: list[dict], *, timeout: float = TIMEOUT_S) 
         with conn:
             conn.settimeout(timeout)
             conn.sendall(b"".join(octet_frame(m) for m in messages))
+            if transport == "tls":
+                # Finish the TLS exchange before closing TCP. Unread TLS 1.3
+                # session tickets can otherwise cause a reset that discards
+                # the final frame even after sendall() succeeded.
+                conn.settimeout(min(timeout, 1.0))
+                try:
+                    conn.unwrap().close()
+                except (ssl.SSLEOFError, TimeoutError):
+                    # Some one-way collectors close without a reciprocal
+                    # close_notify or wait for TCP EOF. Bound that wait.
+                    pass
     finally:
         raw.close()
 

@@ -231,3 +231,15 @@ func TestFimIISSitesBeyondTheLimitAreCounted(t *testing.T) {
 		t.Fatalf("roots %d config %v skipped %+v", len(roots), hasConfig, st)
 	}
 }
+
+func TestIISOnlyMissingServerReportsEmptyRootList(t *testing.T) {
+	h := newFimHarness(t)
+	h.e.IISConfigDir = func() string { return filepath.Join(h.dir, "no-iis") }
+	h.cfg.IISSites = true
+	h.cfg.Paths = nil
+	equal(t, h.cycle())
+	roots, ok := h.lastStatus["roots"].([]fimRoot)
+	if !ok || roots == nil || len(roots) != 0 || h.lastStatus["iis"].(map[string]any)["state"] != "not_installed" {
+		t.Fatalf("need an empty JSON array when IIS is absent: %#v", h.lastStatus)
+	}
+}
