@@ -111,6 +111,10 @@ SYSMON = "Microsoft-Windows-Sysmon/Operational"
 # Events whose text carries command lines or script text: never text-searched.
 TEXT_EXCLUDED = ((("Security",), (4688, 4689)), ((SYSMON,), (1,)),
                  (("Microsoft-Windows-PowerShell/Operational",), (4103, 4104)))
+# host_event_details keeps a few channels in their canonical spelling
+# (server_event_service.CHANNEL_NAMES: System, Security, ...) and every other
+# one in lower case, so channel conditions compare lower(log_name).
+_SYSMON_STORED = SYSMON.lower()
 
 _HEX = {"sha256": re.compile(r"^[0-9a-f]{64}$"), "sha1": re.compile(r"^[0-9a-f]{40}$"),
         "md5": re.compile(r"^[0-9a-f]{32}$")}
@@ -500,20 +504,21 @@ def _ch_query(source: str, ind: dict) -> Optional[tuple[str, str, dict]]:
             return "host_event_details", cond, params
         if kind == "event_text":
             excluded = " AND ".join(
-                f"NOT (log_name IN ({', '.join(repr(c) for c in chans)}) AND event_id IN ({', '.join(map(str, ids))}))"
+                f"NOT (lower(log_name) IN ({', '.join(repr(c.lower()) for c in chans)}) "
+                f"AND event_id IN ({', '.join(map(str, ids))}))"
                 for chans, ids in TEXT_EXCLUDED)
             return "host_event_details", f"positionCaseInsensitive(message, {{v:String}}) > 0 AND {excluded}", {"v": v}
     if source == "network_events":
         if kind == "ip":
             return ("host_event_details",
-                    f"((log_name = '{SYSMON}' AND event_id = 3 AND (JSONExtractString(fields, 'DestinationIp') = {{v:String}} "
-                    "OR JSONExtractString(fields, 'SourceIp') = {v:String})) OR (log_name = 'Security' AND event_id = 5156 "
+                    f"((lower(log_name) = '{_SYSMON_STORED}' AND event_id = 3 AND (JSONExtractString(fields, 'DestinationIp') = {{v:String}} "
+                    "OR JSONExtractString(fields, 'SourceIp') = {v:String})) OR (lower(log_name) = 'security' AND event_id = 5156 "
                     "AND (JSONExtractString(fields, 'DestAddress') = {v:String} "
                     "OR JSONExtractString(fields, 'SourceAddress') = {v:String})))", {"v": v})
         if kind in ("domain", "url"):
             host = v if kind == "domain" else url_host(v)
             return ("host_event_details",
-                    f"(log_name = '{SYSMON}' AND event_id = 22 AND (lower(JSONExtractString(fields, 'QueryName')) = {{v:String}} "
+                    f"(lower(log_name) = '{_SYSMON_STORED}' AND event_id = 22 AND (lower(JSONExtractString(fields, 'QueryName')) = {{v:String}} "
                     "OR endsWith(lower(JSONExtractString(fields, 'QueryName')), {sv:String})))",
                     {"v": host, "sv": "." + host})
     return None
@@ -522,8 +527,8 @@ def _ch_query(source: str, ind: dict) -> Optional[tuple[str, str, dict]]:
 def _ch_present_cond(kind: str) -> str:
     """Events that must exist for a network indicator to be searchable."""
     if kind == "ip":
-        return f"((log_name = '{SYSMON}' AND event_id = 3) OR (log_name = 'Security' AND event_id = 5156))"
-    return f"(log_name = '{SYSMON}' AND event_id = 22)"
+        return f"((lower(log_name) = '{_SYSMON_STORED}' AND event_id = 3) OR (lower(log_name) = 'security' AND event_id = 5156))"
+    return f"(lower(log_name) = '{_SYSMON_STORED}' AND event_id = 22)"
 
 
 _SAMPLE = {"host_process_executions": "argMax(image, event_time)",

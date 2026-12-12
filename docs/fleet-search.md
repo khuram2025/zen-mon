@@ -73,7 +73,10 @@ answer.
 Command-line text (owner decision for the execution record: its filters match
 image name, account or SHA-256 only). Event text search therefore skips process
 creation (Security 4688/4689, Sysmon 1) and PowerShell module and script block
-events (4103/4104). Results never hold event message text.
+events (4103/4104). Results never hold event message text. Channel conditions
+compare `lower(log_name)`: the appliance stores every channel other than the few
+canonical ones (System, Security, ...) in lower case, so an exact comparison with
+`Microsoft-Windows-Sysmon/Operational` would match nothing.
 
 ## Live check
 
