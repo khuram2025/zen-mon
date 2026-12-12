@@ -50,6 +50,11 @@ list `/agents/config` sends) and says whether the events are collected:
 | Agent too old to send single events | The agent lacks `event_details_v1` |
 | Not a Windows agent / No agent | Nothing to match |
 
+Security 1102 (log cleared) is written by Microsoft-Windows-Eventlog at Level 4
+(Information), not as an audit event (Level 0): a Security filter that names
+1102 counts only when it takes the `information` level
+(`windows_event_alerts.collects`). An `audit`-only line would never receive it.
+
 ## From event to alert
 
 1. **Results ingest.** `server_event_service.ingest_state` passes the batch's
@@ -112,5 +117,7 @@ ordinary rule):
 
 A recommendation is shown as covered when an enabled, unscoped rule already
 matches every one of its IDs on the same channel without a provider or field
-restriction. The domain controller event preset collects 1102 and 4720; 4697
-and 4698 must be added to the policy.
+restriction. The domain controller event preset collects 4720 and, since
+1.25.54, 1102 (its Security line takes `audit` and `information`; before, it
+asked for 1102 at the audit level and never received it); 4697 and 4698 must
+be added to the policy.

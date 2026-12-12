@@ -125,10 +125,84 @@ def test_config_filters_for_agents_without_detailed_events():
            {"channel": "Application", "levels": ["warning", "audit"], "ids": [1000]}]
     limits = {"event_filter_mode": "add", "event_profile": 1}
     detailed = elp.config_filters(own, limits, detailed=True)
-    assert detailed[0] == elp.role_filters(1)[0] and {"channel": "Security", "levels": ["audit"], "ids": [4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102]} in detailed
+    assert detailed[0] == elp.role_filters(1)[0] and {"channel": "Security", "levels": ["audit", "information"], "ids": [4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102]} in detailed
     summary = elp.config_filters(own, limits, detailed=False)
     # Older agents: the defaults as preset, no audit level, the audit-only line left out.
     assert summary == DEFAULTS
+
+
+def test_domain_controller_preset_preserves_budget_and_audit_ids():
+    # A six-filter domain controller preset plus 26 custom channels fills the agent budget.
+    own = [{"channel": f"Custom-{i}", "levels": ["error"]} for i in range(26)]
+    limits = {"event_filter_mode": "add", "event_profile": 1}
+    assert elp.check_policy(own, limits) == own
+    merged = elp.config_filters(own, limits, detailed=True)
+    assert len(merged) == elp.MAX_FILTERS
+    assert merged == elp.role_filters(1) + own
+    security = next(f for f in merged if f["channel"] == "Security")
+    assert security["levels"] == ["audit", "information"]
+    assert security["ids"] == [4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102]
+
+
+def test_domain_controller_preset_over_the_limit_keeps_the_previous_preset():
+    # An own Security audit line splits the preset's Security filter in two
+    # (audit with the own IDs, information with the preset's): one filter
+    # more. A policy that filled the 32 before falls back to the preset as
+    # released before 1.25.54, never to its own filters alone.
+    own = [{"channel": "Security", "levels": ["audit"], "ids": [4688]}] + \
+          [{"channel": f"Custom-{i}", "levels": ["error"]} for i in range(26)]
+    previous = elp.previous_preset(elp.role_filters(1))
+    assert len(elp.validated_filters(elp.normalized(previous + own))) == elp.MAX_FILTERS
+    with pytest.raises(ValueError):
+        elp.validated_filters(elp.normalized(elp.role_filters(1) + own))
+    merged = elp.config_filters(own, {"event_filter_mode": "add", "event_profile": 1}, detailed=True)
+    assert merged == elp.normalized(previous + own)
+    assert {"channel": "System", "levels": ["critical", "error"]} in merged
+    security = [f for f in merged if f["channel"] == "Security"]
+    assert security == [{"channel": "Security", "levels": ["audit"],
+                         "ids": [4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102, 4688]}]
+    # Saving it is refused, so the operator learns about it on the next edit.
+    with pytest.raises(ValueError, match="Added to the role preset"):
+        elp.check_policy(own, {"event_filter_mode": "add", "event_profile": 1})
+    # One filter fewer fits with the grown preset, and 1102 is collected.
+    fits = own[:-1]
+    merged = elp.config_filters(fits, {"event_filter_mode": "add", "event_profile": 1}, detailed=True)
+    assert {"channel": "Security", "levels": ["information"],
+            "ids": [4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102]} in merged
+    assert len(merged) == elp.MAX_FILTERS
+
+
+def test_domain_controller_preset_over_the_id_limit_keeps_the_previous_preset():
+    # The information level adds the preset's 8 IDs to the total.
+    own = [{"channel": "Security", "levels": ["audit"], "ids": list(range(5000, 5064))}] + \
+          [{"channel": f"Custom-{i}", "levels": ["error"], "ids": list(range(10_000 + 64 * i, 10_064 + 64 * i))}
+           for i in range(6)] + [{"channel": "Custom-x", "levels": ["error"], "ids": list(range(20_000, 20_000 + 50))}]
+    previous = elp.normalized(elp.previous_preset(elp.role_filters(1)) + own)
+    assert sum(len(f.get("ids") or []) for f in previous) <= elp.MAX_TOTAL_IDS
+    with pytest.raises(ValueError):
+        elp.validated_filters(elp.normalized(elp.role_filters(1) + own))
+    merged = elp.config_filters(own, {"event_filter_mode": "add", "event_profile": 1}, detailed=True)
+    assert merged == previous
+    assert {"channel": "System", "levels": ["critical", "error"]} in merged
+
+
+def test_previous_preset_changes_only_the_domain_controller_security_line():
+    for profile in (0, 2, 3):
+        assert elp.previous_preset(elp.role_filters(profile)) == elp.role_filters(profile)
+    assert elp.previous_preset(elp.base_filters(None)) == elp.base_filters(None)
+    dc = elp.role_filters(1)
+    assert [f for f in elp.previous_preset(dc) if f["channel"] != "Security"] == \
+           [f for f in dc if f["channel"] != "Security"]
+    # A policy's own Security information line is never touched.
+    own = {"channel": "Security", "levels": ["information"], "ids": [1102]}
+    assert elp.previous_preset([own]) == [own]
+
+
+def test_security_log_cleared_template_on_a_domain_controller_adds_no_filter():
+    own = [{"channel": "Security", "levels": ["information"], "ids": [1102]}]
+    merged = elp.config_filters(own, {"event_filter_mode": "add", "event_profile": 1}, detailed=True)
+    assert merged == elp.config_filters([], {"event_profile": 1}, detailed=True)
+    assert len(merged) == len(elp.role_filters(1))
 
 
 def test_check_policy_refuses_a_preset_plus_own_list_over_the_agent_limits():

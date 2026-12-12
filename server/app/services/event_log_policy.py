@@ -275,8 +275,10 @@ def effective_filters(stored: Iterable[Any] | None, profile: int | None = None,
     own; with filters, the preset plus them (``add``) or them alone
     (``replace``). A stored list the agent would reject (written before
     validation existed) falls back to the preset rather than silencing the
-    collector, and a merged list over the agent's limits (a preset grown by a
-    later release) to the policy's own filters."""
+    collector. A merged list over the agent's limits (a preset grown by a
+    later release) first tries the preset as it was before it grew
+    (``previous_preset``), so the policy keeps collecting what it did, and
+    only then the policy's own filters."""
     try:
         own = validated_filters(stored)
     except ValueError:
@@ -285,11 +287,24 @@ def effective_filters(stored: Iterable[Any] | None, profile: int | None = None,
     if not own:
         return normalized(base)
     if mode == "add":
-        try:
-            return validated_filters(normalized(base + own))
-        except ValueError:
-            pass
+        for preset in (base, previous_preset(base)):
+            try:
+                return validated_filters(normalized(preset + own))
+            except ValueError:
+                continue
     return normalized(own)
+
+
+def previous_preset(base: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The preset as released before it grew. 1.25.54 added ``information``
+    to the domain controller's Security line (Security 1102 is Level 4). Over
+    the agent's limits with a policy's own filters, the preset falls back to
+    this instead of being dropped whole; saving such a policy is still
+    refused (``check_policy``), so an operator sees it on the next edit."""
+    return [dict(f, levels=[lv for lv in f["levels"] if lv != "information"])
+            if f["channel"] == "Security" and 1102 in (f.get("ids") or []) and len(f["levels"]) > 1
+            else f
+            for f in base]
 
 
 def config_filters(stored: Iterable[Any] | None, limits: dict | None, *, detailed: bool,
@@ -335,7 +350,9 @@ def role_filters(profile: int) -> list[dict[str, Any]]:
     base = [{"channel": "System", "levels": ["critical", "error"]},
             {"channel": "Application", "levels": ["critical", "error"]}]
     if profile == 1:  # Domain controller
-        base += [{"channel": "Security", "levels": ["audit"],
+        # Eventlog emits 1102 at Level 4. Keep the Level 0 query and its ID
+        # order intact so existing audit bookmarks still apply.
+        base += [{"channel": "Security", "levels": ["audit", "information"],
                   "ids": [4625, 4740, 4720, 4726, 4728, 4732, 4756, 1102]},
                  {"channel": "Directory Service", "levels": ["critical", "error", "warning"]},
                  {"channel": "DNS Server", "levels": ["critical", "error", "warning"]},

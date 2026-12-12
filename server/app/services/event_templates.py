@@ -30,7 +30,7 @@ VOLUMES = ("low", "moderate", "high")
 
 TEMPLATES: list[dict[str, Any]] = [
     {"key": "audit_log_cleared", "label": "Security log cleared (1102)",
-     "filter": {"channel": SECURITY, "levels": ["audit"], "ids": [1102]}, "volume": "low", "requires": [],
+     "filter": {"channel": SECURITY, "levels": ["information"], "ids": [1102]}, "volume": "low", "requires": [],
      "note": "Always logged."},
     {"key": "logon_failed", "label": "Failed sign-in (4625)",
      "filter": {"channel": SECURITY, "levels": ["audit"], "ids": [4625]}, "volume": "moderate", "requires": [],

@@ -252,6 +252,10 @@ def collects(filters: list[dict], match: dict) -> str:
         for f in filters:
             if str(f.get("channel") or "").casefold() != match["channel"].casefold():
                 continue
+            # Security 1102 is emitted by Microsoft-Windows-Eventlog at
+            # Level 4. An audit-only policy cannot collect it.
+            if eid == 1102 and match["channel"].casefold() == "security" and "information" not in f.get("levels", []):
+                continue
             ids = f.get("ids") or []
             if (ids and eid not in ids) or eid in (f.get("exclude_ids") or []):
                 continue

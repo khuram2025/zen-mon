@@ -109,5 +109,10 @@ per channel and level either all events or the union of event IDs, split at
 the agent's limits, in first-seen order, so overlapping lines never collect an
 event twice and a list without overlap is sent unchanged (its bookmarks stay).
 A combination over the agent's limits is refused when the policy is saved.
+A policy saved before a release grew the preset can exceed the limits
+afterwards: the agent then gets the preset as it was before it grew
+(`event_log_policy.previous_preset`; for 1.25.54 the domain controller's
+Security line without `information`, so 1102 is not collected) plus the own
+lines, never the own lines alone, until the policy is edited to fit.
 The policy editor previews what detailed agents (1.14.4+) and older agents
 receive (`POST /agent-policies/event-log-preview`, `servers.view`).

@@ -98,6 +98,19 @@ def test_every_template_is_a_valid_filter_and_busy_ones_are_not_offered():
         elp.check_policy(own, {"event_filter_mode": "add", "event_profile": profile})
 
 
+def test_security_log_cleared_level_and_coverage():
+    match = {"channel": "security", "event_ids": [1102]}
+    template = next(t["filter"] for t in et.TEMPLATES if t["key"] == "audit_log_cleared")
+    assert template == {"channel": "Security", "levels": ["information"], "ids": [1102]}
+    assert wea.collects([template], match) == "yes"
+    assert wea.collects(elp.config_filters([], {"event_profile": 1}, detailed=True), match) == "yes"
+    audit_only = dict(template, levels=["audit"])
+    assert wea.collects([audit_only], match) == "no"
+    assert wea.collects([dict(audit_only, ids=[1102, 4625])], dict(match, event_ids=[1102, 4625])) == "partly"
+    assert wea.collects([dict(template, ids=[])], match) == "level"
+    assert wea.collects([dict(template, channel="System", levels=["error"])], dict(match, channel="System")) == "yes"
+
+
 def test_needed_prerequisites():
     by_key = {t["key"]: t["filter"] for t in et.TEMPLATES}
     assert et.needed_prerequisites(elp.role_filters(1)) == []

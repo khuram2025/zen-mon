@@ -95,7 +95,9 @@ func filterSystemPredicates(f config.EventLogFilter, base string) []string {
 		for _, id := range f.ExcludeIDs {
 			terms = append(terms, fmt.Sprintf("EventID!=%d", id))
 		}
-		return []string{base + " and " + strings.Join(terms, " and ")}
+		// Keep the exclusions in their own group. Windows rejects a long
+		// flat conjunction with level, time, provider and field conditions.
+		return []string{base + " and (" + strings.Join(terms, " and ") + ")"}
 	}
 	if len(f.IDs) == 0 {
 		return []string{base}
