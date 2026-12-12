@@ -219,3 +219,4 @@ f322bfacd8e5268b2e861926e15801208d659b9235f177bfe8b543f8fc9dd836  migrate-232-fi
 d02c13f726c82eae6b9241b0e9fac677c57d1f3a6a112e896e74cf8beb88173f  migrate-233-file-events-transient-clickhouse.sql
 a24b366192f44e4c55e4670bc337d4d0c60b0c4d8ec6c8c0a3811e505f9a62b2  migrate-234-file-change-rules.sql
 8256bf734a6ba822f8e97ed915f8d14effc68665c5acc6bb4bd265c31b775025  migrate-235-siem-forwarding.sql
+189d4cd301ab0911a8eb642e7371f0951d328a736f8c2b36fd802aaf83670e90  migrate-236-process-exec-rules.sql

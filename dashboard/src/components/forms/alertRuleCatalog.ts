@@ -314,7 +314,9 @@ const EVENT_ALERT_METRICS = new Set(['trap', 'syslog', 'udt_new_endpoint', 'udt_
   // Collected Windows events on servers (windows_event_alerts): one row per server, channel and event ID.
   'host_windows_event',
   // File integrity changes on servers (file_change_alerts): one row per server and kind of change.
-  'host_file_change'])
+  'host_file_change',
+  // Process starts in the execution record (process_exec_alerts): one row per server and image name.
+  'host_process_exec'])
 
 export function ruleTimers(r: { metric?: string | null; conditions?: Array<{ metric: string }> | null; service_check_id?: string | null; service_check_group_id?: string | null }): RuleTimers {
   const source = ruleSource(r)

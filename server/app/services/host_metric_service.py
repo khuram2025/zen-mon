@@ -1511,6 +1511,11 @@ async def ingest_host_metric_batch(
         from app.services import file_change_alerts
         await file_change_alerts.record_matches(db, server_id, by_kind["file_event"])
 
+    if by_kind.get("process_exec"):
+        # Alert rules on process starts (migrate-236): matches wait for the evaluator.
+        from app.services import process_exec_alerts
+        await process_exec_alerts.record_matches(db, server_id, by_kind["process_exec"])
+
     # SIEM forwarding (docs/siem-forwarding.md): file changes and process
     # executions (never their command lines) for the destinations that take
     # them; a savepoint of this transaction, never fails the batch.

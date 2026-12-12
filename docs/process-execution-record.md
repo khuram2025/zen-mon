@@ -88,3 +88,27 @@ Signature states are `signed`, `signed_catalog`, `unsigned`, `invalid` (the file
 - Process executions never count as host telemetry. An execution-only batch does not hide metrics that have stopped.
 - Server › Processes › *Executions* (`GET /servers/{id}/process-executions`) needs `servers.view` and applies the caller's server scope (404 outside it). It offers a list or a tree. Parents are linked by Sysmon process GUID, otherwise by the latest earlier start with the parent PID (PIDs are reused).
 - When 4688 names no account (`-`), the SID is shown in its place.
+
+## Alert rules on process executions
+
+Server rule *Program started (execution record)* (metric `host_process_exec`, migrate-236, `app.services.process_exec_alerts`). A rule matches process starts the agents already record. It needs the execution record turned on in the server's agent policy, and it never makes an agent collect more. It has the same lifecycle as Windows event and file change rules (`docs/windows-event-alerts.md`, `docs/file-integrity.md`).
+
+- **What it matches** (`alert_rules.exec_match`). At least one of the first three conditions is required:
+  - up to 20 exact program file names (`image_names`, such as `cmd.exe`),
+  - up to 20 exact parent program file names (`parent_names`, such as `w3wp.exe`),
+  - up to 10 path fragments (`path_contains`, such as `\temp\` or `\inetpub\`). A fragment is plain text of 2–128 characters, without wildcards, found anywhere in the program's full path.
+
+  Optionally:
+  - up to 20 trusted publishers (`trusted_publishers`),
+  - unsigned only (`unsigned_only`).
+
+  Every condition given must hold; a list holds when any of its entries does. Comparisons ignore case. Only starts match, never exits.
+- **Trusted publishers**: a program whose embedded signature is valid (`signed`) and whose signer is one of them never matches. A catalog signature, an untrusted or invalid signature, an unchecked image or a missing publisher name never counts as trusted. Agent 1.19.0 sends the signer of a valid embedded signature (`publisher`, read from the same guarded handle and cached with the hash); agents 1.17.0 and 1.18.0 do not, so on them a trusted publisher leaves nothing out (the rule pages more, never less). The signer is kept only with a rule match (`server_exec_matches`), not in the execution record.
+- **Unsigned only** matches a start whose signature is neither `signed` nor `signed_catalog`; an image whose signature was not checked (hashing off, budget spent, unreadable) counts as unsigned.
+- **Never the command line.** The command line (shaped or masked) is never matched, stored in `server_exec_matches`, written to the alert or sent in a notification. A match keeps the image path and name, the parent image name, the account, SHA-256, signature and publisher only.
+- **Ingest** records matches in `server_exec_matches` after the batch's records are stored: at most 10 rows per rule, program and batch, with the rest counted. Matching never fails ingest; a batch replay adds nothing.
+- **The host evaluator** applies scope (server, tag, group), exclusions and maintenance. A start on a server in a maintenance window stays in the execution record, but its match is `not_judged` and nothing pages. A match first seen more than an hour after it arrived is `stale` and raises nothing. Otherwise there is one event alert per rule, server and program (`metadata.process_exec`, the image name in lower case; dedupe `rule:<id>:exec:<image name>`). Repeats are counted on the open alert and page again only after the rule's cooldown. A process start never recovers: `alert_expiry` closes the alert silently after the event-alert window without a new start. Matches are kept 7 days. Notification grouping family: *Process executions*.
+- **Recommended rules** (Alert rules › Recommended, off until accepted):
+  - *Program started by the IIS worker process*: parent `w3wp.exe`; critical, P2, cooldown 15 minutes.
+  - *Program started from a temporary or web folder*: path contains `\temp\`, `\inetpub\`, `\appdata\local\temp\` or `\programdata\`; programs with a valid Microsoft signature are left out (agent 1.19.0 or later); warning, P3.
+- A process execution rule is a rule of its own: it never combines with other conditions.

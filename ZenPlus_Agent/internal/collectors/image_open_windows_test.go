@@ -162,3 +162,34 @@ func TestNativeFileCheck(t *testing.T) {
 		}
 	}
 }
+
+// A process start names the signer of an embedded signature (what trusted
+// publishers in a process execution rule compare with), from the same guarded
+// handle and from the cache for the same file; catalog-signed and unsigned
+// files name none. ZENPLUS_TEST_SIGNED_EXE names an embedded-signed program
+// (the installed agent, for example); without it only the empty cases run.
+func TestExecImageDetailsNameTheEmbeddedSigner(t *testing.T) {
+	budget := int64(execHashBudget)
+	system := filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+	if _, _, sig, pub := execImageDetails(system, true, false, &budget); sig != "signed" && pub != "" {
+		t.Fatalf("cmd.exe (%s) names a signer %q", sig, pub)
+	}
+	plain := filepath.Join(t.TempDir(), "plain.exe")
+	if err := os.WriteFile(plain, []byte("MZ not really a program"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, pub := execImageDetails(plain, true, false, &budget); pub != "" {
+		t.Fatalf("an unsigned file names a signer %q", pub)
+	}
+	signed := os.Getenv("ZENPLUS_TEST_SIGNED_EXE")
+	if signed == "" {
+		t.Skip("ZENPLUS_TEST_SIGNED_EXE not set")
+	}
+	_, st, sig, pub := execImageDetails(signed, true, true, &budget)
+	if st != "ok" || sig != "signed" || pub == "" {
+		t.Fatalf("%s: hash %s, signature %s, signer %q", signed, st, sig, pub)
+	}
+	if _, _, sig2, pub2 := execImageDetails(signed, true, true, &budget); sig2 != sig || pub2 != pub {
+		t.Fatalf("cached %s/%q, first read %s/%q", sig2, pub2, sig, pub)
+	}
+}

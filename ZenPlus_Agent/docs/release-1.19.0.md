@@ -17,3 +17,12 @@ File integrity monitoring (NemesIIS response plan, Phase 4;
   queue (`fim-spool.db`) and is committed with the batch that reports its
   change. Hashing has a per-minute budget, and files waiting for it stay
   dirty. The status block `file_integrity` goes out at least every 5 minutes.
+
+## Process execution record
+
+- A process start now carries `publisher`: the signer of a valid embedded
+  Authenticode signature (status `signed`), read from the same guarded image
+  handle as the hash and signature and cached with them for the same file
+  identity. Catalog-signed, unsigned and unchecked images carry none. Process
+  execution alert rules compare it with their trusted publishers. Never the
+  command line.

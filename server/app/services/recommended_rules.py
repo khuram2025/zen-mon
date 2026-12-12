@@ -222,6 +222,27 @@ CATALOGUE: list[dict[str, Any]] = [
      "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
      "recovery_alert": False, "cooldown": 3600,
      "file_match": {"actions": ["permissions_changed"]}},
+    # Process execution record (process_exec_alerts, migrate-236). They fire only
+    # on servers whose agent policy turns the execution record on.
+    {"key": "exec_iis_worker_child", "family": "server", "name": "Program started by the IIS worker process",
+     "description": "The IIS worker process (w3wp.exe) started another program. A web application rarely "
+                    "needs to; a web shell runs its commands this way. Needs the process execution record "
+                    "turned on in the server's agent policy (Windows agents 1.17.0 and later).",
+     "metric": "host_process_exec", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "critical", "priority": "P2",
+     "recovery_alert": False, "cooldown": 900,
+     "exec_match": {"parent_names": ["w3wp.exe"]}},
+    {"key": "exec_temp_or_web_folder", "family": "server", "name": "Program started from a temporary or web folder",
+     "description": "A program ran from a temporary folder, the web root (inetpub) or ProgramData, where "
+                    "downloaded tools and dropped payloads usually start. Programs with a valid embedded "
+                    "signature from Microsoft are left out (agent 1.19.0 or later). Needs the process "
+                    "execution record turned on in the server's agent policy.",
+     "metric": "host_process_exec", "operator": ">=", "threshold": 1, "trigger_on": "any",
+     "min_duration": 0, "clear_duration": None, "severity": "warning", "priority": "P3",
+     "recovery_alert": False, "cooldown": 900,
+     "exec_match": {"path_contains": ["\\temp\\", "\\inetpub\\", "\\appdata\\local\\temp\\",
+                                      "\\programdata\\"],
+                    "trusted_publishers": ["Microsoft Corporation", "Microsoft Windows"]}},
     # Combined rules (multi-condition rules phase 3): one alert naming both readings.
     {"key": "server_under_pressure", "family": "server", "name": "Server under pressure",
      "description": "CPU and memory both above 90% for 5 minutes on a server: one alert naming both readings.",
@@ -250,7 +271,7 @@ _RULES_SQL = """
     SELECT id::text, name, enabled, metric, operator, threshold, trigger_on, trap_oid, severity,
            pack_key, pack_accepted, device_id, group_id, device_type, location, scope_tag,
            server_id, service_check_id, service_check_group_id, profile_id, if_role, target,
-           event_match, file_match
+           event_match, file_match, exec_match
       FROM alert_rules
 """
 
@@ -301,6 +322,21 @@ def covers(rule: dict, item: dict) -> bool:
                 return False
         trusts = {v.casefold() for v in have.get("trusted_publishers") or []}
         return trusts <= {v.casefold() for v in want.get("trusted_publishers") or []}
+    if item["metric"] == "host_process_exec":
+        # Covered by a rule that matches at least the same starts: each list it
+        # names takes in the recommendation's whole list (a narrower rule names
+        # a list the recommendation leaves open), no "unsigned only" the
+        # recommendation lacks, and no publisher trusted that it does not trust.
+        from app.services import process_exec_alerts as pea
+        have, want = pea.parse(rule.get("exec_match")), item["exec_match"]
+        if not have or (have.get("unsigned_only") and not want.get("unsigned_only")):
+            return False
+        for key in ("image_names", "parent_names", "path_contains"):
+            mine = {v.casefold() for v in have.get(key) or []}
+            if mine and not (want.get(key) and {v.casefold() for v in want[key]} <= mine):
+                return False
+        trusts = {v.casefold() for v in have.get("trusted_publishers") or []}
+        return trusts <= {v.casefold() for v in want.get("trusted_publishers") or []}
     if item["metric"] in _LEVELLED_METRICS and rule.get("severity") != item["severity"]:
         # Warning and critical recommendations on one metric are separate rules.
         return False
@@ -340,5 +376,5 @@ async def state(db: AsyncSession) -> list[dict]:
 def accepted_record(item: dict) -> str:
     keep = ("metric", "operator", "threshold", "trigger_on", "trap_oid", "min_duration",
             "clear_duration", "severity", "priority", "recovery_alert", "cooldown", "condition_tree",
-            "subject_type", "event_match", "file_match")
+            "subject_type", "event_match", "file_match", "exec_match")
     return json.dumps({k: item.get(k) for k in keep})
