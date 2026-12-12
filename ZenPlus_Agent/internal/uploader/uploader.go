@@ -24,7 +24,7 @@ type Uploader struct {
 	serverID string
 	now      func() time.Time
 	// gzip is set once the controller advertises accepts_gzip.
-	gzip atomic.Bool
+	gzip *atomic.Bool
 }
 
 // The appliance can spend up to 5 seconds acquiring a batch claim and then
@@ -41,8 +41,18 @@ const (
 func New(client *client.Client, store *spool.Store, agentID string, serverID string) *Uploader {
 	return &Uploader{
 		client: client, store: store, agentID: agentID, serverID: serverID,
-		now: time.Now,
+		now: time.Now, gzip: new(atomic.Bool),
 	}
+}
+
+// ForStore binds replay, generation fencing and acknowledgements to a
+// single durable queue. Share only connection identity and the heartbeat's
+// compression advertisement. Never copy an atomic value after first use.
+func (u *Uploader) ForStore(store *spool.Store) *Uploader {
+	if u.store == store {
+		return u
+	}
+	return &Uploader{client: u.client, store: store, agentID: u.agentID, serverID: u.serverID, now: u.now, gzip: u.gzip}
 }
 
 // RetryableError carries the controller's requested (or locally computed)
@@ -157,6 +167,11 @@ func (u *Uploader) drainGeneration(ctx context.Context, limit int, generation ui
 			quarantined = append(quarantined, rec.BatchID)
 			quarantineReasons = append(quarantineReasons, reason)
 			continue
+		}
+		// Older agents may have persisted a nil slice in a status-only
+		// batch. The controller accepts an empty list, never JSON null.
+		if batch.Metrics == nil {
+			batch.Metrics = []model.Metric{}
 		}
 		batch.SentAt = u.currentTime()
 		var out model.ResultsResponse
@@ -483,7 +498,7 @@ func isPerBatchTransient(code, detail string) bool {
 }
 
 func (u *Uploader) isUploadableBatch(batch model.Batch) bool {
-	if batch.AgentID == "" || batch.ServerID == "" || batch.BatchID == "" || len(batch.Metrics) == 0 {
+	if batch.AgentID == "" || batch.ServerID == "" || batch.BatchID == "" {
 		return false
 	}
 	if u.agentID != "" && batch.AgentID != u.agentID {
@@ -491,6 +506,18 @@ func (u *Uploader) isUploadableBatch(batch model.Batch) bool {
 	}
 	if u.serverID != "" && batch.ServerID != u.serverID {
 		return false
+	}
+	if len(batch.Metrics) == 0 {
+		// Only the two dedicated collectors send health-only envelopes.
+		// Require the same list structures that the controller validates.
+		if len(batch.Inventory) != 1 {
+			return false
+		}
+		exec, _ := batch.Inventory["process_execution"].(map[string]any)
+		fim, _ := batch.Inventory["file_integrity"].(map[string]any)
+		_, hasSources := exec["sources"].([]any)
+		_, hasRoots := fim["roots"].([]any)
+		return hasSources || hasRoots
 	}
 	for _, metric := range batch.Metrics {
 		if metric.Kind == "" || metric.Timestamp.IsZero() || metric.Data == nil {

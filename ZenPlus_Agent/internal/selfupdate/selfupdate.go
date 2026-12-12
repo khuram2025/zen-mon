@@ -83,18 +83,27 @@ func selectFlavor(m Manifest, flavor string) (Manifest, error) {
 		flavor = FlavorFull
 	}
 	if entry, ok := m.Flavors[flavor]; ok {
-		entry.Flavor = flavor
-		entry.Flavors = nil
-		return entry, nil
+		m = entry
+		if m.Flavor == "" {
+			m.Flavor = flavor
+		}
+	} else if m.Flavor == "" {
+		m.Flavor = FlavorFull // pre-split manifests only published full packages
 	}
-	top := m.Flavor
-	if top == "" {
-		top = FlavorFull // pre-split manifests only published full packages
-	}
-	if top != flavor {
+	if m.Flavor != flavor {
 		return Manifest{}, fmt.Errorf("%w (%s)", ErrFlavorUnavailable, flavor)
 	}
-	m.Flavor = flavor
+	// The package label, split-manifest key and versioned Windows filename
+	// must agree. Leave legacy aliases and non-Windows archives alone.
+	name := strings.ToLower(filepath.Base(m.FileName))
+	if strings.HasPrefix(name, "zenplus-agent-") && (strings.HasSuffix(name, ".exe") || strings.HasSuffix(name, ".msi")) {
+		part := strings.TrimPrefix(name, "zenplus-agent-")
+		core := strings.HasPrefix(part, "core-")
+		part = strings.TrimPrefix(part, "core-")
+		if len(part) > 0 && part[0] >= '0' && part[0] <= '9' && core != (flavor == FlavorCore) {
+			return Manifest{}, fmt.Errorf("%w (filename disagrees with %s)", ErrFlavorUnavailable, flavor)
+		}
+	}
 	m.Flavors = nil
 	return m, nil
 }

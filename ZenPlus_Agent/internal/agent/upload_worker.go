@@ -80,6 +80,15 @@ func newUploadWorker(parent context.Context, store *spool.Store) *uploadWorker {
 }
 
 func (w *uploadWorker) SetUploader(drainer batchDrainer) uint64 {
+	// The runtime supplies the main connection at startup and on refresh.
+	// Its default queue is not the execution or file integrity queue.
+	if up, ok := drainer.(*uploader.Uploader); ok {
+		if up == nil {
+			drainer = nil
+		} else {
+			drainer = up.ForStore(w.store)
+		}
+	}
 	w.mu.Lock()
 	if w.drainCancel != nil {
 		w.drainCancel()

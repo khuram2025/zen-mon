@@ -965,3 +965,27 @@ func TestDrainCompressesOnlyAfterControllerAdvertisesGzip(t *testing.T) {
 		t.Fatalf("compressed upload is %d bytes vs %d plain; expected a large reduction", sizes[1], sizes[0])
 	}
 }
+
+func TestStatusOnlyStillRequiresIdentityAndKnownStatusList(t *testing.T) {
+	u := New(nil, nil, "a", "s")
+	b := model.Batch{AgentID: "a", ServerID: "s", BatchID: "status"}
+	for _, inv := range []map[string]any{nil, {"unknown": map[string]any{}}, {"process_execution": map[string]any{"sources": "bad"}}, {"file_integrity": nil}} {
+		b.Inventory = inv
+		if u.isUploadableBatch(b) {
+			t.Errorf("accepted malformed status: %v", inv)
+		}
+	}
+	b.Inventory = map[string]any{"file_integrity": map[string]any{"roots": []any{}}}
+	if !u.isUploadableBatch(b) {
+		t.Fatal("valid quiet folder status rejected")
+	}
+	b.AgentID = "other"
+	if u.isUploadableBatch(b) {
+		t.Fatal("accepted mismatched identity")
+	}
+	other := u.ForStore(new(spool.Store))
+	u.SetGzipUploads(true)
+	if !other.gzip.Load() {
+		t.Fatal("auxiliary queue did not receive compression update")
+	}
+}

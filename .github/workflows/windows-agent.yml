@@ -7,6 +7,7 @@ on:
       - "server/app/api/v1/agents.py"
       - "server/app/api/v1/servers.py"
       - "scripts/build-release.py"
+      - "scripts/verify-agent-bundle.ps1"
       - ".github/workflows/windows-agent.yml"
   workflow_dispatch:
   release:
@@ -17,13 +18,19 @@ permissions:
 
 jobs:
   build-msi:
+    name: Validate Windows inputs and sign when configured
     # Review branch pushes must never load production signing credentials or
     # publish installers. PR validation is handled by development.yml instead.
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'release'
+    permissions:
+      contents: write
+      id-token: write
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v5
         with:
@@ -38,18 +45,70 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Require production signing configuration
+      - name: Select signing provider
+        id: signing
         shell: pwsh
         env:
-          SIGNING_PFX: ${{ secrets.ZENPLUS_CODE_SIGNING_PFX_BASE64 }}
-          SIGNING_PASSWORD: ${{ secrets.ZENPLUS_CODE_SIGNING_PFX_PASSWORD }}
+          PROVIDER: ${{ vars.ZENPLUS_SIGNING_PROVIDER }}
+          HAS_PFX: ${{ secrets.ZENPLUS_CODE_SIGNING_PFX_BASE64 != '' && secrets.ZENPLUS_CODE_SIGNING_PFX_PASSWORD != '' }}
+          AUTO_PUBLISH: ${{ vars.ZENPLUS_AGENT_AUTO_PUBLISH }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:SIGNING_PFX) -or
-              [string]::IsNullOrWhiteSpace($env:SIGNING_PASSWORD)) {
-            throw "Production agent builds require an Authenticode PFX. Configure the ZENPLUS_CODE_SIGNING_PFX_BASE64 and ZENPLUS_CODE_SIGNING_PFX_PASSWORD repository secrets."
+          $provider = $env:PROVIDER
+          if (!$provider -and $env:HAS_PFX -eq 'true') { $provider = 'pfx' }
+          if (!$provider -and $env:GITHUB_EVENT_NAME -eq 'push' -and $env:AUTO_PUBLISH -ne 'true') {
+            $provider = 'workstation'
           }
+          if ($provider -eq 'azure' -and $env:GITHUB_REF -ne 'refs/heads/main') {
+            throw 'Azure signing is restricted to main. Build the exact commit on main before releasing it.'
+          }
+          if ($provider -eq 'pfx' -and $env:HAS_PFX -ne 'true') { throw 'Incomplete PFX configuration' }
+          if ($provider -eq 'workstation' -and ($env:GITHUB_EVENT_NAME -ne 'push' -or $env:AUTO_PUBLISH -eq 'true')) {
+            throw 'A release or automatic publication requires a configured CI signer'
+          }
+          if ($provider -cnotin 'azure','pfx','workstation') { throw 'Configure an Azure or PFX signer' }
+          "provider=$provider" >> $env:GITHUB_OUTPUT
+
+      - name: Validate workstation build inputs without publishing
+        if: steps.signing.outputs.provider == 'workstation'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $metadata = Get-Content ZenPlus_Agent/packaging/artifact-signing.json -Raw | ConvertFrom-Json
+          if ($metadata.Endpoint -notmatch '^https://[a-z0-9-]+[.]codesigning[.]azure[.]net/?$' -or
+              !$metadata.CertificateProfileName -or !$metadata.CodeSigningAccountName) { throw 'Invalid signing metadata' }
+          foreach ($f in 'scripts/verify-agent-bundle.ps1','ZenPlus_Agent/scripts/build.ps1') {
+            [void][scriptblock]::Create((Get-Content $f -Raw))
+          }
+          Push-Location ZenPlus_Agent
+          go test ./internal/model ./internal/selfupdate ./internal/agent
+          if ($LASTEXITCODE) { throw 'Windows agent validation failed' }
+          Pop-Location
+          'Workstation mode. Inputs checked only. No installer was signed, uploaded or published.' >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Install pinned Artifact Signing client
+        if: steps.signing.outputs.provider == 'azure'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'artifact-signing'
+          $zip = "$dir.zip"
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.128/microsoft.artifactsigning.client.1.0.128.nupkg' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '74BD7D27E6CE1051409C38D9B46BC8DF0400ECD643D51FFBF2AC00869061E40B') {
+            throw 'Signing client digest mismatch'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dir
+          "ZENPLUS_ARTIFACT_SIGNING_DLIB=$dir/bin/x64/Azure.CodeSigning.Dlib.dll" >> $env:GITHUB_ENV
+          "ZENPLUS_ARTIFACT_SIGNING_METADATA=$env:GITHUB_WORKSPACE/ZenPlus_Agent/packaging/artifact-signing.json" >> $env:GITHUB_ENV
+
+      - name: Authenticate to Artifact Signing using main branch federation
+        if: steps.signing.outputs.provider == 'azure'
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        with:
+          client-id: ${{ secrets.ZENPLUS_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ secrets.ZENPLUS_SIGNING_TENANT_ID }}
+          subscription-id: ${{ secrets.ZENPLUS_SIGNING_SUBSCRIPTION_ID }}
 
       - name: Import Authenticode certificate
+        if: steps.signing.outputs.provider == 'pfx'
         shell: pwsh
         env:
           SIGNING_PFX: ${{ secrets.ZENPLUS_CODE_SIGNING_PFX_BASE64 }}
@@ -68,6 +127,7 @@ jobs:
           }
 
       - name: Build and test immutable x64 release
+        if: steps.signing.outputs.provider != 'workstation'
         shell: pwsh
         working-directory: ZenPlus_Agent
         run: |
@@ -75,39 +135,21 @@ jobs:
           $env:ZENPLUS_BUILD_PYTHON = $python
           ./scripts/build.ps1 -RequireSigning
 
-      - name: Verify release outputs
+      - name: Verify both signed installer pairs
+        if: steps.signing.outputs.provider != 'workstation'
         shell: pwsh
-        working-directory: ZenPlus_Agent
-        run: |
-          $manifest = Get-Content ./dist/agent-manifest.json -Raw | ConvertFrom-Json
-          $setup = Get-Item (Join-Path ./dist $manifest.file_name)
-          if ($setup.Length -ne $manifest.size_bytes) {
-            throw "Setup size does not match agent-manifest.json"
-          }
-          $sha = (Get-FileHash -Algorithm SHA256 $setup.FullName).Hash.ToLowerInvariant()
-          if ($sha -ne $manifest.sha256) {
-            throw "Setup SHA-256 does not match agent-manifest.json"
-          }
-          if ($setup.Name -ne "zenplus-agent-$($manifest.version).exe") {
-            throw "Setup filename/version mismatch"
-          }
-          $msi = Get-Item (Join-Path ./dist $manifest.msi_file_name)
-          if ((Get-FileHash -Algorithm SHA256 $msi.FullName).Hash.ToLowerInvariant() -ne $manifest.msi_sha256) {
-            throw "MSI SHA-256 does not match agent-manifest.json"
-          }
-          foreach ($package in @($msi, $setup)) {
-            $signature = Get-AuthenticodeSignature $package.FullName
-            if ($signature.Status -ne 'Valid') { throw "$($package.Name) is not Authenticode trusted: $($signature.Status)" }
-          }
+        run: ./scripts/verify-agent-bundle.ps1 -Dist ./ZenPlus_Agent/dist
 
       - uses: actions/upload-artifact@v4
+        if: steps.signing.outputs.provider != 'workstation' && (github.event_name == 'release' || vars.ZENPLUS_AGENT_AUTO_PUBLISH == 'true')
         with:
           name: zenplus-agent-windows
           if-no-files-found: error
           retention-days: 30
           path: |
             ZenPlus_Agent/dist/zenplus-agent-*.msi
-            ZenPlus_Agent/dist/zenplus-agent-*.exe
+            ZenPlus_Agent/dist/zenplus-agent-[0-9]*.exe
+            ZenPlus_Agent/dist/zenplus-agent-core-[0-9]*.exe
             ZenPlus_Agent/dist/agent-manifest.json
 
       - name: Attach Windows packages to GitHub release
@@ -119,7 +161,8 @@ jobs:
         run: >-
           gh release upload $env:RELEASE_TAG
           ZenPlus_Agent/dist/zenplus-agent-*.msi
-          ZenPlus_Agent/dist/zenplus-agent-*.exe
+          ZenPlus_Agent/dist/zenplus-agent-[0-9]*.exe
+          ZenPlus_Agent/dist/zenplus-agent-core-[0-9]*.exe
           ZenPlus_Agent/dist/agent-manifest.json
           --clobber
 
@@ -164,7 +207,7 @@ jobs:
           ZENPLUS_AGENT_USER: ${{ vars.ZENPLUS_AGENT_USER }}
         run: |
           set -euo pipefail
-          msi="$(find agent-artifact -maxdepth 1 -type f -name 'zenplus-agent-*.msi' -print -quit)"
+          msi="$(find agent-artifact -maxdepth 1 -type f -name 'zenplus-agent-[0-9]*.msi' -print -quit)"
           test -n "$msi"
           name="$(basename "$msi")"
           sha="$(sha256sum "$msi" | awk '{print $1}')"

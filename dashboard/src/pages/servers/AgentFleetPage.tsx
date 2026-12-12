@@ -798,7 +798,7 @@ export function AgentFleetPage() {
                             → {agent.desired_version}
                           </span>
                         )}
-                        <AgentUpdateBadge status={agent.update_status} version={agent.version} />
+                        <AgentUpdateBadge agent={agent} />
                         {agent.version_state === 'outdated' && (
                           <Badge variant="warning" className="ml-1" title={`The newest ${agent.platform} agent is ${agent.latest_version}. Older agents lack newer collection features.`}>
                             Outdated
@@ -1233,7 +1233,8 @@ function profileChangeLabel(status: NonNullable<AgentItem['update_status']>) {
   return profile?.short ?? 'profile'
 }
 
-function AgentUpdateBadge({ status, version }: { status: AgentItem['update_status']; version: string | null }) {
+function AgentUpdateBadge({ agent }: { agent: AgentItem }) {
+  const { update_status: status, version } = agent
   if (!status?.state || !status.target_version) return null
   const when = status.updated_at ? ` · ${relativeTime(status.updated_at)}` : ''
   const profileChange = status.kind === 'profile'
@@ -1268,6 +1269,9 @@ function AgentUpdateBadge({ status, version }: { status: AgentItem['update_statu
       )
     }
     case 'succeeded': {
+      // A previous successful upgrade can outlive the release it installed.
+      if (!profileChange && (agent.version_state === 'outdated' ||
+          (agent.desired_version && agent.desired_version !== version))) return null
       const at = status.updated_at ? Date.parse(status.updated_at) : NaN
       if (version !== status.target_version || !(Date.now() - at < UPDATE_SUCCESS_VISIBLE_MS)) return null
       const text = !profileChange ? 'Updated' : adding ? 'APM added' : removing ? 'APM removed' : `Now ${target}`
