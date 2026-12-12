@@ -1077,7 +1077,8 @@ func (c *fimRun) finish() *FimCycle {
 		}
 	}
 	change := c.change
-	roots := append([]fimRoot(nil), e.roots...)
+	// Empty IIS discovery still needs an array for the status-only batch.
+	roots := append([]fimRoot{}, e.roots...)
 	for _, r := range c.roots {
 		st := fimRoot{Path: truncateUTF8(r.Path, execMaxPathBytes), Recursive: r.Recursive, State: fimStateOK,
 			Files: c.count(r.Path)}

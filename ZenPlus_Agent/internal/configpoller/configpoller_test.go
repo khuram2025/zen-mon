@@ -679,3 +679,21 @@ func TestFileIntegrityPolicyIsControllerOwned(t *testing.T) {
 		t.Fatal("a policy turned off must stop watching")
 	}
 }
+
+func TestIISOnlyPolicyRoundTrip(t *testing.T) {
+	const base = `{"config_version":3,"policy_id":"p","etag":"e","metric_interval_s":30,"upload_interval_s":60,"process_top_n":25,"service_watchlist":[],"process_watchlist":[],"event_log_filters":[],"disk_ignore":[],"network_ignore":[],"cardinality_limits":{},"feature_flags":{},"update_ring":"stable","signed_at":"2026-12-12T00:00:00Z"`
+	next, err := decodeConfig([]byte(base+`,"file_integrity":{"enabled":true,"iis_sites":true,"paths":[],"exclude":["*.log"]}}`), config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := next.Collectors.FileIntegrity
+	if !f.Enabled || !f.IISSites || len(f.Paths) != 0 || len(f.Exclude) != 1 {
+		t.Fatalf("lost IIS discovery: %+v", f)
+	}
+	for _, tail := range []string{`}`, `,"file_integrity":{"enabled":false,"iis_sites":true}}`, `,"file_integrity":{"enabled":true,"paths":[{"path":"C:\\test","recursive":false}]}}`} {
+		off, err := decodeConfig([]byte(base+tail), next)
+		if err != nil || off.Collectors.FileIntegrity.IISSites {
+			t.Fatalf("stale IIS flag: %v %v", off.Collectors.FileIntegrity, err)
+		}
+	}
+}

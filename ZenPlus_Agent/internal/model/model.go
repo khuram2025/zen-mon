@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const AgentVersion = "1.19.2"
+const AgentVersion = "1.19.3"
 
 var AgentCapabilities = []string{
 	"event_details_v1",
@@ -476,6 +476,7 @@ func (m *BoolMap) UnmarshalJSON(data []byte) error {
 // FileIntegrityPolicy is the controller's file integrity policy (see
 // config.FileIntegrityConfig).
 type FileIntegrityPolicy struct {
+	IISSites           bool                `json:"iis_sites,omitempty"`
 	Enabled            bool                `json:"enabled"`
 	Paths              []FileIntegrityPath `json:"paths"`
 	Exclude            []string            `json:"exclude"`

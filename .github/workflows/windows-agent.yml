@@ -10,6 +10,12 @@ on:
       - "scripts/verify-agent-bundle.ps1"
       - ".github/workflows/windows-agent.yml"
   workflow_dispatch:
+    inputs:
+      retain_verified_bundle:
+        description: Keep the verified main-branch Windows bundle for seven days
+        required: false
+        type: boolean
+        default: false
   release:
     types: [published]
 
@@ -44,6 +50,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Require publication off for retained builds
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_verified_bundle && vars.ZENPLUS_AGENT_AUTO_PUBLISH == 'true'
+        shell: pwsh
+        run: throw 'Disable automatic publication before requesting a retained build'
 
       - name: Select signing provider
         id: signing
@@ -140,6 +151,27 @@ jobs:
         shell: pwsh
         run: ./scripts/verify-agent-bundle.ps1 -Dist ./ZenPlus_Agent/dist
 
+      - name: Record source commit for a controlled build
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.retain_verified_bundle && steps.signing.outputs.provider != 'workstation' && vars.ZENPLUS_AGENT_AUTO_PUBLISH != 'true'
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected source revision' }
+          Set-Content -LiteralPath ./ZenPlus_Agent/dist/source-commit.txt -Value $env:GITHUB_SHA -Encoding ascii
+
+      - name: Retain verified Windows installers without publishing
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.retain_verified_bundle && steps.signing.outputs.provider != 'workstation' && vars.ZENPLUS_AGENT_AUTO_PUBLISH != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: zenplus-windows-verified-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            ZenPlus_Agent/dist/zenplus-agent-*.msi
+            ZenPlus_Agent/dist/zenplus-agent-[0-9]*.exe
+            ZenPlus_Agent/dist/zenplus-agent-core-[0-9]*.exe
+            ZenPlus_Agent/dist/agent-manifest.json
+            ZenPlus_Agent/dist/source-commit.txt
+
       - uses: actions/upload-artifact@v4
         if: steps.signing.outputs.provider != 'workstation' && (github.event_name == 'release' || vars.ZENPLUS_AGENT_AUTO_PUBLISH == 'true')
         with:
@@ -168,8 +200,8 @@ jobs:
 
   publish-to-portal:
     # Agent-source commits publish the rebuilt package when auto-publishing is
-    # explicitly enabled. Otherwise the signed build artifact remains
-    # available for a controlled/manual release path.
+    # explicitly enabled. Controlled main builds can retain a
+    # verified bundle separately, without enabling external publication.
     if: >-
       vars.ZENPLUS_AGENT_AUTO_PUBLISH == 'true' &&
       (github.event_name != 'push' || github.ref == 'refs/heads/main') &&
