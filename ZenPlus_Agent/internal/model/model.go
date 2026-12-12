@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const AgentVersion = "1.16.0"
+const AgentVersion = "1.17.0"
 
 var AgentCapabilities = []string{
 	"event_details_v1",
@@ -250,23 +250,26 @@ type EnrollmentResponse struct {
 }
 
 type AgentConfigResponse struct {
-	ConfigVersion     int                    `json:"config_version"`
-	PolicyID          string                 `json:"policy_id"`
-	ETag              string                 `json:"etag"`
-	MetricIntervalS   int                    `json:"metric_interval_s"`
-	UploadIntervalS   int                    `json:"upload_interval_s"`
-	ProcessTopN       int                    `json:"process_top_n"`
-	ServiceWatchlist  []string               `json:"service_watchlist"`
-	ProcessWatchlist  []string               `json:"process_watchlist"`
-	EventLogFilters   []EventLogFilter       `json:"event_log_filters"`
-	DiskIgnore        []string               `json:"disk_ignore"`
-	NetworkIgnore     []string               `json:"network_ignore"`
-	CardinalityLimits IntMap                 `json:"cardinality_limits"`
-	FeatureFlags      BoolMap                `json:"feature_flags"`
-	UpdateRing        string                 `json:"update_ring"`
-	Signature         *string                `json:"signature"`
-	SignedAt          time.Time              `json:"signed_at"`
-	Raw               map[string]interface{} `json:"-"`
+	ConfigVersion     int              `json:"config_version"`
+	PolicyID          string           `json:"policy_id"`
+	ETag              string           `json:"etag"`
+	MetricIntervalS   int              `json:"metric_interval_s"`
+	UploadIntervalS   int              `json:"upload_interval_s"`
+	ProcessTopN       int              `json:"process_top_n"`
+	ServiceWatchlist  []string         `json:"service_watchlist"`
+	ProcessWatchlist  []string         `json:"process_watchlist"`
+	EventLogFilters   []EventLogFilter `json:"event_log_filters"`
+	DiskIgnore        []string         `json:"disk_ignore"`
+	NetworkIgnore     []string         `json:"network_ignore"`
+	CardinalityLimits IntMap           `json:"cardinality_limits"`
+	// ProcessExecution is sent only to agents announcing process_exec_v1;
+	// absent means the record is off.
+	ProcessExecution *ProcessExecutionPolicy `json:"process_execution,omitempty"`
+	FeatureFlags     BoolMap                 `json:"feature_flags"`
+	UpdateRing       string                  `json:"update_ring"`
+	Signature        *string                 `json:"signature"`
+	SignedAt         time.Time               `json:"signed_at"`
+	Raw              map[string]interface{}  `json:"-"`
 }
 
 type EventLogFilter struct {
@@ -462,4 +465,16 @@ func (m *BoolMap) UnmarshalJSON(data []byte) error {
 	}
 	*m = out
 	return nil
+}
+
+// ProcessExecutionPolicy is the controller's process execution record policy
+// (see config.ProcessExecConfig).
+type ProcessExecutionPolicy struct {
+	Enabled     bool     `json:"enabled"`
+	Sources     []string `json:"sources"`
+	Exits       bool     `json:"exits"`
+	CommandLine string   `json:"command_line"`
+	Hash        bool     `json:"hash"`
+	MaxEvents   int      `json:"max_events"`
+	MaxBytes    int      `json:"max_bytes"`
 }

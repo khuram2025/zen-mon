@@ -78,6 +78,24 @@ type CollectorConfig struct {
 	Services   WatchConfig     `yaml:"services" json:"services"`
 	EventLog   EventLogConfig  `yaml:"event_log" json:"event_log"`
 	Inventory  CollectorSwitch `yaml:"inventory" json:"inventory"`
+	// ProcessExec is the process execution record (1.17.0): off unless the
+	// controller's policy turns it on.
+	ProcessExec ProcessExecConfig `yaml:"process_exec" json:"process_exec"`
+}
+
+// ProcessExecConfig is the controller's process execution record policy.
+// Sources: "security_4688" (Security 4688/4689) and "sysmon_1" (Sysmon 1/5).
+// CommandLine: "shape" (default: option names only, never values) or
+// "masked" (administrator opt-in: arguments kept where they are paths or
+// URLs without credentials, every other value redacted on the agent).
+type ProcessExecConfig struct {
+	Enabled     bool     `yaml:"enabled" json:"enabled"`
+	Sources     []string `yaml:"sources,omitempty" json:"sources,omitempty"`
+	Exits       bool     `yaml:"exits,omitempty" json:"exits,omitempty"`
+	CommandLine string   `yaml:"command_line,omitempty" json:"command_line,omitempty"`
+	Hash        bool     `yaml:"hash,omitempty" json:"hash,omitempty"`
+	MaxEvents   int      `yaml:"max_events,omitempty" json:"max_events,omitempty"`
+	MaxBytes    int      `yaml:"max_bytes,omitempty" json:"max_bytes,omitempty"`
 }
 
 type CollectorSwitch struct {

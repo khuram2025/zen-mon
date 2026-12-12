@@ -50,7 +50,10 @@ func TestOnlyLinuxAdvertisesSystemdServices(t *testing.T) {
 	if got := platformCapabilities("linux"); len(got) != 1 || got[0] != systemdServicesCapability {
 		t.Fatalf("linux capabilities = %v", got)
 	}
-	for _, goos := range []string{"windows", "darwin"} {
+	if got := platformCapabilities("windows"); len(got) != 1 || got[0] != processExecCapability {
+		t.Fatalf("windows capabilities = %v", got)
+	}
+	for _, goos := range []string{"darwin"} {
 		if got := platformCapabilities(goos); len(got) != 0 {
 			t.Fatalf("%s capabilities = %v", goos, got)
 		}

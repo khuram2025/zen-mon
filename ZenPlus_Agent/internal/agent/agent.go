@@ -641,7 +641,7 @@ func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, 
 	// Detail checkpoints promise that queued events survive until acknowledgement.
 	// Capacity is bounded by rejecting new collection, rather than expiring data
 	// behind a checkpoint during an extended controller outage.
-	if !cfg.Collectors.EventLog.DetailsEnabled {
+	if !cfg.Collectors.EventLog.DetailsEnabled && !cfg.Collectors.ProcessExec.Enabled {
 		_ = store.Prune(time.Duration(cfg.Spool.MaxAgeHours)*time.Hour, cfg.Spool.MaxBytes)
 	}
 	st, _ = store.Stats()

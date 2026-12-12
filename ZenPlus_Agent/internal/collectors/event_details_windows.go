@@ -171,10 +171,12 @@ func readNativeDetailedEvents(ctx context.Context, q detailQuery, cursor string,
 			}
 			continue
 		}
-		message := formatDetailedMessage(event, data["provider"].(string))
-		if message != "" {
-			data["message"] = truncateUTF8(message, messageBytes)
-			data["message_truncated"] = len(message) > messageBytes
+		if !q.NoMessage {
+			message := formatDetailedMessage(event, data["provider"].(string))
+			if message != "" {
+				data["message"] = truncateUTF8(message, messageBytes)
+				data["message_truncated"] = len(message) > messageBytes
+			}
 		}
 		updated, _, updateErr := procEvtUpdateBookmark.Call(bookmark, event)
 		procEvtClose.Call(event)
@@ -186,7 +188,7 @@ func readNativeDetailedEvents(ctx context.Context, q detailQuery, cursor string,
 			return out, renderErr
 		}
 		encoded, _ := json.Marshal(eventCursor{Bookmark: nextCursor, UID: data["event_uid"].(string)})
-		out.Events = append(out.Events, detailEvent{Data: data, Bookmark: string(encoded)})
+		out.Events = append(out.Events, detailEvent{Data: data, Bookmark: string(encoded), Raw: raw})
 	}
 	return out, nil
 }
