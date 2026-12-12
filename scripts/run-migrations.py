@@ -98,7 +98,7 @@ SUPERSEDED_CHECKSUMS: dict[str, set[str]] = {
 # tables exist even when its final constraint statement never ran. Each entry
 # points at a constraint-only, idempotent migration that is safe to replay.
 CANONICAL_CONSTRAINTS: dict[str, dict[str, object]] = {
-    "migrate-125-agent-command-set-monitoring-profile.sql": {
+    "migrate-228-agent-command-file-check.sql": {
         "table": "agent_commands",
         "constraint": "agent_commands_command_check",
         "required_values": (
@@ -116,6 +116,7 @@ CANONICAL_CONSTRAINTS: dict[str, dict[str, object]] = {
             "apm_restart_target",
             "apm_set_config",
             "set_monitoring_profile",
+            "file_check",
         ),
     },
 }
