@@ -331,7 +331,9 @@ func rejectLocalOverrides(next, current config.Config) error {
 	if next.Spool != current.Spool {
 		changed = append(changed, "spool")
 	}
-	if !slices.Equal(next.FileCheck.Allow, current.FileCheck.Allow) || !slices.Equal(next.FileCheck.Deny, current.FileCheck.Deny) {
+	if !slices.Equal(next.FileCheck.Allow, current.FileCheck.Allow) || !slices.Equal(next.FileCheck.Deny, current.FileCheck.Deny) ||
+		!slices.Equal(next.FileCheck.RegistryAllow, current.FileCheck.RegistryAllow) ||
+		!slices.Equal(next.FileCheck.RegistryDeny, current.FileCheck.RegistryDeny) {
 		changed = append(changed, "file_check")
 	}
 	if next.AgentID != current.AgentID || next.ServerID != current.ServerID {

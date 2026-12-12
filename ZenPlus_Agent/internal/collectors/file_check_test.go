@@ -2,6 +2,7 @@ package collectors
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -106,5 +107,87 @@ func TestCheckOneFileStates(t *testing.T) {
 				t.Fatalf("access denied = %+v", r)
 			}
 		}
+	}
+}
+
+func TestPatternRules(t *testing.T) {
+	for path, want := range map[string]bool{`C:\inetpub\*.aspx`: true, `C:\a\x?.dll`: true, `C:\a\b.dll`: false, `C:\*\x.dll`: false} {
+		if _, _, got := splitPattern(path); got != want {
+			t.Errorf("%s pattern = %v", path, got)
+		}
+	}
+	for p, want := range map[string]bool{"*.aspx": true, "x?.dll": true, "[a]*": false, "a:b*": false, "..": false, "": false} {
+		if got := patternAllowed(p); got != want {
+			t.Errorf("%q allowed = %v", p, got)
+		}
+	}
+	if !matchPattern("*.ASPX", "Shell.aspx") || matchPattern("*.aspx", "shell.aspx.txt") {
+		t.Fatal("matching ignores case and anchors the whole name")
+	}
+	got := CheckFiles(context.Background(), []string{`C:\*.exe`, `\\srv\share\*.exe`, `C:\inetpub\[x]*`}, FileCheckHashes{}, config.FileCheckConfig{})
+	for _, r := range got {
+		if r.State != FileCouldNotCheck || r.Pattern == "" {
+			t.Fatalf("refused pattern = %+v", r)
+		}
+	}
+}
+
+func TestListMatches(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"a.aspx", "B.ASPX", "c.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub.aspx"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(filepath.Join(dir, "c.txt"), filepath.Join(dir, "link.aspx"))
+	budget := int64(fileCheckBudget)
+	any := func(string) bool { return true }
+	got := listMatches(context.Background(), dir, "*.aspx", "P", FileCheckHashes{}, config.FileCheckConfig{}, &budget, any)
+	names := map[string]FileCheckResult{}
+	for _, r := range got {
+		names[filepath.Base(r.Path)] = r
+		if r.Pattern != "P" {
+			t.Fatalf("pattern = %+v", r)
+		}
+	}
+	if len(got) != 3 || names["a.aspx"].State != FileFound || names["B.ASPX"].SHA256 == "" || names["sub.aspx"].Kind != "directory" {
+		t.Fatalf("matches = %+v", got)
+	}
+	if _, linked := names["link.aspx"]; linked {
+		t.Fatal("a link is never listed as a match")
+	}
+	if r := listMatches(context.Background(), dir, "*.php", "P", FileCheckHashes{}, config.FileCheckConfig{}, &budget, any); len(r) != 1 || r[0].State != FileNotFound {
+		t.Fatalf("no match = %+v", r)
+	}
+	if r := listMatches(context.Background(), filepath.Join(dir, "gone"), "*", "P", FileCheckHashes{}, config.FileCheckConfig{}, &budget, any); r[0].State != FileNotFound {
+		t.Fatalf("missing folder = %+v", r)
+	}
+	many := t.TempDir()
+	for i := 0; i < FileCheckMaxMatches+5; i++ {
+		_ = os.WriteFile(filepath.Join(many, fmt.Sprintf("f%03d.log", i)), nil, 0o600)
+	}
+	r := listMatches(context.Background(), many, "*.log", "P", FileCheckHashes{}, config.FileCheckConfig{}, &budget, any)
+	if len(r) != FileCheckMaxMatches+1 || r[FileCheckMaxMatches].State != FileCouldNotCheck {
+		t.Fatalf("limit: %d results, last %+v", len(r), r[len(r)-1])
+	}
+}
+
+func TestRegistryChecks(t *testing.T) {
+	for key, ok := range map[string]bool{`HKLM\SOFTWARE\X`: true, `HKEY_USERS\S-1-5-18\Software`: true, `HKCU\Software`: false,
+		`HKLM\`: false, `HKLM\a\\b`: false, `HKLM\a*`: false} {
+		if _, _, got := splitRegistryKey(key); got != ok {
+			t.Errorf("%s = %v", key, got)
+		}
+	}
+	local := config.FileCheckConfig{RegistryDeny: []string{`HKLM\SECURITY`}}
+	got := CheckRegistry(context.Background(), []RegistryCheck{{Key: `HKLM\SECURITY\Policy`}, {Key: `HKCU\x`}, {Key: `HKLM\SOFTWARE\Microsoft`}}, local)
+	if got[0].Reason != "refused: outside this host's registry check allow list" || got[1].State != FileCouldNotCheck {
+		t.Fatalf("refusals = %+v", got)
+	}
+	if runtime.GOOS != "windows" && got[2].State != FileCouldNotCheck {
+		t.Fatalf("off Windows = %+v", got[2])
 	}
 }

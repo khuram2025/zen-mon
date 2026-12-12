@@ -173,6 +173,9 @@ type SecurityConfig struct {
 type FileCheckConfig struct {
 	Allow []string `yaml:"allow,omitempty" json:"allow,omitempty"`
 	Deny  []string `yaml:"deny,omitempty" json:"deny,omitempty"`
+	// Registry key prefixes (HKLM\... / HKU\...), same rules (1.18.0).
+	RegistryAllow []string `yaml:"registry_allow,omitempty" json:"registry_allow,omitempty"`
+	RegistryDeny  []string `yaml:"registry_deny,omitempty" json:"registry_deny,omitempty"`
 }
 
 type LimitsConfig struct {

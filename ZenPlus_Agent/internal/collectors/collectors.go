@@ -81,6 +81,13 @@ var procState = struct {
 
 // due reports whether a collector configured for every interval seconds
 // should run now, and records the run. interval <= 0 means "every tick".
+// forgetRun makes a collector due on the next cycle.
+func forgetRun(name string) {
+	lastRun.Lock()
+	delete(lastRun.at, name)
+	lastRun.Unlock()
+}
+
 func due(name string, interval int, now time.Time) bool {
 	if interval <= 0 {
 		return true
@@ -193,6 +200,11 @@ func CollectWithEventCursors(ctx context.Context, cfg config.Config, cursors map
 				collectEventLog(ctx, cfg.Collectors.EventLog, add, r.Errors)
 			}
 		})
+	}
+	// A newly installed update or a restart that became due is inventoried
+	// at once, not at the next 6-hourly cycle (patch_inventory_v1).
+	if cfg.Collectors.Inventory.Enabled && runtime.GOOS == "windows" && updatesChangedSince(now) {
+		forgetRun("inventory")
 	}
 	if cfg.Collectors.Inventory.Enabled && due("inventory", cfg.Collectors.Inventory.IntervalSeconds, now) {
 		run("inventory", func() { collectInventory(ctx, &r) })
@@ -903,6 +915,16 @@ func collectInventory(ctx context.Context, r *Result) {
 			r.Errors["software_inventory"] = err.Error()
 		} else if len(software) > 0 {
 			r.Inventory["software"] = software
+		}
+		if updates, err := collectUpdates(ctx); err != nil {
+			r.Errors["update_inventory"] = truncateUTF8(err.Error(), 256)
+		} else {
+			r.Inventory["updates"] = updates
+		}
+		if tasks, err := collectScheduledTasks(ctx); err != nil {
+			r.Errors["task_inventory"] = truncateUTF8(err.Error(), 256)
+		} else {
+			r.Inventory["scheduled_tasks"] = tasks
 		}
 	}
 }
