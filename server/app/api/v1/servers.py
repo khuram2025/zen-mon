@@ -1234,6 +1234,37 @@ async def server_file_events(
             "status": status, "status_at": status_at.isoformat() if status_at else None}
 
 
+@router.get("/{server_id}/timeline")
+async def server_timeline(
+    server_id: UUID,
+    hours: Optional[int] = Query(None, ge=1, le=2160),
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    sources: Optional[str] = Query(None, max_length=200),
+    limit: int = Query(500, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """One time-ordered view of the server (docs/server-timeline.md):
+    executions, file changes, Windows events, service, software and update
+    changes, restarts and alerts, each with its original and receipt time and
+    the agent's clock offset. Never command-line text."""
+    from app.core.security import user_has_permission
+    from app.services import fleet_search
+    from app.services import server_timeline as tl
+
+    head = (await db.execute(text("SELECT tags FROM servers WHERE id = :id"), {"id": server_id})).mappings().first()
+    if not head or not scoping.entity_visible(head["tags"], await scoping.visible_tags(db, user)):
+        raise HTTPException(404, "Server not found")
+    try:
+        wanted = tl.parse_sources(sources)
+        start, end = tl.window(hours=hours, since=since, until=until, max_hours=await fleet_search.max_hours(db))
+    except tl.TimelineError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await tl.build(db, str(server_id), since=start, until=end, sources=wanted, limit=limit,
+                          can_view_alerts=await user_has_permission(db, user, "alerts.view"))
+
+
 @router.get("/{server_id}/software")
 async def server_software(
     server_id: UUID,

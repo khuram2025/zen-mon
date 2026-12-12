@@ -114,6 +114,17 @@ def test_indicators():
     _, cond, _ = fs._ch_query("events", {"type": "event_text", "value": "mimikatz"})
     for fragment in ("4688", "4104", "event_id IN (1)"):
         assert fragment in cond
+    # Channels other than the canonical few are stored in lower case (server_event_service.normalize):
+    # the exclusions and the Sysmon network/DNS conditions must match that spelling.
+    from app.services.server_event_service import normalize
+    stored = normalize({"event_time": "2026-12-12T10:00:00Z", "record_id": 1, "event_id": 1, "provider": "Sysmon",
+                        "log_name": "Microsoft-Windows-Sysmon/Operational"})["log_name"]
+    assert stored == "microsoft-windows-sysmon/operational"
+    assert f"lower(log_name) = '{stored}' AND event_id IN (1)" in cond
+    assert "lower(log_name) = 'microsoft-windows-powershell/operational' AND event_id IN (4103, 4104)" in cond
+    for kind, value in (("ip", "10.0.0.1"), ("domain", "bad.example.com")):
+        _, net, _ = fs._ch_query("network_events", {"type": kind, "value": value})
+        assert f"lower(log_name) = '{stored}'" in net and f"lower(log_name) = '{stored}'" in fs.present_sql(kind)
     assert fs.overall(["found", "unavailable"]) == "found"
     assert fs.overall(["not_found", "unavailable"]) == "unavailable", "never inferred from a source that could not answer"
     assert fs.overall(["not_found", "not_found"]) == "not_found"

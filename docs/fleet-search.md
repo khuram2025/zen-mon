@@ -71,9 +71,21 @@ answer.
 ## Never searched
 
 Command-line text (owner decision for the execution record: its filters match
-image name, account or SHA-256 only). Event text search therefore skips process
-creation (Security 4688/4689, Sysmon 1) and PowerShell module and script block
-events (4103/4104). Results never hold event message text.
+image name, account or SHA-256 only). Event text search therefore skips every
+event whose text carries a command line, a script or a task definition. The one
+list, shared with the server timeline, is `app.services.event_text_policy`:
+- Security 4688/4689 (process creation and exit);
+- Security 4697 and System 7045 (service installed);
+- Security 4698/4702 (scheduled task created or updated);
+- Sysmon 1;
+- PowerShell Operational 4103/4104;
+- Windows PowerShell 400/403/600/800.
+
+Event ID indicators still find these events by their metadata. Results never
+hold event message text. Channel conditions
+compare `lower(log_name)`: the appliance stores every channel other than the few
+canonical ones (System, Security, ...) in lower case, so an exact comparison with
+`Microsoft-Windows-Sysmon/Operational` would match nothing.
 
 ## Live check
 

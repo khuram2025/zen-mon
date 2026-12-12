@@ -1,12 +1,13 @@
 /** Fleet search (Servers › Fleet Search; docs/fleet-search.md): look up indicators across the servers in the
  *  caller's scope. Each server, indicator and source answers found / not found / unavailable with its reason;
  *  nothing is inferred from a source that could not answer. Command-line text is never searched. A live check
- *  (administrators) asks the servers about file paths, registry keys and hashes through a file check. */
+ *  (administrators) asks the servers about file paths, registry keys and hashes through a file check. Each result
+ *  links to the server's timeline over the search window (docs/server-timeline.md). */
 
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileDown, Plus, RefreshCw, ScanSearch, Trash2 } from 'lucide-react'
+import { FileDown, History, Plus, RefreshCw, ScanSearch, Trash2 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { apiErrorMessage, cn, relativeTime } from '@/lib/utils'
 import { useCan } from '@/stores/auth'
@@ -23,6 +24,7 @@ import {
   PLACEHOLDER, STATES, STATE_LABEL, STATE_TONE, fleetSearchCsv, indicatorProblem,
   type FleetSearch, type FleetSearchList, type Indicator, type SourceState,
 } from './fleetSearch'
+import { searchTimelineHref } from './serverTimeline'
 
 const LIST_KEY = ['agent-fleet', 'searches']
 const WINDOWS = [24, 72, 168, 336, 720, 2160]
@@ -218,7 +220,14 @@ function SearchResult({ id }: { id: string }) {
           <TBody>
             {rows.slice(0, 2000).map(({ s, i, x }) => (
               <Tr key={`${s.server_id}|${i}`}>
-                <Td><Link to={`/servers/${s.server_id}`} className="hover:underline">{s.server_name}</Link></Td>
+                <Td>
+                  <Link to={`/servers/${s.server_id}`} className="hover:underline">{s.server_name}</Link>
+                  <Link to={searchTimelineHref(s.server_id, search, Object.values(x.sources).filter((a) => a.state === 'found'))}
+                    className="mt-0.5 flex items-center gap-1 text-2xs text-muted hover:text-text hover:underline"
+                    title="This server's timeline over the search window (around what was found)">
+                    <History className="h-3 w-3" />Timeline
+                  </Link>
+                </Td>
                 <Td className="break-all font-mono text-xs">{search.indicators[i].value}</Td>
                 <Td><Badge variant={STATE_TONE[x.state]}>{STATE_LABEL[x.state]}</Badge></Td>
                 <Td className="space-y-0.5 text-xs">
