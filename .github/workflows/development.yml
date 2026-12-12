@@ -105,6 +105,7 @@ jobs:
       - run: node scripts/test-event-log-policy.mjs
       - run: node scripts/test-collection-coverage.mjs
       - run: node scripts/test-file-integrity.mjs
+      - run: node scripts/test-siem-forwarding.mjs
       - run: node scripts/test-role-model.mjs
       - run: node scripts/test-inventory-ui.mjs
       - run: node scripts/test-inventory-os-hardware-changes.mjs

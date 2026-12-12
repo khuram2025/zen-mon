@@ -1506,6 +1506,13 @@ async def ingest_host_metric_batch(
     # batch that receives a successful HTTP response with rejected samples.
     accepted = await _persist_metric_groups(agent_id, server_id, batch.batch_id, by_kind)
 
+    # SIEM forwarding (docs/siem-forwarding.md): file changes and process
+    # executions (never their command lines) for the destinations that take
+    # them; a savepoint of this transaction, never fails the batch.
+    if by_kind.get("file_event") or by_kind.get("process_exec"):
+        from app.services import siem_forwarding
+        await siem_forwarding.enqueue_results(db, server_id, by_kind)
+
     if by_kind.get("event_detail") or (batch.inventory or {}).get("event_collection"):
         try:
             await server_event_service.ingest_state(db, server_id, agent_id, by_kind.get("event_detail", []), batch.inventory)

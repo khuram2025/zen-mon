@@ -16,6 +16,7 @@ from app.api.v1 import appliance_restart as appliance_restart_api
 from app.api.v1 import security_settings as security_api
 from app.api.v1.probe_trust import router as probe_trust_router
 from app.api.v1.host_overrides import router as host_overrides_router
+from app.api.v1.siem_forwarding import router as siem_forwarding_router
 from app.api.v1.ssh_terminal import router as ssh_terminal_router
 from app.api.v1 import management_access
 from app.api.v1 import network_events
@@ -171,6 +172,7 @@ def create_app() -> FastAPI:
     app.include_router(security_api.router, prefix="/api/v1")
     app.include_router(probe_trust_router, prefix="/api/v1")
     app.include_router(host_overrides_router, prefix="/api/v1")
+    app.include_router(siem_forwarding_router, prefix="/api/v1")
     app.include_router(ssh_terminal_router, prefix="/api/v1")
     app.include_router(management_access.router, prefix="/api/v1")
     app.include_router(support.router, prefix="/api/v1")
@@ -278,6 +280,10 @@ def create_app() -> FastAPI:
         # closed commands, purge by the process_executions retention days.
         from app.services.file_checks import sweeper_loop as file_check_sweeper_loop
         app.state.file_check_sweeper = asyncio.create_task(file_check_sweeper_loop())
+        # SIEM forwarding (off by default): sends queued records; the pass
+        # lock keeps one sender at a time across workers.
+        from app.services.siem_forwarding import sender_loop as siem_sender_loop
+        app.state.siem_sender = asyncio.create_task(siem_sender_loop())
         # Discovery: recover restart-stranded runs, then fire due schedules.
         from app.services.discovery_scheduler import discovery_scheduler_loop
         app.state.discovery_scheduler = asyncio.create_task(discovery_scheduler_loop())
@@ -407,7 +413,7 @@ def create_app() -> FastAPI:
         watchdog = getattr(app.state, "loop_watchdog", None)
         if watchdog:
             watchdog.stop()
-        for attr in ("virtualization_poller", "controller_recovery", "health_sweeper", "sensor_health_sweeper", "sensor_transition_outbox", "network_capture_sweeper", "file_check_sweeper", "discovery_scheduler", "discovery_rules", "host_alert_evaluator", "network_alert_evaluator", "service_metric_alert_evaluator", "monitoring_gap_alert_evaluator", "combined_rule_evaluator", "virtualization_alert_evaluator", "appliance_alert_evaluator", "report_scheduler", "apm_service_registry", "storage_sweeper", "appliance_health_sampler", "apm_service_graph", "apm_alert_evaluator", "apm_slo_burn", "apm_synthetic_runner", "udt_sweeper", "udt_alert_evaluator", "udt_ad_poller", "udt_gateway_poller", "managed_device_sync", "netpath_enrichment", "netpath_alert_evaluator", "baseline_repair", "inventory_normalize", "inventory_snapshot", "inventory_catalog_warmer", "device_template_resync", "device_group_reconcile"):
+        for attr in ("virtualization_poller", "controller_recovery", "health_sweeper", "sensor_health_sweeper", "sensor_transition_outbox", "network_capture_sweeper", "file_check_sweeper", "siem_sender", "discovery_scheduler", "discovery_rules", "host_alert_evaluator", "network_alert_evaluator", "service_metric_alert_evaluator", "monitoring_gap_alert_evaluator", "combined_rule_evaluator", "virtualization_alert_evaluator", "appliance_alert_evaluator", "report_scheduler", "apm_service_registry", "storage_sweeper", "appliance_health_sampler", "apm_service_graph", "apm_alert_evaluator", "apm_slo_burn", "apm_synthetic_runner", "udt_sweeper", "udt_alert_evaluator", "udt_ad_poller", "udt_gateway_poller", "managed_device_sync", "netpath_enrichment", "netpath_alert_evaluator", "baseline_repair", "inventory_normalize", "inventory_snapshot", "inventory_catalog_warmer", "device_template_resync", "device_group_reconcile"):
             task = getattr(app.state, attr, None)
             if task:
                 task.cancel()
