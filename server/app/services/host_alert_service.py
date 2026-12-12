@@ -458,6 +458,11 @@ async def dispatch_to_channels(db: AsyncSession, channel_ids: list, ctx: dict) -
     # regional event time for chat and webhook payloads (notification_context).
     from app.services import notification_context
     ctx = await notification_context.prepare(db, ctx, branding)
+    # SIEM forwarding (docs/siem-forwarding.md): an alert's trigger, repeat and
+    # end are queued for the destinations that take the alerts stream, beside
+    # the channels and before storm/grouping gates. Never raises.
+    from app.services import siem_forwarding
+    await siem_forwarding.enqueue_alert(db, ctx)
 
     kind = dl.kind_from_ctx(ctx)
     keyed = _key_context(ctx)
