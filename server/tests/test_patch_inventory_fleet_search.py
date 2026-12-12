@@ -349,3 +349,22 @@ def test_required_kb_rules_are_normalised_on_save(pg_db):
     row = db.query("SELECT package_match, match_type, min_version FROM software_baseline_rules r "
                    "JOIN software_baselines b ON b.id = r.baseline_id WHERE b.name = 'pi-kb'")
     assert [tuple(x) for x in row] == [("KB5034441, KB5035845", "exact", None)]
+
+
+def test_clickhouse_queries_never_alias_over_server_id():
+    # Windows validator, Phase 3: in ClickHouse a SELECT alias is visible in WHERE, so
+    # "toString(server_id) AS server_id" turned "server_id IN {ids:Array(UUID)}" into a string
+    # comparison and every positive control came back empty. Real-ClickHouse coverage:
+    # scripts/dev/clickhouse-upgrade/fleet_search_test.py (CI clickhouse-upgrade job).
+    import re
+    sqls = [fs.present_sql("ip"), fs.present_sql("domain")]
+    for source, kind, value in [("executions", "file", "a.exe"), ("executions", "sha256", "a" * 64),
+                                ("events", "event_id", "42"), ("events", "event_text", "x"),
+                                ("network_events", "ip", "192.0.2.1"), ("network_events", "url", "https://a.invalid/")]:
+        table, cond, _ = fs._ch_query(source, {"type": kind, "value": value})
+        sqls.append(fs.ch_sql(table, cond))
+    for sql in sqls:
+        select = sql.split(" FROM ", 1)[0]
+        aliases = set(re.findall(r"\bAS (\w+)", select))
+        assert not aliases & set(re.findall(r"\b(\w+)\b", sql.split(" FROM ", 1)[1])), sql
+        assert "AS server_key" in select

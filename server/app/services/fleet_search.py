@@ -450,14 +450,14 @@ _TIME = {"host_process_executions": "event_time", "host_event_details": "timesta
 def ch_sql(table: str, cond: str) -> str:
     t = _TIME[table]
     uid = "event_uid"
-    return (f"SELECT toString(server_id) AS server_id, uniqExact({uid}) AS hits, min({t}) AS first, max({t}) AS last, "
+    return (f"SELECT toString(server_id) AS server_key, uniqExact({uid}) AS hits, min({t}) AS first, max({t}) AS last, "
             f"{_SAMPLE[table]} AS sample FROM zenplus.{table} "
             f"WHERE server_id IN {{ids:Array(UUID)}} AND {t} >= {{since:DateTime64(3)}} AND {cond} "
             f"GROUP BY server_id SETTINGS max_execution_time = {QUERY_BUDGET_S}")
 
 
 def present_sql(kind: str) -> str:
-    return ("SELECT toString(server_id) AS server_id, count() AS n FROM zenplus.host_event_details "
+    return ("SELECT toString(server_id) AS server_key, count() AS n FROM zenplus.host_event_details "
             "WHERE server_id IN {ids:Array(UUID)} AND timestamp >= {since:DateTime64(3)} AND "
             f"{_ch_present_cond(kind)} GROUP BY server_id SETTINGS max_execution_time = {QUERY_BUDGET_S}")
 
