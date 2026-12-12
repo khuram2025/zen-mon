@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Download, FileJson, FileSpreadsheet, Loader2, Upload, XCircle } from 'lucide-react'
+import { CheckCircle2, FileJson, FileSpreadsheet, Loader2, Upload, XCircle } from 'lucide-react'
 import { api } from '@/lib/api'
 import { serverNow } from '@/lib/serverClock'
 import { apiErrorMessage, cn } from '@/lib/utils'
 import { Button } from '@/components/ui/Button'
+import { btnClass } from '@/components/services/design'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/DropdownMenu'
@@ -95,10 +96,10 @@ export function ExportMenu({ filterQuery, canImport, onImport }: {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="h-8" disabled={busy != null}>
-          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+        <button type="button" className={btnClass(false)} disabled={busy != null}>
+          {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />}
           Export
-        </Button>
+        </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-72">
         <DropdownMenuLabel>Configuration</DropdownMenuLabel>

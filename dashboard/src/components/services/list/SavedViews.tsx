@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Bookmark, Check, Plus, Trash2 } from 'lucide-react'
+import { Check, Plus, Trash2 } from 'lucide-react'
 import { useAuth } from '@/stores/auth'
 import { Button } from '@/components/ui/Button'
+import { btnClass } from '@/components/services/design'
 import { Input } from '@/components/ui/Input'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -93,10 +94,9 @@ export function SavedViews({ params, onApply }: {
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="sm" className="h-8 max-w-[180px]" title="Saved views">
-            <Bookmark className="h-3.5 w-3.5" />
-            <span className="truncate">{activeView ? activeView.name : 'Views'}</span>
-          </Button>
+          <button type="button" className={btnClass(false, 'max-w-[16rem]')} title="Saved views">
+            <span className="truncate">{activeView ? `Saved views: ${activeView.name}` : 'Saved views'}</span>
+          </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent className="w-64">
           <DropdownMenuLabel>Saved views</DropdownMenuLabel>

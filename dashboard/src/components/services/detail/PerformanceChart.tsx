@@ -18,6 +18,8 @@ import {
   ComposedChart,
   Line,
   ReferenceArea,
+  ReferenceDot,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -33,6 +35,23 @@ import { windowEnd } from './maintenance'
 import { exactTime, formatDur, formatMs } from './format'
 import type { MaintenanceWindow, MetricPoint, MetricResponse } from './types'
 import { chartFont } from '@/lib/chartTheme'
+import { regionalDate } from '@/lib/regionalTime'
+
+/** One slot of the probe strip under the chart. */
+export type ProbeSlot = { start: number; end: number; state: 'up' | 'down' | 'partial' | 'gap'; up: number; down: number }
+
+const SLOT_FILL: Record<ProbeSlot['state'], string> = {
+  up: 'rgb(var(--success))',
+  partial: 'rgb(var(--warning))',
+  down: 'rgb(var(--danger))',
+  gap: 'rgb(var(--surface3) / 0.7)',
+}
+
+function clockLabel(ms: number, withDate: boolean): string {
+  return withDate
+    ? regionalDate(new Date(ms), 'date', undefined, { month: 'short', day: 'numeric' })
+    : regionalDate(new Date(ms), 'time', [], { hour: '2-digit', minute: '2-digit' })
+}
 
 type Row = {
   ts: number
@@ -197,7 +216,7 @@ function coverageGaps(rows: Row[], fromTs: number, toTs: number, nowMs: number, 
 
 export function PerformanceChart({
   response, points, statusHistory, maintenance, intervalSec, createdAt, rangeLabel, rangeHours, fromTs, toTs, nowMs,
-  loading, error, onRetry, stats, onZoom,
+  loading, error, onRetry, stats, onZoom, p95Ms, slots,
 }: {
   response?: MetricResponse
   points: MetricPoint[]
@@ -213,8 +232,12 @@ export function PerformanceChart({
   loading: boolean
   error: boolean
   onRetry: () => void
-  stats?: Array<{ label: string; value: string; title?: string }>
+  stats?: Array<{ label: string; value: string; title?: string; tone?: string }>
   onZoom?: (fromISO: string, toISO: string) => void
+  /** Window p95 from the appliance, drawn as one labelled reference line. */
+  p95Ms?: number | null
+  /** Probe strip under the chart (every probe, including failures that recovered before confirmation). */
+  slots?: ProbeSlot[]
 }) {
   const intervalMs = Math.max(1, intervalSec) * 1000
   const built = useMemo(() => buildChartRows(response, points, intervalMs, fromTs, toTs), [response, points, intervalMs, fromTs, toTs])
@@ -240,6 +263,14 @@ export function PerformanceChart({
   const singlePoint = rows.filter((m) => m.avg != null).length === 1
   const failedTotal = rows.reduce((s, r) => s + (r.failed ?? 0), 0)
   const sampleTotal = rows.reduce((s, r) => s + (r.samples ?? 0), 0)
+  const peak = useMemo(() => {
+    let best: { ts: number; ms: number } | null = null
+    for (const r of rows) {
+      const v = r.max ?? r.avg
+      if (v != null && Number.isFinite(v) && (!best || v > best.ms)) best = { ts: r.probeTs ?? r.ts, ms: v }
+    }
+    return best
+  }, [rows])
   const partialBuckets = rows.filter((r) => (r.failed ?? 0) > 0 && (r.samples ?? 0) > (r.failed ?? 0)).length
 
   const truncatedNote = response?.truncated
@@ -254,30 +285,24 @@ export function PerformanceChart({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2.5">
+    <div className="flex h-full min-w-0 flex-col gap-3 rounded-[10px] border border-border bg-surface p-[18px]">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold tracking-tight text-text">Response & failures</h3>
-          <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-muted">
-            <LegendDot color="rgb(var(--info))" label="Avg (successful probes)" />
-            {built.p95Label && <LegendDot color="rgb(var(--accent))" label={built.p95Label} />}
-            <LegendDot color="rgb(var(--warning))" label="Failed probes %" />
-            <LegendDot color="rgb(var(--danger) / 0.4)" label="Confirmed outage" />
-            {maint.length > 0 && <LegendDot color="rgb(var(--info) / 0.35)" label="Maintenance" />}
-            {gaps.length > 0 && <LegendDot color="rgb(var(--muted) / 0.35)" label="No evidence" />}
+          <h2 className="m-0 text-base font-semibold text-text">Response time and probe results</h2>
+          <div className="text-xs text-muted">
+            {rangeLabel}{sampleTotal > 0 ? ` · ${sampleTotal.toLocaleString()} scheduled probe${sampleTotal === 1 ? '' : 's'}` : ''}{onZoom && hasSeries ? ' · drag across the chart to zoom' : ''}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {stats?.map((s) => (
-            <span key={s.label} title={s.title} className="inline-flex items-baseline gap-1 rounded-md border border-border bg-surface2/50 px-2 py-0.5">
-              <span className="text-2xs font-semibold uppercase tracking-wider text-muted">{s.label}</span>
-              <span className="font-mono text-xs font-medium tabular-nums text-text">{s.value}</span>
-            </span>
+        <div className="flex flex-wrap gap-[18px]">
+          {stats?.map((st) => (
+            <div key={st.label} title={st.title}>
+              <div className="text-2xs font-semibold uppercase tracking-wider text-muted">{st.label}</div>
+              <div className={cn('font-mono text-lg font-semibold tabular-nums', st.tone || 'text-text')}>{st.value}</div>
+            </div>
           ))}
-          <span className="text-xs font-medium text-muted">{rangeLabel}</span>
         </div>
       </div>
-      <div className="flex flex-1 flex-col p-4">
+      <div className="flex flex-1 flex-col">
         {loading ? (
           <div className="flex items-center justify-center py-16 text-xs text-muted">Loading probe samples…</div>
         ) : error ? (
@@ -308,8 +333,8 @@ export function PerformanceChart({
                 >
                   <defs>
                     <linearGradient id="svcRespG" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="rgb(var(--info))" stopOpacity={0.4} />
-                      <stop offset="100%" stopColor="rgb(var(--info))" stopOpacity={0} />
+                      <stop offset="0%" stopColor="rgb(var(--primary))" stopOpacity={0.18} />
+                      <stop offset="100%" stopColor="rgb(var(--primary))" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid stroke="rgb(var(--border) / 0.4)" strokeDasharray="3 3" vertical={false} />
@@ -335,14 +360,47 @@ export function PerformanceChart({
                   )}
                   <Area yAxisId="err" type="stepAfter" dataKey="err" name="Failed probes %" stroke="rgb(var(--warning))" fill="rgb(var(--warning) / 0.12)"
                     strokeWidth={1.25} isAnimationActive={false} dot={false} connectNulls={false} />
-                  <Area yAxisId="ms" type="monotone" dataKey="avg" name="Avg" stroke="rgb(var(--info))" fill="url(#svcRespG)" strokeWidth={2}
+                  <Area yAxisId="ms" type="monotone" dataKey="avg" name="Avg" stroke="rgb(var(--primary))" fill="url(#svcRespG)" strokeWidth={2}
                     isAnimationActive={false} connectNulls={false} dot={singlePoint ? { r: 3 } : false} />
-                  {built.p95Label && (
+                  {p95Ms != null && Number.isFinite(p95Ms) && (
+                    <ReferenceLine yAxisId="ms" y={p95Ms} stroke="rgb(var(--accent))" strokeWidth={1.5} strokeDasharray="5 4"
+                      label={{ value: `p95 ${formatMs(p95Ms)}`, position: 'insideTopLeft', fill: 'rgb(var(--accent))', fontSize: chartFont(10), fontWeight: 600 }} />
+                  )}
+                  {peak && (
+                    <ReferenceDot yAxisId="ms" x={peak.ts} y={peak.ms} r={4} fill="rgb(var(--warning))" stroke="rgb(var(--surface))" strokeWidth={1.5}
+                      label={{ value: `${formatMs(peak.ms)} at ${regionalDate(new Date(peak.ts), 'time', [], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`, position: peak.ts > (fromTs + toTs) / 2 ? 'left' : 'right', fill: 'rgb(var(--warning-fg))', fontSize: chartFont(10), fontWeight: 600 }} />
+                  )}
+                  {built.p95Label && p95Ms == null && (
                     <Line yAxisId="ms" type="monotone" dataKey="p95" name="P95" stroke="rgb(var(--accent))" strokeWidth={1.5}
                       isAnimationActive={false} connectNulls={false} dot={false} />
                   )}
                 </ComposedChart>
               </ResponsiveContainer>
+            </div>
+            {slots && slots.length > 0 && (
+              <div className="pl-[52px]" style={{ paddingRight: axisRightPad(rangeHours) + 18 + 36 }}>
+                <div className="flex gap-[2px]" role="img" aria-label={`${slots.filter((x) => x.state === 'down' || x.state === 'partial').length} slots with failed probes and ${slots.filter((x) => x.state === 'gap').length} without data`}>
+                  {slots.map((sl, i) => (
+                    <i key={i} className="block h-3 flex-1 rounded-[2px]" style={{ background: SLOT_FILL[sl.state] }}
+                      title={sl.state === 'gap' ? `${exactTime(sl.start)} — no data` : `${exactTime(sl.start)} — ${sl.down} failed of ${sl.up + sl.down} probe${sl.up + sl.down === 1 ? '' : 's'}`} />
+                  ))}
+                </div>
+                <div className="mt-1.5 flex justify-between font-mono text-2xs text-muted">
+                  {[0, 1, 2, 3, 4].map((k) => <span key={k}>{clockLabel(fromTs + ((toTs - fromTs) * k) / 4, toTs - fromTs > 2 * 86_400_000)}</span>)}
+                </div>
+              </div>
+            )}
+            <div className="mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-2xs text-muted">
+              <LegendDot color="rgb(var(--primary))" label="Response time" />
+              {p95Ms != null && <LegendDot color="rgb(var(--accent))" label="p95 for the window" />}
+              {built.p95Label && p95Ms == null && <LegendDot color="rgb(var(--accent))" label={built.p95Label} />}
+              <LegendDot color="rgb(var(--warning))" label="Failed probes %" />
+              {slots && <LegendDot color="rgb(var(--success))" label="Probe passed" />}
+              {slots && <LegendDot color="rgb(var(--danger))" label="Probe failed" />}
+              {slots && <LegendDot color="rgb(var(--surface3))" label="No data" />}
+              <LegendDot color="rgb(var(--danger) / 0.4)" label="Confirmed outage" />
+              {maint.length > 0 && <LegendDot color="rgb(var(--info) / 0.35)" label="Maintenance" />}
+              {gaps.length > 0 && <LegendDot color="rgb(var(--muted) / 0.35)" label="No evidence" />}
             </div>
             <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
               <span>
@@ -354,7 +412,7 @@ export function PerformanceChart({
                     ? `${failedTotal.toLocaleString()} failed of ${sampleTotal.toLocaleString()} probes${partialBuckets > 0 ? ` · ${partialBuckets} ${built.mode === 'raw' ? 'bin' : 'bucket'}${partialBuckets === 1 ? '' : 's'} with partial failures` : ''}`
                     : built.mode === 'legacy-bucket' ? 'Rolled-up averages' : ''}
                 {built.p95Note && <span className="ml-2">{built.p95Note}</span>}
-                {onZoom && hasSeries && <span className="ml-2 hidden md:inline">Drag across the chart to zoom.</span>}
+
               </span>
               {rows.length > 0 && (
                 <button type="button" aria-expanded={showTable} onClick={() => setShowTable((v) => !v)}
@@ -433,7 +491,7 @@ function ChartDataTable({ rows, rowLabel, showP95 }: { rows: Row[]; rowLabel: (r
 function LegendDot({ color, label }: { color: string; label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className="h-2 w-2 rounded-full" style={{ background: color }} />
+      <span className="h-2.5 w-2.5 rounded-[2px]" style={{ background: color }} />
       <span>{label}</span>
     </span>
   )

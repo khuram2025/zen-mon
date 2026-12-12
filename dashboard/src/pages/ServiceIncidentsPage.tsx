@@ -1,5 +1,6 @@
 import { regionalDate } from '@/lib/regionalTime'
 import { useMemo } from 'react'
+import { btnClass } from '@/components/services/design'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -105,25 +106,22 @@ export function ServiceIncidentsPage() {
 
   return (
     <div className="space-y-5 pb-8">
-      <div className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex items-start gap-3">
-          <Button asChild variant="ghost" size="icon" className="mt-0.5 h-9 w-9 shrink-0">
-            <Link to={`/services/${id}`} aria-label="Back to service"><ArrowLeft className="h-4 w-4" /></Link>
-          </Button>
-          <div>
-            <div className="mb-1.5 flex flex-wrap items-center gap-2">
-              <Badge variant="outline">Monitoring</Badge>
-              <span className="text-xs text-muted">/</span>
-              <Badge variant={currentMeta.tone}><CurrentIcon className="h-3 w-3" /> {currentMeta.label}</Badge>
-            </div>
-            <h1 className="text-2xl font-semibold tracking-tight">Incident history</h1>
-            <p className="mt-1 text-sm text-muted">
-              {check?.name || 'Service'} · Status transitions, recovery events, and recorded downtime.
-            </p>
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <nav aria-label="Breadcrumb" className="text-xs">
+            <Link to="/services" className="text-primary hover:underline">Service checks</Link>{' '}
+            <span className="text-muted">/ </span>
+            <Link to={`/services/${id}`} className="text-primary hover:underline">{check?.name || 'Service'}</Link>{' '}
+            <span className="text-muted">/ Status event log</span>
+          </nav>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="m-0 text-2xl font-bold tracking-tight">Status event log</h1>
+            <Badge variant={currentMeta.tone}><CurrentIcon className="h-3 w-3" /> {currentMeta.label}</Badge>
           </div>
+          <p className="text-xs text-muted">Status transitions, recovery events and recorded downtime.</p>
         </div>
-        <Button asChild variant="outline"><Link to={`/services/${id}`}>Open service overview <ExternalLink className="h-4 w-4" /></Link></Button>
-      </div>
+        <Link to={`/services/${id}?tab=incidents`} className={btnClass(false)}>Incidents and alerts</Link>
+      </header>
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard icon={ShieldAlert} label="Incidents" value={String(stats.incidents)} detail={`${stats.down} down · ${stats.warning} warning`} tone="danger" />

@@ -1,50 +1,19 @@
-import { ModuleTagsLink } from '@/components/tags/ModuleTagsLink'
 import { regionalDate } from '@/lib/regionalTime'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  ClockAlert,
-  Copy,
-  EyeOff,
-  FlaskConical,
-  FolderInput,
-  HelpCircle,
-  Pause,
-  Play,
-  Plus,
-  RefreshCw,
-  Route,
-  Search,
-  SlidersHorizontal,
-  Tags,
-  Trash2,
-  Wrench,
-  X,
-  XCircle,
+  AlertTriangle, ChevronLeft, ChevronRight, EyeOff, FlaskConical, FolderInput, Pause, Play, Plus,
+  RefreshCw, Tags, Trash2, Wrench, X, XCircle,
 } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useStableListRows } from '@/hooks/useStableListRows'
 import { serverNow, useClockOffset } from '@/lib/serverClock'
-import { apiErrorMessage, cn } from '@/lib/utils'
-import { useAuth } from '@/stores/auth'
-import { Card } from '@/components/ui/Card'
+import { apiErrorMessage, cn, relativeTime } from '@/lib/utils'
+import { useAllowedPages, useAuth } from '@/stores/auth'
 import { Button } from '@/components/ui/Button'
-import { Input } from '@/components/ui/Input'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { Skeleton } from '@/components/ui/Skeleton'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/Select'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from '@/components/ui/DropdownMenu'
@@ -54,7 +23,11 @@ import { ClockSkewBanner } from '@/components/services/list/ClockSkewBanner'
 import { SavedViews } from '@/components/services/list/SavedViews'
 import { ExportMenu, ImportDialog } from '@/components/services/list/ExportImport'
 import { BAR_DAYS, MonitorRow, type LoadState } from '@/components/services/list/MonitorRow'
-import { UptimeBarsLegend } from '@/components/services/uptime'
+import { FleetSummary, type KpiKey } from '@/components/services/list/FleetSummary'
+import { AttentionSection } from '@/components/services/list/Attention'
+import { FilterMenu } from '@/components/services/list/FilterMenu'
+import { buildDaySeries } from '@/components/services/uptime'
+import { DayLegend, SUB, SvcButton, SvcCard, TABLE, TH, btnClass } from '@/components/services/design'
 import {
   BULK_TEST_CAP, BulkActionDialog, type BulkAction, type BulkItem, type BulkResult,
 } from '@/components/services/list/BulkActionDialog'
@@ -80,8 +53,6 @@ import {
 } from '@/components/services/list/model'
 import type { ServiceCheck, ServiceCheckGroup } from '@/types'
 
-type KpiKey = 'all' | StatusSetKey | 'paused' | 'stale' | 'maint'
-
 /** Appliance "now", re-evaluated periodically so freshness labels age on screen. */
 function useServerNow(everyMs: number): number {
   const [now, setNow] = useState(() => serverNow())
@@ -94,6 +65,10 @@ function useServerNow(everyMs: number): number {
 
 const SEARCH_DEBOUNCE_MS = 250
 
+const SORT_SHORT: Record<string, string> = {
+  status: 'Failing first', name: 'Name A–Z', '-name': 'Name Z–A', last_check: 'Oldest evidence first', type: 'Type',
+}
+
 function boolParam(v: string): boolean | null {
   return v === 'true' ? true : v === 'false' ? false : null
 }
@@ -103,6 +78,7 @@ export function ServicesPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const user = useAuth((s) => s.user)
+  const allowedPages = useAllowedPages()
   const operator = canOperate(user)
   const { offsetMs } = useClockOffset()
   const tickNow = useServerNow(30_000)
@@ -145,12 +121,14 @@ export function ServicesPage() {
   // id → name, so selections kept across filters/pages can still be named.
   const [selected, setSelected] = useState<Map<string, string>>(new Map())
   const [bulkAction, setBulkAction] = useState<BulkAction | null>(null)
+  // One-monitor actions from the outage cards use the bulk dialog without touching the selection.
+  const [single, setSingle] = useState<{ action: BulkAction; item: BulkItem } | null>(null)
   const [importOpen, setImportOpen] = useState(false)
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [refreshing, setRefreshing] = useState(false)
   // Sticky: set once the appliance is seen to predate the list contract.
   const [legacyApi, setLegacyApi] = useState(false)
-  const advancedCount = [enabledFilter, staleFilter, maintFilter, authFilter, sensorFilter].filter(Boolean).length
+  const advancedCount = [levelFilter, enabledFilter, staleFilter, maintFilter, authFilter, sensorFilter].filter(Boolean).length
   const [moreOpen, setMoreOpen] = useState(advancedCount > 0)
   const [searchDraft, setSearchDraft] = useState(search)
   // Follow the address when it changes elsewhere (Clear, a saved view, back).
@@ -211,6 +189,17 @@ export function ServicesPage() {
     if (!modern && first != null) setLegacyApi(true)
   }, [listData, legacyApi])
 
+  // Confirmed outages for "Needs attention now", independent of the list filters and page.
+  const downQ = useQuery<ListResponse>({
+    queryKey: ['service-checks', 'attention'],
+    queryFn: async () => (await api.get('/service-checks?status=down&enabled=true&sort=status&limit=50')).data,
+    refetchInterval: 15_000,
+  })
+  const downChecks = useMemo(
+    () => (downQ.data?.data || []).filter((c) => c.enabled && c.status === 'down' && !isStale(c, nowMs)),
+    [downQ.data, nowMs],
+  )
+
   const { data: groupsList = [] } = useQuery<ServiceCheckGroup[]>({
     queryKey: ['service-check-groups'],
     queryFn: async () => (await api.get('/service-check-groups')).data,
@@ -236,7 +225,7 @@ export function ServicesPage() {
     queryFn: async () => (await api.get('/service-checks/uptime-stats?hours=24&basis=confirmed')).data,
     refetchInterval: 30_000,
   })
-  const uptimeMap = uptimeQ.data?.checks || {}
+  const uptimeMap = useMemo(() => uptimeQ.data?.checks || {}, [uptimeQ.data])
   const uptimeState: LoadState = uptimeQ.data ? 'ready' : uptimeQ.isError ? 'error' : 'loading'
 
   const reportingTimezone = browserTimezone()
@@ -380,12 +369,12 @@ export function ServicesPage() {
     setFormOpen(true)
   }
 
-  /* ── KPIs (B20) ──────────────────────────────────────────────────────── */
+  /* ── State filters (B20) ─────────────────────────────────────────────── */
 
   const statusKey = statusSetKeyOf(statusFilter)
   const otherKpiFilters = [enabledFilter, staleFilter, maintFilter].filter(Boolean).length
-  // Status cards count monitors that are probing; their filter adds "enabled"
-  // (an older link without it still lights the card).
+  // Status filters count monitors that are probing; they add "enabled"
+  // (an older link without it still lights the button).
   const statusKpi = statusKey && !staleFilter && !maintFilter && (!enabledFilter || enabledFilter === 'true')
   const activeKpi: KpiKey | null =
     !statusFilter && !otherKpiFilters ? 'all'
@@ -404,172 +393,104 @@ export function ServicesPage() {
     return patchParams({ ...reset, status: statusParamFor(k), enabled: 'true' })
   }
 
-  const sumCount = (keys: Array<keyof SummaryExt>): number | null => {
-    if (!summary) return null
-    let total = 0
-    for (const k of keys) {
-      const v = summary[k]
-      if (typeof v !== 'number') return null
-      total += v
-    }
-    return total
-  }
   const summaryState: LoadState = summary ? 'ready' : summaryQ.isError ? 'error' : 'loading'
-  const warnCount = sumCount([...STATUS_SETS.warning] as Array<keyof SummaryExt>)
-  const uptimeValues = Object.values(uptimeMap).filter((value): value is number => value != null)
-  const fleetUptime = uptimeValues.length
-    ? uptimeValues.reduce((s, v) => s + v, 0) / uptimeValues.length
-    : null
-  const staleCount = sumCount(['stale'])
-  // Older appliances report no `active`; their status counts include paused monitors.
-  const activeTotal = summary ? (summary.active ?? summary.total) : null
-  const upShare = summary && activeTotal ? Math.round(((summary.up || 0) / activeTotal) * 100) : null
-  const notReported = 'not reported by this appliance version'
-
   const activeFilterCount = FILTER_PARAM_KEYS.filter((k) => params.get(k)).length
   const statusSelectValue = !statusFilter ? 'all' : statusKey || 'custom'
 
   const listError = listQ.isError && !listData
   const listRefreshFailed = listQ.isError && !!listData && !listQ.isPlaceholderData
   const summaryRefreshFailed = summaryQ.isError && !!summary
-  const availabilityFailed = uptimeQ.isError || dailyQ.isError
+  const updatedAt = Math.max(summaryQ.dataUpdatedAt || 0, listQ.dataUpdatedAt || 0)
+
+  // Column header: the 30 calendar days the bars cover, in the browser's zone.
+  const barDays = useMemo(() => buildDaySeries([], BAR_DAYS, nowMs), [nowMs])
+  const barSpan = barDays.length
+    ? `${regionalDate(barDays[0].date, 'date', undefined, { month: 'short', day: 'numeric' })} to ${regionalDate(barDays[barDays.length - 1].date, 'date', undefined, { month: 'short', day: 'numeric' })}`
+    : `Last ${BAR_DAYS} days`
+
+  const intervals = summary?.check_intervals || []
+  const intervalText = intervals.length === 0
+    ? null
+    : intervals.length === 1
+      ? `all probed every ${intervals[0].interval_sec}s`
+      : `probed every ${Math.min(...intervals.map((i) => i.interval_sec))}s to ${Math.max(...intervals.map((i) => i.interval_sec))}s`
+
+  const allowed = (path: string) => !allowedPages || allowedPages.has(path)
+  const quietLinks: Array<{ to: string; label: string }> = [
+    { to: '/services/tags', label: 'Tags' },
+    { to: '/services/groups', label: 'Groups' },
+    { to: '/services/maintenance', label: 'Maintenance' },
+    { to: '/services/templates', label: 'Templates' },
+  ]
+
+  async function pauseOne(c: ListRow) {
+    try {
+      await api.put(`/service-checks/${c.id}`, { enabled: false })
+      toast.success(`${c.name} paused`, 'It is no longer probed or alerting.')
+      qc.invalidateQueries({ queryKey: ['service-checks'] })
+    } catch (e) {
+      toast.error('Pause failed', apiErrorMessage(e))
+    }
+  }
+
+  function openDependency(ids: string[]) {
+    const first = ids[0]
+    if (!first) return
+    void api.get(`/service-checks/${first}`).then((r) => { setEditing(r.data); setFormOpen(true) })
+      .catch((e) => toast.error('Could not open the check', apiErrorMessage(e)))
+  }
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="mx-auto flex min-w-0 max-w-[1440px] flex-col gap-4 text-sm">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-xl font-semibold tracking-tight">Services</h1>
-          <p className="mt-0.5 text-xs text-muted">
-            Synthetic uptime monitoring — HTTP, TCP, TLS, ICMP and DNS probes from this appliance.
-          </p>
+          <div className="text-xs text-muted">Uptime and SLA / Service checks</div>
+          <h1 className="m-0 text-2xl font-bold tracking-tight">Service checks</h1>
+          <div className={SUB}>
+            HTTP, TCP, TLS, ICMP and DNS probes from this appliance ·{' '}
+            <button
+              type="button"
+              onClick={refreshAll}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1 hover:text-primary hover:underline disabled:opacity-60"
+              title="Refresh the list, state counts and availability"
+            >
+              {busy && <RefreshCw className="h-3 w-3 animate-spin" aria-hidden />}
+              {updatedAt ? `updated ${relativeTime(new Date(updatedAt).toISOString())}` : 'loading'}
+            </button>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ModuleTagsLink module="services" />
-          <QuietLink to="/services/groups" icon={<Route className="h-3.5 w-3.5" />} label="Groups" />
-          <QuietLink to="/services/maintenance" icon={<Wrench className="h-3.5 w-3.5" />} label="Maintenance" />
-          <QuietLink to="/services/templates" icon={<Copy className="h-3.5 w-3.5" />} label="Templates" />
-          <span className="hidden h-5 w-px bg-border sm:inline-block" />
+          {quietLinks.filter((l) => allowed(l.to)).map((l) => (
+            <Link key={l.to} to={l.to} className={btnClass(false)}>{l.label}</Link>
+          ))}
           <ExportMenu filterQuery={filterQuery} canImport={operator} onImport={() => setImportOpen(true)} />
-          <Button variant="outline" size="sm" className="h-8" onClick={refreshAll} disabled={refreshing} title="Refresh the list, KPIs and availability">
-            <RefreshCw className={cn('h-3.5 w-3.5', busy && 'animate-spin')} /> Refresh
-          </Button>
           {operator && (
-            <Button
-              size="sm"
-              className="h-8"
-              onClick={() => {
-                setEditing(null)
-                setFormOpen(true)
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" /> Add monitor
-            </Button>
+            <SvcButton on onClick={() => { setEditing(null); setFormOpen(true) }}>Add monitor</SvcButton>
           )}
         </div>
-      </div>
+      </header>
 
       <ClockSkewBanner />
 
-      {/* Status stat cards — click to filter */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 2xl:grid-cols-8">
-        <StatCard
-          label="Monitors"
-          count={sumCount(['total'])}
-          state={summaryState}
-          icon={<Activity className="h-3.5 w-3.5" />}
-          tone="primary"
-          sub={fleetUptime != null ? `${fleetUptime.toFixed(2)}% fleet uptime · 24 h` : uptimeQ.isError ? 'fleet uptime unavailable' : 'across this appliance'}
-          active={activeKpi === 'all'}
-          onClick={() => applyKpi('all')}
-        />
-        <StatCard
-          label="Up"
-          count={sumCount(['up'])}
-          state={summaryState}
-          icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-          tone="success"
-          sub={upShare != null ? `${upShare}% of active monitors` : '—'}
-          active={activeKpi === 'up'}
-          onClick={() => applyKpi('up')}
-        />
-        <StatCard
-          label="Down"
-          count={sumCount(['down'])}
-          state={summaryState}
-          icon={<XCircle className="h-3.5 w-3.5" />}
-          tone="danger"
-          attention={(summary?.down || 0) > 0}
-          sub={(summary?.down || 0) > 0 ? 'needs attention now' : 'all clear'}
-          active={activeKpi === 'down'}
-          onClick={() => applyKpi('down')}
-        />
-        <StatCard
-          label="Warning"
-          count={warnCount}
-          state={summaryState}
-          icon={<AlertTriangle className="h-3.5 w-3.5" />}
-          tone="warning"
-          sub="warning or degraded"
-          active={activeKpi === 'warning'}
-          onClick={() => applyKpi('warning')}
-        />
-        <StatCard
-          label="Unknown"
-          count={sumCount(['unknown'])}
-          state={summaryState}
-          icon={<HelpCircle className="h-3.5 w-3.5" />}
-          tone="muted"
-          sub="no result recorded yet"
-          active={activeKpi === 'unknown'}
-          onClick={() => applyKpi('unknown')}
-        />
-        <StatCard
-          label="Stale evidence"
-          count={staleCount}
-          state={summaryState}
-          icon={<ClockAlert className="h-3.5 w-3.5" />}
-          tone="warning"
-          attention={false}
-          sub={staleCount == null && summary ? notReported : staleCount ? 'status is last known only' : 'all results current'}
-          active={activeKpi === 'stale'}
-          onClick={() => applyKpi('stale')}
-        />
-        <StatCard
-          label="Paused"
-          count={sumCount(['paused'])}
-          state={summaryState}
-          icon={<Pause className="h-3.5 w-3.5" />}
-          tone="muted"
-          sub={summary && summary.paused == null ? notReported : 'not probing or alerting'}
-          active={activeKpi === 'paused'}
-          onClick={() => applyKpi('paused')}
-        />
-        <StatCard
-          label="In maintenance"
-          count={sumCount(['in_maintenance'])}
-          state={summaryState}
-          icon={<Wrench className="h-3.5 w-3.5" />}
-          tone="info"
-          sub={summary && summary.in_maintenance == null ? notReported : 'alerts suppressed'}
-          active={activeKpi === 'maint'}
-          onClick={() => applyKpi('maint')}
-        />
-      </div>
+      <FleetSummary
+        summary={summary}
+        state={summaryState}
+        activeKpi={activeKpi}
+        onKpi={applyKpi}
+        uptimeMap={uptimeMap}
+        uptimeState={uptimeState}
+        downIds={downQ.data ? downChecks.map((c) => c.id) : null}
+      />
 
-      {(summaryState === 'error' || summaryRefreshFailed || availabilityFailed) && (
+      {(summaryRefreshFailed || dailyQ.isError || (uptimeQ.isError && !!uptimeQ.data)) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          {summaryState === 'error' && (
-            <ErrorChip label="Status counts could not be loaded" onRetry={() => summaryQ.refetch()} />
-          )}
           {summaryRefreshFailed && (
-            <ErrorChip label={`Status counts from ${clock(summaryQ.dataUpdatedAt)} — refresh failed`} onRetry={() => summaryQ.refetch()} />
+            <ErrorChip label={`State counts from ${clock(summaryQ.dataUpdatedAt)} — refresh failed`} onRetry={() => summaryQ.refetch()} />
           )}
-          {uptimeQ.isError && (
-            <ErrorChip
-              label={uptimeQ.data ? `24 h availability from ${clock(uptimeQ.dataUpdatedAt)} — refresh failed` : '24 h availability could not be loaded'}
-              onRetry={() => uptimeQ.refetch()}
-            />
+          {uptimeQ.isError && !!uptimeQ.data && (
+            <ErrorChip label={`24 h availability from ${clock(uptimeQ.dataUpdatedAt)} — refresh failed`} onRetry={() => uptimeQ.refetch()} />
           )}
           {dailyQ.isError && (
             <ErrorChip
@@ -580,147 +501,32 @@ export function ServicesPage() {
         </div>
       )}
 
-      {/* Filters */}
-      <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[180px] flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
-            <Input
-              value={searchDraft}
-              onChange={(e) => setSearchDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') patchParams({ q: searchDraft || null, page: '1' }) }}
-              placeholder="Search monitors…"
-              aria-label="Search monitors"
-              className="h-8 pl-8 text-xs"
-            />
-          </div>
-          <Select
-            value={statusSelectValue}
-            onValueChange={(v) => {
-              if (v === 'custom') return
-              patchParams({ status: v === 'all' ? null : statusParamFor(v as StatusSetKey), page: '1' })
-            }}
-          >
-            <SelectTrigger className="h-8 w-[150px] text-xs" aria-label="Status"><SelectValue placeholder="Status" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All statuses</SelectItem>
-              <SelectItem value="down">Down</SelectItem>
-              <SelectItem value="warning">Warning or degraded</SelectItem>
-              <SelectItem value="unknown">Unknown</SelectItem>
-              <SelectItem value="up">Up</SelectItem>
-              {statusSelectValue === 'custom' && <SelectItem value="custom">{statusSet.join(', ')}</SelectItem>}
-            </SelectContent>
-          </Select>
-          <Select value={typeFilter || 'all'} onValueChange={(v) => patchParams({ type: v === 'all' ? null : v, page: '1' })}>
-            <SelectTrigger className="h-8 w-[112px] text-xs" aria-label="Type"><SelectValue placeholder="Type" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All types</SelectItem>
-              <SelectItem value="http">HTTP(S)</SelectItem>
-              <SelectItem value="tcp">TCP</SelectItem>
-              <SelectItem value="tls">TLS</SelectItem>
-              <SelectItem value="icmp">ICMP</SelectItem>
-              <SelectItem value="dns">DNS</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select value={levelFilter || 'all'} onValueChange={(v) => patchParams({ level: v === 'all' ? null : v, page: '1' })}>
-            <SelectTrigger className="h-8 w-[150px] text-xs" aria-label="Level" title={levelFilter ? LEVEL_META[Number(levelFilter)]?.hint : 'Monitoring depth'}>
-              <SelectValue placeholder="Level" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All levels</SelectItem>
-              {[1, 2, 3].map((l) => (
-                <SelectItem key={l} value={String(l)}>
-                  <span className="flex flex-col">
-                    <span>{LEVEL_META[l].label}</span>
-                    <span className="text-xs text-muted">{LEVEL_META[l].hint}</span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Select value={groupFilter || 'all'} onValueChange={(v) => patchParams({ group: v === 'all' ? null : v, page: '1' })}>
-            <SelectTrigger className="h-8 w-[140px] text-xs" aria-label="Group"><SelectValue placeholder="Group" /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All groups</SelectItem>
-              {groupsList.map((g) => (
-                <SelectItem key={g.id} value={g.id}>{g.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {(tagsList.length > 0 || tagFilter) && (
-            <Select value={tagFilter || 'all'} onValueChange={(v) => patchParams({ tag: v === 'all' ? null : v, page: '1' })}>
-              <SelectTrigger className="h-8 w-[130px] text-xs" aria-label="Tag"><SelectValue placeholder="Tag" /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All tags</SelectItem>
-                {tagFilter && !tagsList.includes(tagFilter) && <SelectItem value={tagFilter}>{tagFilter}</SelectItem>}
-                {tagsList.map((t) => (
-                  <SelectItem key={t} value={t}>{t}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-          <Button
-            variant={moreOpen || advancedCount ? 'secondary' : 'ghost'}
-            size="sm"
-            className="h-8"
-            aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((o) => !o)}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" /> More{advancedCount ? ` (${advancedCount})` : ''}
-          </Button>
-          {activeFilterCount > 0 && (
-            <Button variant="ghost" size="sm" className="h-8" onClick={clearFilters}>
-              <X className="h-3.5 w-3.5" /> Clear
-            </Button>
-          )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Select value={sort} onValueChange={(v) => patchParams({ sort: v === DEFAULT_SORT ? null : v, page: '1' })}>
-              <SelectTrigger className="h-8 w-[180px] text-xs" aria-label="Sort order"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {SORT_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <SavedViews params={params} onApply={(q) => setParams(new URLSearchParams(q), { replace: true })} />
-          </div>
-        </div>
-
-        {moreOpen && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface2/30 p-2">
-            <TriSelect label="State" value={enabledFilter} onChange={(v) => patchParams({ enabled: v, page: '1' })} yes="Enabled" no="Paused" />
-            <TriSelect label="Evidence" value={staleFilter} onChange={(v) => patchParams({ stale: v, page: '1' })} yes="Stale evidence" no="Current evidence" />
-            <TriSelect label="Maintenance" value={maintFilter} onChange={(v) => patchParams({ maint: v, page: '1' })} yes="In maintenance" no="Not in maintenance" />
-            <TriSelect label="Authentication" value={authFilter} onChange={(v) => patchParams({ auth: v, page: '1' })} yes="Uses a credential" no="No credential" />
-            {!legacyApi && (sensors.length > 0 || sensorFilter) && (
-              <Select value={sensorFilter || 'all'} onValueChange={(v) => patchParams({ sensor: v === 'all' ? null : v, page: '1' })}>
-                <SelectTrigger className="h-8 w-[170px] text-xs" aria-label="Monitoring site"><SelectValue placeholder="Monitoring site" /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">Any monitoring site</SelectItem>
-                  {sensorFilter && !sensors.some((s) => s.id === sensorFilter) && <SelectItem value={sensorFilter}>Selected sensor</SelectItem>}
-                  {sensors.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>{s.site_name ? `${s.name} · ${s.site_name}` : s.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-        )}
-
-        {legacyPageFilter && (
-          <p className="text-xs text-warning">
-            This appliance version filters these conditions within the current page only; counts and paging may not reflect them.
-          </p>
-        )}
-      </div>
+      <AttentionSection
+        downChecks={downChecks}
+        total={downQ.data ? Math.max(downChecks.length, summary?.down ?? 0) : 0}
+        loading={downQ.isPending}
+        error={downQ.isError && !downQ.data}
+        nowMs={nowMs}
+        operator={operator}
+        testing={testing}
+        onOpen={(id) => navigate(`/services/${id}`)}
+        onRunProbe={runTest}
+        onPause={pauseOne}
+        onMaintenance={(c) => setSingle({ action: 'maintenance', item: { id: c.id, name: c.name, visible: true } })}
+        onShowAll={() => applyKpi('down')}
+        daily={dailyQ.data?.checks}
+        onSetDependency={openDependency}
+      />
 
       {/* Selection toolbar */}
       {selected.size > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="font-medium text-primary">
               {selected.size} monitor{selected.size > 1 ? 's' : ''} selected
             </span>
             {hiddenSelected > 0 && (
-              <span className="inline-flex items-center gap-1 text-warning" title="Selected monitors that the current filters or page do not show">
+              <span className="inline-flex items-center gap-1 text-warning-fg" title="Selected monitors that the current filters or page do not show">
                 <EyeOff className="h-3 w-3" /> {hiddenSelected} not visible in current view
               </span>
             )}
@@ -770,57 +576,129 @@ export function ServicesPage() {
       )}
 
       {/* Monitor list */}
-      <Card className={cn('overflow-hidden', listQ.isPlaceholderData && 'opacity-70 transition-opacity')}>
-        <div className="hidden items-center gap-3 border-b border-border bg-surface2/40 px-4 py-2 text-2xs font-semibold uppercase tracking-wider text-muted lg:flex">
-          <span className="w-4 shrink-0">
-            {operator && (
-              <input
-                type="checkbox"
-                aria-label="Select all on this page"
-                title="Select all on this page"
-                checked={allOnPage}
-                onChange={toggleAll}
-                className="h-3.5 w-3.5 accent-primary"
-              />
-            )}
-          </span>
-          <span className="w-[30%] min-w-[220px]">Monitor</span>
-          <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <span title={`Confirmed availability per calendar day (${reportingTimezone})`}>Last {BAR_DAYS} days</span>
-            <UptimeBarsLegend className="text-2xs text-muted" />
-          </span>
-          <span className="w-16 text-right">24 h</span>
-          <span className="w-[64px] text-right">Response</span>
-          <span className="w-14 text-right">Every</span>
-          {operator && <span className="w-[128px] text-right">Actions</span>}
+      <SvcCard className={cn('overflow-x-auto', listQ.isPlaceholderData && 'opacity-70 transition-opacity')}>
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3.5">
+          <input
+            type="search"
+            value={searchDraft}
+            onChange={(e) => setSearchDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') patchParams({ q: searchDraft || null, page: '1' }) }}
+            placeholder="Search monitors by name or URL"
+            aria-label="Search monitors"
+            className="min-h-[44px] min-w-0 flex-[1_1_15rem] rounded-lg border border-border-strong bg-surface px-3 text-sm text-text placeholder:text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          />
+          <FilterMenu
+            label="Status"
+            value={statusSelectValue}
+            onSelect={(v) => { if (v !== 'custom') patchParams({ status: v === 'all' ? null : statusParamFor(v as StatusSetKey), page: '1' }) }}
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'down', label: 'Down' },
+              { value: 'warning', label: 'Warning or degraded' },
+              { value: 'unknown', label: 'Unknown' },
+              { value: 'up', label: 'Up' },
+              ...(statusSelectValue === 'custom' ? [{ value: 'custom', label: statusSet.join(', ') }] : []),
+            ]}
+          />
+          <FilterMenu
+            label="Type"
+            value={typeFilter || 'all'}
+            onSelect={(v) => patchParams({ type: v === 'all' ? null : v, page: '1' })}
+            options={[
+              { value: 'all', label: 'All' }, { value: 'http', label: 'HTTP(S)' }, { value: 'tcp', label: 'TCP' },
+              { value: 'tls', label: 'TLS' }, { value: 'icmp', label: 'ICMP' }, { value: 'dns', label: 'DNS' },
+            ]}
+          />
+          <FilterMenu
+            label="Group"
+            value={groupFilter || 'all'}
+            onSelect={(v) => patchParams({ group: v === 'all' ? null : v, page: '1' })}
+            options={[{ value: 'all', label: 'All' }, ...groupsList.map((g) => ({ value: g.id, label: g.name }))]}
+          />
+          <FilterMenu
+            label="Tag"
+            value={tagFilter || 'all'}
+            onSelect={(v) => patchParams({ tag: v === 'all' ? null : v, page: '1' })}
+            options={[
+              { value: 'all', label: 'All' },
+              ...(tagFilter && !tagsList.includes(tagFilter) ? [{ value: tagFilter, label: tagFilter }] : []),
+              ...tagsList.map((t) => ({ value: t, label: t })),
+            ]}
+          />
+          <FilterMenu
+            label="Sort"
+            value={sort}
+            onSelect={(v) => patchParams({ sort: v === DEFAULT_SORT ? null : v, page: '1' })}
+            options={SORT_OPTIONS.map((o) => ({ value: o.value, label: SORT_SHORT[o.value] || o.label }))}
+          />
+          <SavedViews params={params} onApply={(q) => setParams(new URLSearchParams(q), { replace: true })} />
+          <button
+            type="button"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((o) => !o)}
+            className={btnClass(false, advancedCount > 0 ? 'border-primary text-primary' : undefined)}
+          >
+            More filters{advancedCount ? ` (${advancedCount})` : ''}
+          </button>
+          {activeFilterCount > 0 && (
+            <button type="button" onClick={clearFilters} className={btnClass(false)}>Clear</button>
+          )}
         </div>
 
+        {moreOpen && (
+          <div className="mx-4 mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface2/40 p-2">
+            <FilterMenu
+              label="Level"
+              value={levelFilter || 'all'}
+              onSelect={(v) => patchParams({ level: v === 'all' ? null : v, page: '1' })}
+              options={[{ value: 'all', label: 'All' }, ...[1, 2, 3].map((l) => ({ value: String(l), label: LEVEL_META[l].label, hint: LEVEL_META[l].hint }))]}
+            />
+            <TriFilter label="State" value={enabledFilter} onChange={(v) => patchParams({ enabled: v, page: '1' })} yes="Enabled" no="Paused" />
+            <TriFilter label="Evidence" value={staleFilter} onChange={(v) => patchParams({ stale: v, page: '1' })} yes="Stale" no="Current" />
+            <TriFilter label="Maintenance" value={maintFilter} onChange={(v) => patchParams({ maint: v, page: '1' })} yes="In maintenance" no="Not in maintenance" />
+            <TriFilter label="Authentication" value={authFilter} onChange={(v) => patchParams({ auth: v, page: '1' })} yes="Uses a credential" no="No credential" />
+            {!legacyApi && (sensors.length > 0 || sensorFilter) && (
+              <FilterMenu
+                label="Monitoring site"
+                value={sensorFilter || 'all'}
+                onSelect={(v) => patchParams({ sensor: v === 'all' ? null : v, page: '1' })}
+                options={[
+                  { value: 'all', label: 'Any' },
+                  ...(sensorFilter && !sensors.some((s) => s.id === sensorFilter) ? [{ value: sensorFilter, label: 'Selected sensor' }] : []),
+                  ...sensors.map((s) => ({ value: s.id, label: s.site_name ? `${s.name} · ${s.site_name}` : s.name })),
+                ]}
+              />
+            )}
+          </div>
+        )}
+
+        {legacyPageFilter && (
+          <p className="px-4 pb-2 text-xs text-warning-fg">
+            This appliance version filters these conditions within the current page only; counts and paging may not reflect them.
+          </p>
+        )}
+
+        <DayLegend prefix="Daily availability:" className="px-4 pb-2.5" />
+
         {listQ.isPending ? (
-          <div className="space-y-0 divide-y divide-border/60" aria-busy="true">
+          <div className="space-y-0 divide-y divide-border/60 border-t border-border" aria-busy="true">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="px-4 py-3"><Skeleton className="h-10 w-full" /></div>
             ))}
           </div>
         ) : listError ? (
-          <div className="flex flex-col items-center justify-center px-4 py-14 text-center" role="alert">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-danger/10 text-danger">
-              <XCircle className="h-5 w-5" />
-            </span>
+          <div className="flex flex-col items-center justify-center border-t border-border px-4 py-14 text-center" role="alert">
+            <XCircle className="h-6 w-6 text-danger" aria-hidden />
             <h3 className="mt-3 text-sm font-semibold">Monitors could not be loaded</h3>
             <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted">
               <span className="block">{apiErrorMessage(listQ.error, 'The request failed.')}</span>
               <span className="block">This does not mean there are no monitors.</span>
             </p>
-            <Button variant="outline" size="sm" className="mt-4" onClick={() => listQ.refetch()} disabled={listQ.isFetching}>
-              <RefreshCw className={cn('h-3.5 w-3.5', listQ.isFetching && 'animate-spin')} /> Retry
-            </Button>
+            <SvcButton className="mt-4" onClick={() => listQ.refetch()} disabled={listQ.isFetching}>Retry</SvcButton>
           </div>
         ) : checks.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
-            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
-              <Activity className="h-5 w-5" />
-            </span>
-            <h3 className="mt-3 text-sm font-semibold">
+          <div className="flex flex-col items-center justify-center border-t border-border px-4 py-16 text-center">
+            <h3 className="text-sm font-semibold">
               {activeFilterCount > 0 ? 'No monitors match these filters' : 'No monitors yet'}
             </h3>
             <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted">
@@ -830,73 +708,95 @@ export function ServicesPage() {
             </p>
             <div className="mt-4">
               {activeFilterCount > 0 ? (
-                <Button variant="outline" size="sm" onClick={clearFilters}>
-                  Clear filters
-                </Button>
+                <SvcButton onClick={clearFilters}>Clear filters</SvcButton>
               ) : operator ? (
-                <Button size="sm" onClick={() => { setEditing(null); setFormOpen(true) }}>
-                  <Plus className="h-3.5 w-3.5" /> Add monitor
-                </Button>
+                <SvcButton on onClick={() => { setEditing(null); setFormOpen(true) }}><Plus className="h-4 w-4" aria-hidden /> Add monitor</SvcButton>
               ) : null}
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-border/60">
-            {checks.map((c) => (
-              <MonitorRow
-                key={c.id}
-                check={c}
-                stale={isStale(c, nowMs)}
-                nowMs={nowMs}
-                selected={selected.has(c.id)}
-                onToggle={() => toggleRow(c)}
-                uptime24h={uptimeMap[c.id]}
-                uptimeState={uptimeState}
-                dailyRows={dailyQ.data?.checks?.[c.id]}
-                barsState={barsState}
-                canOperate={operator}
-                testing={testing.has(c.id)}
-                onOpen={() => navigate(`/services/${c.id}`)}
-                onTest={() => runTest(c)}
-                onEdit={() => { setEditing(c); setFormOpen(true) }}
-                onClone={() => openClone(c)}
-                onDelete={() => setDeleting(c)}
-              />
-            ))}
-          </div>
+          <table className={TABLE}>
+            <thead>
+              <tr>
+                <th scope="col" className={cn(TH, 'w-[31%]')}>
+                  <span className="inline-flex items-center gap-2.5">
+                    {operator && (
+                      <input
+                        type="checkbox"
+                        aria-label="Select all on this page"
+                        title="Select all on this page"
+                        checked={allOnPage}
+                        onChange={toggleAll}
+                        className="h-4 w-4 accent-primary"
+                      />
+                    )}
+                    Monitor
+                  </span>
+                </th>
+                <th scope="col" className={cn(TH, 'w-[37%]')} title={`Confirmed availability per calendar day (${reportingTimezone})`}>{barSpan}</th>
+                <th scope="col" className={cn(TH, 'w-[9%] text-right')}>24h</th>
+                <th scope="col" className={cn(TH, 'w-[9%] text-right')}>Response</th>
+                <th scope="col" className={cn(TH, 'w-[8%] text-right')}>Checked</th>
+                <th scope="col" className={cn(TH, 'w-[6%] text-right')}>More</th>
+              </tr>
+            </thead>
+            <tbody>
+              {checks.map((c) => (
+                <MonitorRow
+                  key={c.id}
+                  check={c}
+                  stale={isStale(c, nowMs)}
+                  nowMs={nowMs}
+                  selected={selected.has(c.id)}
+                  onToggle={() => toggleRow(c)}
+                  uptime24h={uptimeMap[c.id]}
+                  uptimeState={uptimeState}
+                  dailyRows={dailyQ.data?.checks?.[c.id]}
+                  barsState={barsState}
+                  medianMs={summary?.response_median_ms}
+                  canOperate={operator}
+                  testing={testing.has(c.id)}
+                  onOpen={() => navigate(`/services/${c.id}`)}
+                  onTest={() => runTest(c)}
+                  onEdit={() => { setEditing(c); setFormOpen(true) }}
+                  onClone={() => openClone(c)}
+                  onDelete={() => setDeleting(c)}
+                />
+              ))}
+            </tbody>
+          </table>
         )}
 
-        {/* Pagination */}
+        {/* Footer and paging */}
         {totalRecords > 0 && !listError && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-xs text-muted">
-            <span>
-              Showing <span className="text-text">{Math.min((page - 1) * pageSize + 1, totalRecords)}</span>–
-              <span className="text-text">{Math.min(page * pageSize, totalRecords)}</span> of{' '}
-              <span className="text-text">{totalRecords}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
+            <span className={SUB}>
+              {totalRecords} monitor{totalRecords === 1 ? '' : 's'}
+              {intervalText && (activeFilterCount === 0 ? ` · ${intervalText}` : '')}
+              {totalPages > 1 && ` · showing ${Math.min((page - 1) * pageSize + 1, totalRecords)}–${Math.min(page * pageSize, totalRecords)}`}
             </span>
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline">Rows</span>
-              <Select value={String(pageSize)} onValueChange={(v) => patchParams({ size: v === String(PAGE_SIZES[0]) ? null : v, page: '1' })}>
-                <SelectTrigger className="h-7 w-[68px] text-xs" aria-label="Rows per page"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {PAGE_SIZES.map((n) => <SelectItem key={n} value={String(n)}>{n}</SelectItem>)}
-                </SelectContent>
-              </Select>
               {totalPages > 1 && (
-                <div className="flex items-center gap-1">
-                  <Button variant="outline" size="icon" className="h-7 w-7" aria-label="Previous page" disabled={page <= 1} onClick={() => patchParams({ page: String(page - 1) })}>
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </Button>
-                  <span className="min-w-[60px] text-center text-text">Page {page} / {totalPages}</span>
-                  <Button variant="outline" size="icon" className="h-7 w-7" aria-label="Next page" disabled={page >= totalPages} onClick={() => patchParams({ page: String(page + 1) })}>
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
+                <>
+                  <button type="button" className={btnClass(false, 'px-2.5')} aria-label="Previous page" disabled={page <= 1} onClick={() => patchParams({ page: String(page - 1) })}>
+                    <ChevronLeft className="h-4 w-4" aria-hidden />
+                  </button>
+                  <span className={cn(SUB, 'min-w-[4.5rem] text-center text-text')}>Page {page} / {totalPages}</span>
+                  <button type="button" className={btnClass(false, 'px-2.5')} aria-label="Next page" disabled={page >= totalPages} onClick={() => patchParams({ page: String(page + 1) })}>
+                    <ChevronRight className="h-4 w-4" aria-hidden />
+                  </button>
+                </>
               )}
+              <FilterMenu
+                label="Rows"
+                value={String(pageSize)}
+                onSelect={(v) => patchParams({ size: v === String(PAGE_SIZES[0]) ? null : v, page: '1' })}
+                options={PAGE_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+              />
             </div>
           </div>
         )}
-      </Card>
+      </SvcCard>
 
       <ServiceCheckFormDialog open={formOpen} onOpenChange={setFormOpen} check={editing} />
       <ConfirmDialog
@@ -924,6 +824,15 @@ export function ServicesPage() {
         onFinished={onBulkFinished}
         onSelectOnly={(ids) => setSelected((s) => new Map([...s].filter(([id]) => ids.includes(id))))}
       />
+      <BulkActionDialog
+        action={single?.action ?? null}
+        items={single ? [single.item] : []}
+        groups={groupsList}
+        knownTags={tagsList}
+        onOpenChange={(o) => { if (!o) setSingle(null) }}
+        onFinished={onBulkFinished}
+        onSelectOnly={() => undefined}
+      />
       <ImportDialog
         open={importOpen}
         onOpenChange={setImportOpen}
@@ -944,7 +853,7 @@ function clock(ms: number): string {
 
 function ErrorChip({ label, onRetry }: { label: string; onRetry: () => void }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-danger/30 bg-danger/10 px-2 py-1 text-xs text-danger" role="status">
+    <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-danger/30 bg-danger/10 px-2 py-1 text-xs text-danger-fg" role="status">
       <AlertTriangle className="h-3 w-3 shrink-0" />
       <span className="min-w-0 break-words">{label}</span>
       <button type="button" onClick={onRetry} className="shrink-0 font-semibold underline-offset-2 hover:underline">Retry</button>
@@ -952,7 +861,7 @@ function ErrorChip({ label, onRetry }: { label: string; onRetry: () => void }) {
   )
 }
 
-function TriSelect({ label, value, onChange, yes, no }: {
+function TriFilter({ label, value, onChange, yes, no }: {
   label: string
   value: string
   onChange: (v: string | null) => void
@@ -960,73 +869,11 @@ function TriSelect({ label, value, onChange, yes, no }: {
   no: string
 }) {
   return (
-    <Select value={value || 'any'} onValueChange={(v) => onChange(v === 'any' ? null : v)}>
-      <SelectTrigger className="h-8 w-[170px] text-xs" aria-label={label}><SelectValue /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="any">{label}: any</SelectItem>
-        <SelectItem value="true">{yes}</SelectItem>
-        <SelectItem value="false">{no}</SelectItem>
-      </SelectContent>
-    </Select>
-  )
-}
-
-function StatCard({ label, count, state, icon, tone, sub, active, attention, onClick }: {
-  label: string
-  count: number | null
-  state: LoadState
-  icon: React.ReactNode
-  tone: 'primary' | 'success' | 'danger' | 'warning' | 'muted' | 'info'
-  sub: string
-  active?: boolean
-  attention?: boolean
-  onClick: () => void
-}) {
-  const TONE: Record<typeof tone, { chip: string; value: string; ring: string }> = {
-    primary: { chip: 'bg-primary/10 text-primary', value: 'text-text', ring: 'border-primary/40 ring-primary/30' },
-    success: { chip: 'bg-success/10 text-success', value: 'text-success', ring: 'border-success/40 ring-success/30' },
-    danger: { chip: 'bg-danger/10 text-danger', value: 'text-danger', ring: 'border-danger/40 ring-danger/30' },
-    warning: { chip: 'bg-warning/10 text-warning', value: 'text-warning', ring: 'border-warning/40 ring-warning/30' },
-    info: { chip: 'bg-info/10 text-info', value: 'text-info', ring: 'border-info/40 ring-info/30' },
-    muted: { chip: 'bg-surface3/60 text-muted', value: 'text-text2', ring: 'border-border-strong ring-border-strong/40' },
-  }
-  const t = TONE[tone]
-  const zero = count === 0 && tone !== 'primary'
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        'min-w-0 rounded-xl border bg-surface p-3.5 text-left transition-all',
-        active ? cn('ring-1', t.ring) : 'border-border hover:border-border-strong',
-      )}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold uppercase tracking-wider text-muted">{label}</span>
-        <span className={cn('relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full', t.chip)}>
-          {attention && <span className="svc-ping absolute inline-flex h-full w-full rounded-full bg-danger" />}
-          {icon}
-        </span>
-      </div>
-      <div className={cn('mt-1 text-3xl font-bold leading-none tabular-nums', count == null || zero ? 'text-muted/50' : t.value)}>
-        {state === 'loading'
-          ? <span className="inline-block h-[26px] w-10 animate-pulse rounded bg-surface3/60 align-middle" aria-label="Loading" />
-          : count == null ? '—' : count.toLocaleString()}
-      </div>
-      <div className="mt-1 truncate text-xs text-muted" title={sub}>{state === 'error' ? 'unavailable' : sub}</div>
-    </button>
-  )
-}
-
-function QuietLink({ to, icon, label }: { to: string; icon: React.ReactNode; label: string }) {
-  return (
-    <Link
-      to={to}
-      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-muted transition-colors hover:border-border-strong hover:text-text"
-    >
-      {icon}
-      {label}
-    </Link>
+    <FilterMenu
+      label={label}
+      value={value || 'any'}
+      onSelect={(v) => onChange(v === 'any' ? null : v)}
+      options={[{ value: 'any', label: 'Any' }, { value: 'true', label: yes }, { value: 'false', label: no }]}
+    />
   )
 }
