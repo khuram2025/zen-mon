@@ -30,7 +30,11 @@ MAX_EXCLUDE = 50
 DEFAULT_POLICY: dict[str, Any] = {
     "enabled": False, "paths": [], "exclude": [], "max_files": 20000,
     "hash_bytes_per_minute": 256 * 1024 * 1024, "max_file_bytes": 64 * 1024 * 1024,
+    # The IIS preset: also watch the folders of the sites in IIS's own
+    # configuration and the configuration folder (the agent reads them).
+    "iis_sites": False,
 }
+IIS_STATES = ("ok", "not_installed", "error")
 # The agent's own limits (internal/collectors/fim.go) bound these too.
 _BOUNDS = {"max_files": (100, 100000), "hash_bytes_per_minute": (1 << 20, 2 << 30),
            "max_file_bytes": (64 << 10, 1 << 30)}
@@ -73,10 +77,11 @@ def validated_policy(raw: Any) -> dict[str, Any]:
     if unknown:
         raise ValueError(f"file_integrity: unknown setting {sorted(unknown)[0]}")
     out = json.loads(json.dumps(DEFAULT_POLICY))
-    if "enabled" in raw:
-        if not isinstance(raw["enabled"], bool):
-            raise ValueError("file_integrity.enabled must be true or false")
-        out["enabled"] = raw["enabled"]
+    for key in ("enabled", "iis_sites"):
+        if key in raw:
+            if not isinstance(raw[key], bool):
+                raise ValueError(f"file_integrity.{key} must be true or false")
+            out[key] = raw[key]
     paths = raw.get("paths", [])
     if not isinstance(paths, list) or len(paths) > MAX_ROOTS:
         raise ValueError(f"file_integrity.paths must list at most {MAX_ROOTS} folders")
@@ -113,8 +118,8 @@ def validated_policy(raw: Any) -> dict[str, Any]:
             if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
                 raise ValueError(f"file_integrity.{key} must be an integer between {lo} and {hi}")
             out[key] = v
-    if out["enabled"] and not out["paths"]:
-        raise ValueError("file_integrity: name at least one folder to watch")
+    if out["enabled"] and not out["paths"] and not out["iis_sites"]:
+        raise ValueError("file_integrity: name at least one folder to watch, or watch the IIS sites")
     return out
 
 
@@ -153,10 +158,18 @@ def validate_status(raw: Any) -> dict[str, Any] | None:
             continue
         roots.append({"path": _text(r.get("path"), _MAX_PATH), "recursive": r.get("recursive") is True,
                       "state": r["state"], "files": _uint(r.get("files")),
-                      "error": _text(r.get("error"), 256) or None})
-    return {"roots": roots, "events": _uint(raw.get("events")), "pending": _uint(raw.get("pending")),
-            "not_hashed": _uint(raw.get("not_hashed")), "overflows": _uint(raw.get("overflows")),
-            "max_files": _uint(raw.get("max_files")), "cut": raw.get("cut") is True}
+                      "error": _text(r.get("error"), 256) or None,
+                      "source": "iis" if r.get("source") == "iis" else None})
+    out = {"roots": roots, "events": _uint(raw.get("events")), "pending": _uint(raw.get("pending")),
+           "not_hashed": _uint(raw.get("not_hashed")), "overflows": _uint(raw.get("overflows")),
+           "max_files": _uint(raw.get("max_files")), "cut": raw.get("cut") is True}
+    iis = raw.get("iis")
+    if isinstance(iis, dict) and iis.get("state") in IIS_STATES:
+        skipped = iis.get("skipped") if isinstance(iis.get("skipped"), dict) else {}
+        out["iis"] = {"state": iis["state"], "sites": _uint(iis.get("sites")),
+                      "skipped": {k: _uint(skipped.get(k)) for k in ("variable", "not_local", "limit")},
+                      "error": _text(iis.get("error"), 256) or None}
+    return out
 
 
 async def record_status(db, agent_id: str, inventory: Any) -> None:

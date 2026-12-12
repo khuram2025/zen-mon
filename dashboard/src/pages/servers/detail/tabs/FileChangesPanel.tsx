@@ -17,7 +17,10 @@ import { hashText, type FileChange } from '../../fileIntegrity'
 
 
 type FolderStatus = { path: string; recursive: boolean; state: 'ok' | 'baselining' | 'limit' | 'refused' | 'error'
-                      files: number; error: string | null }
+                      files: number; error: string | null; source?: 'iis' | null }
+
+type IISStatus = { state: 'ok' | 'not_installed' | 'error'; sites: number; error: string | null
+                   skipped: { variable: number; not_local: number; limit: number } }
 
 type FileChangesResponse = {
   items: FileChange[]
@@ -25,7 +28,7 @@ type FileChangesResponse = {
   truncated: boolean
   monitoring: 'on' | 'off' | 'unsupported' | 'not_windows'
   policy: { paths: { path: string; recursive: boolean }[]; exclude: string[] }
-  status: null | { roots: FolderStatus[]; pending: number; not_hashed: number; overflows: number }
+  status: null | { roots: FolderStatus[]; pending: number; not_hashed: number; overflows: number; iis?: IISStatus }
   status_at: string | null
 }
 
@@ -102,10 +105,12 @@ export function FileChangesPanel({ server }: { server: ServerItem }) {
                 <div key={r.path} className="flex flex-wrap items-center gap-2">
                   <Pill tone={FOLDER_STATE[r.state]?.tone ?? 'muted'}>{FOLDER_STATE[r.state]?.label ?? r.state}</Pill>
                   <span className="font-mono">{r.path}</span>
+                  {r.source === 'iis' && <Pill tone="muted">IIS</Pill>}
                   <span className="text-muted">{r.recursive ? 'with subfolders' : 'this folder only'} · {r.files} items</span>
                   {r.error && <span className="text-warning">{r.error}</span>}
                 </div>
               ))}
+              {q.data.status?.iis && <div className="text-muted">{iisLine(q.data.status.iis)}</div>}
               {q.data.status_at && <div className="text-muted">Status reported {relativeTime(q.data.status_at)}
                 {q.data.status && q.data.status.not_hashed > 0 ? ` · ${q.data.status.not_hashed} files not hashed yet` : ''}</div>}
             </div>
@@ -168,4 +173,15 @@ export function FileChangesPanel({ server }: { server: ServerItem }) {
       )}
     </Panel>
   )
+}
+
+/** "IIS: 3 sites watched; 2 left out (more than 20 folders)" from the agent's IIS status. */
+export function iisLine(i: IISStatus): string {
+  if (i.state === 'not_installed') return 'IIS sites: IIS is not installed on this server.'
+  if (i.state === 'error') return `IIS sites: ${i.error || 'the IIS configuration could not be read'}.`
+  const sk = i.skipped || { variable: 0, not_local: 0, limit: 0 }
+  const parts = [`IIS sites: ${i.sites} site folder${i.sites === 1 ? '' : 's'} found`]
+  if (sk.limit) parts.push(`${sk.limit} left out (more than 20 folders or 100 sites)`)
+  if (sk.variable + sk.not_local) parts.push(`${sk.variable + sk.not_local} not a local folder or not a system path variable`)
+  return parts.join('; ') + '.'
 }

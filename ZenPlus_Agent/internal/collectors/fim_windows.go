@@ -180,6 +180,16 @@ const fimUnwatchedRescan = 5 * time.Minute
 
 func platformFimWatcher() fimWatcher { return &dirWatcher{} }
 
+// platformIISConfigDir: %windir%\System32\inetsrv\config (IIS's
+// applicationHost.config); readIIS reports "not_installed" when it is absent.
+func platformIISConfigDir() string {
+	sys, err := windows.GetSystemDirectory()
+	if err != nil || sys == "" {
+		return ""
+	}
+	return strings.TrimRight(sys, `\`) + `\inetsrv\config`
+}
+
 func (w *dirWatcher) Watch(roots []config.FileIntegrityPath) {
 	w.Close()
 	w.mu.Lock()

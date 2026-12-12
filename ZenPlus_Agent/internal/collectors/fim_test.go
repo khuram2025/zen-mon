@@ -32,15 +32,16 @@ func (w *fakeWatcher) Drain() ([]fimNotice, []string) {
 func (w *fakeWatcher) Close() {}
 
 type fimHarness struct {
-	t      *testing.T
-	dir    string
-	w      *fakeWatcher
-	e      *FimEngine
-	cfg    config.FileIntegrityConfig
-	local  config.FileCheckConfig
-	now    time.Time
-	stored map[string][]byte // the "spool" state
-	refuse bool              // the queue is full
+	anyRoot bool // events may come from folders other than dir (IIS sites)
+	t       *testing.T
+	dir     string
+	w       *fakeWatcher
+	e       *FimEngine
+	cfg     config.FileIntegrityConfig
+	local   config.FileCheckConfig
+	now     time.Time
+	stored  map[string][]byte // the "spool" state
+	refuse  bool              // the queue is full
 
 	lastStatus map[string]any
 	lastEvents *FimCycle
@@ -89,7 +90,7 @@ func (h *fimHarness) cycle() []string {
 	c.Commit()
 	var out []string
 	for _, ev := range c.Events {
-		if ev.Kind != "file_event" || ev.Data["event_uid"] == "" || ev.Data["root"] != h.dir {
+		if ev.Kind != "file_event" || ev.Data["event_uid"] == "" || (!h.anyRoot && ev.Data["root"] != h.dir) {
 			h.t.Fatalf("event shape: %+v", ev)
 		}
 		line := ev.Data["action"].(string) + " " + strings.TrimPrefix(ev.Data["path"].(string), h.dir)

@@ -61,6 +61,45 @@ Programs started from such a file are still in the execution record (`docs/proce
   - **OK**: otherwise, also while a folder records its first baseline.
 - Retention: category *File changes* (`file_events`), 14 days by default, 1–90, changed on Settings › System status. The table's own TTL is the 14-day default, and the storage watchdog purges the category under disk pressure after flows and process executions.
 
+## IIS sites and the IIS preset
+
+**IIS sites** (`file_integrity.iis_sites`, off by default). The agent also watches:
+- the folder of every site in IIS's own configuration;
+- the configuration folder `%windir%\System32\inetsrv\config`, without subfolders. Application pools, sites, handlers and authentication live in `applicationHost.config` there.
+
+Sites added in IIS are picked up within 5 minutes.
+
+How the agent reads `applicationHost.config`:
+- It opens the file through the guarded handle (local fixed volume, no link or junction on the path) and reads at most 8 MiB. A larger file, or one that is not well-formed XML, is an IIS error and adds no folder. The policy's own folders keep working.
+- It uses only the `physicalPath` of virtual directories. Only the system path variables `%SystemDrive%`, `%SystemRoot%`, `%windir%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramW6432%` and `%ProgramData%` are expanded.
+- A path with any other variable, or one that is not a local drive-letter folder, is counted as skipped and never reported, because its value could be anything.
+
+Which folders it adds:
+- Each folder passes the same checks as a policy folder, including the host's local file check allow and deny lists.
+- A folder inside a watched folder adds nothing.
+- All folders count towards the 20. The configuration folder comes first, then the sites. Sites beyond the limit, or beyond 100 site folders, are counted, not listed.
+
+The agent reports its IIS state (`ok`, `not_installed`, `error`), the number of site folders and the skipped counts by reason:
+- folders read from IIS carry `source: "iis"`;
+- Collection Coverage shows an IIS error as an Error, and IIS not installed or skipped sites as Attention;
+- the server's *File changes* panel marks IIS folders.
+
+**The IIS preset** (Agent policies › a policy › *Apply IIS preset*). It fills the policy form; nothing changes until the policy is saved, with the usual permission and audit checks. It only adds, and turns nothing off:
+- the IIS web server event role;
+- the low-volume security event templates: 1102, 7045, 4697, 4698, 4720. Collection Coverage names a missing audit policy;
+- W3SVC and WAS in the service watchlist;
+- the process execution record, with command lines at their shape;
+- file integrity with IIS sites on and `*.log`, `*.tmp` left out.
+
+Outbound connections are visible only through Sysmon (network events are a fleet search source); the preset collects none itself.
+
+The alert rules that go with it are on Alert rules › Recommended, off until accepted:
+- *Web page or script added or changed*;
+- *Web server configuration changed*;
+- *Program added or changed in a watched folder*;
+- *Program started by the IIS worker process*;
+- *Program started from a temporary or web folder*.
+
 ## Alert rules on file changes
 
 Server rule *File changed in a watched folder* (metric `host_file_change`, migrate-234, `app.services.file_change_alerts`). A rule matches changes the agents already report, and never makes an agent watch more folders. It has the same lifecycle as Windows event rules (`docs/windows-event-alerts.md`).

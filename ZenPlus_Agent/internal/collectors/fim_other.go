@@ -42,3 +42,6 @@ func (noFimWatcher) Watch([]config.FileIntegrityPath) {}
 func (noFimWatcher) Drain() ([]fimNotice, []string)   { return nil, nil }
 func (noFimWatcher) Close()                           {}
 func platformFimWatcher() fimWatcher                  { return noFimWatcher{} }
+
+// platformIISConfigDir: no IIS outside Windows.
+func platformIISConfigDir() string { return "" }

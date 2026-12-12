@@ -30,6 +30,7 @@ import {
 } from '@/lib/eventLogFilters'
 import type { AgentPolicy, UpdateRing } from '@/types/servers'
 import { fileIntegrityFolderError } from './fileIntegrity'
+import { applyIISPreset, IIS_RECOMMENDED_RULES } from './policyPresets'
 import { useCan } from '@/stores/auth'
 
 type Platform = AgentPolicy['platform']
@@ -280,11 +281,13 @@ type FileIntegrityPolicy = {
   max_files: number
   hash_bytes_per_minute: number
   max_file_bytes: number
+  /** Also watch the IIS sites' folders and the IIS configuration folder (read by the agent). */
+  iis_sites: boolean
 }
 
 const DEFAULT_FILE_INTEGRITY: FileIntegrityPolicy = {
   enabled: false, paths: [], exclude: [], max_files: 20000, hash_bytes_per_minute: 256 * 1024 * 1024,
-  max_file_bytes: 64 * 1024 * 1024,
+  max_file_bytes: 64 * 1024 * 1024, iis_sites: false,
 }
 
 function fileIntegrityOf(limits: Record<string, unknown> | null | undefined): FileIntegrityPolicy {
@@ -569,6 +572,18 @@ function PolicyFormDialog({
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
+          {s.platform !== 'linux' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface2/40 p-2">
+              <p className="text-xs text-muted">
+                IIS web server preset: IIS event role and security events, W3SVC/WAS watch, execution record (command
+                line shape only), file integrity on the IIS sites and configuration. It fills the form; review and save.
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={() => {
+                setS(applyIISPreset(s))
+                toast.success(`IIS preset applied to the form. Then accept on Alert rules › Recommended: ${IIS_RECOMMENDED_RULES.join('; ')}.`)
+              }}>Apply IIS preset</Button>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <FormField label="Name" required>
               <Input
@@ -842,6 +857,12 @@ function FileIntegrityFields({ value: v, onChange }: {
       </div>
       {v.enabled && (
         <div className="space-y-3">
+          <label className="flex items-start gap-2 text-xs">
+            <Switch checked={!!v.iis_sites} onCheckedChange={(iis_sites) => onChange({ ...v, iis_sites })} aria-label="IIS sites" />
+            <span><span className="font-medium text-text">IIS sites</span> — also watch the folder of every site in IIS&apos;s
+              configuration, and the configuration folder itself (application pools, authentication, handlers). Sites added
+              later are picked up within 5 minutes. Counts towards the 20 folders; the configuration folder comes first.</span>
+          </label>
           <FormField label="Folders" hint="Up to 20 exact local folders, such as C:\inetpub\wwwroot">
             <div className="space-y-2">
               {v.paths.map((p, i) => {
@@ -864,7 +885,7 @@ function FileIntegrityFields({ value: v, onChange }: {
                 <Button type="button" variant="outline" size="sm"
                   onClick={() => onChange({ ...v, paths: [...v.paths, { path: '', recursive: true }] })}><Plus className="mr-1 h-4 w-4" /> Add folder</Button>
               )}
-              {v.paths.every((p) => !p.path.trim()) && <p className="text-xs text-warning">Name at least one folder.</p>}
+              {!v.iis_sites && v.paths.every((p) => !p.path.trim()) && <p className="text-xs text-warning">Name at least one folder, or watch the IIS sites.</p>}
             </div>
           </FormField>
           <FormField label="Leave out" hint="Comma-separated names or relative paths, * and ? allowed (for example *.log, App_Data\cache)">

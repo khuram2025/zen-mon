@@ -128,6 +128,8 @@ type fimRoot struct {
 	State     string `json:"state"`
 	Files     int    `json:"files"`
 	Error     string `json:"error,omitempty"`
+	// Source "iis": a folder read from IIS's configuration (iis_sites).
+	Source string `json:"source,omitempty"`
 }
 
 // FimEngine is the agent's file integrity state between cycles.
@@ -147,9 +149,15 @@ type FimEngine struct {
 	budget   int64
 	budgetAt time.Time
 	overflow int
+	// iisStatus: the IIS configuration read for iis_sites (nil when off).
+	iisStatus map[string]any
 	// MaxEvents bounds one cycle's events (the pipeline lowers it to fit the
 	// payload limit); 0 = FimMaxEventsPerBatch.
 	MaxEvents int
+	// IISConfigDir overrides where IIS's configuration is (tests).
+	IISConfigDir func() string
+	iis          *fimIIS
+	iisRootKeys  map[string]bool
 }
 
 // NewFimEngine: src and watcher may be nil (the platform's own are used).
@@ -321,10 +329,40 @@ func (c *fimRun) prepareRoots() {
 	var roots []config.FileIntegrityPath
 	status := []fimRoot{}
 	seen := map[string]bool{}
-	for _, r := range c.cfg.Paths {
+	paths := append([]config.FileIntegrityPath(nil), c.cfg.Paths...)
+	fromIIS := map[string]bool{}
+	e.iisStatus = nil
+	if c.cfg.IISSites {
+		iis := e.readIIS(c.now)
+		e.iisStatus = map[string]any{"state": iis.state, "sites": iis.sites}
+		if iis.err != "" {
+			e.iisStatus["error"] = iis.err
+		}
+		for _, r := range iis.roots {
+			inside := false
+			for _, p := range c.cfg.Paths {
+				if p.Recursive && under(r.Path, p.Path) || fimKey(strings.TrimRight(p.Path, pathSeparator)) == fimKey(r.Path) {
+					inside = true // already watched through the policy's own folder
+				}
+			}
+			if !inside {
+				fromIIS[fimKey(r.Path)] = true
+				paths = append(paths, r)
+			}
+		}
+	}
+	e.iisRootKeys = fromIIS
+	overLimit := 0
+	for _, r := range paths {
 		r.Path = strings.TrimRight(strings.TrimSpace(r.Path), pathSeparator)
 		st := fimRoot{Path: truncateUTF8(r.Path, execMaxPathBytes), Recursive: r.Recursive}
+		if fromIIS[fimKey(r.Path)] {
+			st.Source = "iis"
+		}
 		switch {
+		case len(roots) >= fimMaxRoots && st.Source == "iis":
+			overLimit++ // counted in the IIS status, not listed
+			continue
 		case len(roots) >= fimMaxRoots:
 			st.State, st.Error = "refused", "limit: more than 20 folders"
 		case !e.allowed(r.Path):
@@ -342,6 +380,12 @@ func (c *fimRun) prepareRoots() {
 		}
 	}
 	c.roots = roots
+	if e.iisStatus != nil {
+		skipped := e.iis.skipped
+		skipped.Limit += overLimit
+		e.iisStatus["skipped"] = skipped
+		e.iisStatus["skipped_total"] = skipped.total()
+	}
 	key := fmt.Sprint(roots, c.cfg.Exclude, c.cfg.MaxFiles)
 	if key != e.cfgKey {
 		// A start or a policy change: watch the new set and rescan every
@@ -1037,6 +1081,9 @@ func (c *fimRun) finish() *FimCycle {
 	for _, r := range c.roots {
 		st := fimRoot{Path: truncateUTF8(r.Path, execMaxPathBytes), Recursive: r.Recursive, State: fimStateOK,
 			Files: c.count(r.Path)}
+		if e.iisRootKeys[fimKey(r.Path)] {
+			st.Source = "iis"
+		}
 		if c.silent[fimKey(r.Path)] {
 			st.State = fimStateBaseline
 		}
@@ -1071,6 +1118,9 @@ func (c *fimRun) finish() *FimCycle {
 		"roots": roots, "events": len(c.events), "pending": c.pending + len(e.dirty),
 		"not_hashed": notHashed, "overflows": e.overflow, "max_files": c.cfg.MaxFiles,
 		"hash_bytes_per_minute": c.cfg.HashBytesPerMinute, "cut": c.cut,
+	}
+	if e.iisStatus != nil {
+		status["iis"] = e.iisStatus
 	}
 	return &FimCycle{Events: c.events, Change: change, Status: status, transient: c.transient, commit: func() {
 		e.mu.Lock()

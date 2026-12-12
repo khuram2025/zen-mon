@@ -101,6 +101,9 @@ type FileIntegrityConfig struct {
 	MaxFiles           int                 `yaml:"max_files,omitempty" json:"max_files,omitempty"`
 	HashBytesPerMinute int64               `yaml:"hash_bytes_per_minute,omitempty" json:"hash_bytes_per_minute,omitempty"`
 	MaxFileBytes       int64               `yaml:"max_file_bytes,omitempty" json:"max_file_bytes,omitempty"`
+	// IISSites also watches the folders of the sites in IIS's own
+	// configuration and the configuration folder (the IIS preset).
+	IISSites bool `yaml:"iis_sites,omitempty" json:"iis_sites,omitempty"`
 }
 
 // FileIntegrityPath is one watched folder.

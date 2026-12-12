@@ -36,7 +36,7 @@ def change(**kw):
 def test_off_by_default_with_bounded_defaults():
     p = fi.validated_policy(None)
     assert p == {"enabled": False, "paths": [], "exclude": [], "max_files": 20000,
-                 "hash_bytes_per_minute": 256 << 20, "max_file_bytes": 64 << 20}
+                 "hash_bytes_per_minute": 256 << 20, "max_file_bytes": 64 << 20, "iis_sites": False}
     assert fi.policy_of({}) == p
     assert fi.policy_of({"file_integrity": {"enabled": "yes"}}) == p, "an unusable stored block counts as off"
 
@@ -69,6 +69,7 @@ def test_folders_are_normalised_and_deduplicated():
     ({"hash_bytes_per_minute": 3 << 30}, "hash_bytes_per_minute"),
     ({"max_file_bytes": True}, "max_file_bytes"),
     ({"content": True}, "unknown setting"),
+    ({"iis_sites": "yes"}, "iis_sites must be true or false"),
 ])
 def test_policy_validation_refuses(raw, words):
     with pytest.raises(ValueError, match=None) as exc:
@@ -189,11 +190,29 @@ def status_block(*roots, **kw):
     return base
 
 
-def root(path=r"C:\inetpub\wwwroot", state="ok", files=120, error=None):
+def root(path=r"C:\inetpub\wwwroot", state="ok", files=120, error=None, source=None):
     r = {"path": path, "recursive": True, "state": state, "files": files}
     if error:
         r["error"] = error
+    if source:
+        r["source"] = source
     return r
+
+
+def test_iis_sites_alone_turns_the_policy_on():
+    p = fi.validated_policy({"enabled": True, "iis_sites": True})
+    assert p["enabled"] and p["iis_sites"] and p["paths"] == []
+    assert fi.config_for_agent({"file_integrity": p}, [fi.CAPABILITY], "windows")["iis_sites"] is True
+
+
+def test_iis_status_is_bounded_and_never_carries_paths():
+    got = fi.validate_status(status_block(root(source="iis"), root(path=r"D:\x", source="evil"),
+                                          iis={"state": "ok", "sites": 3, "error": "e" * 999, "paths": ["C:\\x"],
+                                               "skipped": {"variable": 2, "limit": -1, "other": 5}}))
+    assert [r["source"] for r in got["roots"]] == ["iis", None]
+    assert got["iis"] == {"state": "ok", "sites": 3, "skipped": {"variable": 2, "not_local": 0, "limit": 0},
+                          "error": "e" * 256}
+    assert "iis" not in fi.validate_status(status_block(root(), iis={"state": "weird"}))
 
 
 def test_validate_status_bounds():
@@ -204,6 +223,7 @@ def test_validate_status_bounds():
 
 NOW = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
 ON = {"file_integrity": {"enabled": True, "paths": [r"C:\inetpub\wwwroot"]}}
+IIS = {"file_integrity": {"enabled": True, "paths": [r"C:\inetpub\wwwroot"], "iis_sites": True}}
 
 
 def _row(status=None, at=NOW - timedelta(minutes=2), limits=ON, caps=(fi.CAPABILITY,)):
@@ -224,6 +244,14 @@ def _row(status=None, at=NOW - timedelta(minutes=2), limits=ON, caps=(fi.CAPABIL
     (_row(status_block(root(), not_hashed=4)), "warning", "4 files not hashed yet"),
     (_row(status_block(root(state="baselining"))), "ok", "first baseline"),
     (_row(status_block(root(path=r"c:\INETPUB\wwwroot"))), "ok", "1 folder, 120 items"),
+    (_row(status_block(root()), limits=IIS), "unknown", "IIS sites not reported yet"),
+    (_row(status_block(root(), iis={"state": "error", "error": "the IIS configuration is not well-formed XML"}),
+          limits=IIS), "error", "not well-formed XML"),
+    (_row(status_block(root(), iis={"state": "not_installed", "sites": 0}), limits=IIS), "warning",
+     "IIS is not installed"),
+    (_row(status_block(root(), iis={"state": "ok", "sites": 30, "skipped": {"limit": 12, "variable": 1}}),
+          limits=IIS), "warning", "12 not watched (more than 20 folders or 100 sites); IIS sites: 1 folders"),
+    (_row(status_block(root(), iis={"state": "ok", "sites": 2}), limits=IIS), "ok", "1 folder"),
 ])
 def test_coverage_cell(row, state, words):
     from app.services import collection_coverage as cc

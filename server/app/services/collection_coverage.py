@@ -435,12 +435,26 @@ def file_integrity_cell(row: dict, now: Optional[datetime] = None) -> dict:
     missing = [p["path"] for p in policy["paths"] if p["path"].lower() not in reported]
     failed = [f"{r.get('path')}: {r.get('error') or r.get('state')}" for r in roots
               if r.get("state") in ("refused", "error")]
+    iis = block.get("iis") if isinstance(block.get("iis"), dict) else None
+    if policy.get("iis_sites") and iis and iis.get("state") == "error":
+        failed.append(f"IIS sites: {iis.get('error') or 'the IIS configuration could not be read'}")
     if failed:
         return cell("error", at, "; ".join(failed))
     if missing:
         # The agent has not applied the policy's folder list yet.
         return cell("unknown", at, "not reported yet: " + ", ".join(missing))
+    if policy.get("iis_sites") and not iis:
+        return cell("unknown", at, "IIS sites not reported yet")
     notes = [f"{r.get('path')}: {r.get('error') or 'file limit reached'}" for r in roots if r.get("state") == "limit"]
+    if policy.get("iis_sites") and iis:
+        skipped = iis.get("skipped") or {}
+        if iis.get("state") == "not_installed":
+            notes.append("IIS sites: IIS is not installed on this server")
+        if skipped.get("limit"):
+            notes.append(f"IIS sites: {skipped['limit']} not watched (more than 20 folders or 100 sites)")
+        if skipped.get("variable") or skipped.get("not_local"):
+            notes.append(f"IIS sites: {int(skipped.get('variable') or 0) + int(skipped.get('not_local') or 0)} "
+                         "folders not watched (not a local drive-letter path or not a system path variable)")
     if block.get("not_hashed"):
         notes.append(f"{block['not_hashed']} files not hashed yet (hashing budget)")
     if block.get("pending", 0) > 1000:
