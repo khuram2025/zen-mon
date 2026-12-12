@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_ch_client
 from app.schemas.agent import AgentResultsBatch, MetricPoint, MetricSeries
 from app.services import inventory_normalize, versioning
-from app.services import process_executions, server_event_service
+from app.services import file_integrity, process_executions, server_event_service
 from app.services.filesystem_monitoring import ch_capacity_filter
 
 logger = logging.getLogger("zenplus.host_metric_service")
@@ -1323,6 +1323,7 @@ KIND_INSERTERS = {
     "event_log": _insert_event_log,
     "event_detail": server_event_service.insert_details,
     "process_exec": process_executions.insert,
+    "file_event": file_integrity.insert,
     "agent_health": _insert_agent_health,
 }
 
@@ -1331,7 +1332,7 @@ KIND_INSERTERS = {
 # otherwise empty Server module look healthy or advance ``last_metric_at``.
 # ``process_exec`` arrives from its own queue on the agent: a batch of
 # executions alone must not hide that metric collection stopped.
-HOST_TELEMETRY_KINDS = frozenset(KIND_INSERTERS) - {"agent_health", "process_exec"}
+HOST_TELEMETRY_KINDS = frozenset(KIND_INSERTERS) - {"agent_health", "process_exec", "file_event"}
 HEALTH_TELEMETRY_KINDS = frozenset({"cpu", "memory", "filesystem"})
 
 
@@ -1561,6 +1562,8 @@ async def ingest_host_metric_batch(
     # it even while no process starts).
     if isinstance(batch.inventory, dict) and process_executions.POLICY_KEY in batch.inventory:
         await process_executions.record_status(db, agent_id, batch.inventory)
+    if isinstance(batch.inventory, dict) and file_integrity.POLICY_KEY in batch.inventory:
+        await file_integrity.record_status(db, agent_id, batch.inventory)
 
     # Which collectors delivered, and the errors the agent reports for them
     # (app.services.agent_collection). Before health, which reads it.

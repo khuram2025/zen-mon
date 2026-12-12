@@ -1,0 +1,63 @@
+# File integrity monitoring
+
+NemesIIS response plan, Phase 4. Windows agent 1.19.0 (capability `file_integrity_v1`), migrations 231 (ClickHouse) and 232.
+
+The agent watches folders an agent policy names and reports what changed in them, with the SHA-256 before and after. Typical folders are IIS site folders, `web.config` locations and application binaries. It never sends file content.
+
+## Turning it on
+
+File integrity is **off by default**. A policy manager turns it on per agent policy under Servers › Agent policies › *File integrity*. The setting is stored as `cardinality_limits.file_integrity` and validated whole by `file_integrity.validated_policy`.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `enabled` | false | needs at least one folder |
+| `paths` | none | up to 20 `{path, recursive}`; `recursive` defaults to true |
+| `exclude` | none | up to 50 names or relative paths with `*` and `?` (`*.log`, `App_Data\cache`), ignoring case |
+| `max_files` | 20,000 | items per folder, 100–100,000 |
+| `hash_bytes_per_minute` | 256 MiB | 1 MiB–2 GiB |
+| `max_file_bytes` | 64 MiB | 64 KiB–1 GiB; a larger file is compared by size, time and file ID only |
+
+A folder must be an exact local drive-letter folder, such as `C:\inetpub\wwwroot`. The appliance, the policy editor and the agent all refuse a whole drive, UNC, device (`\\?\`) and relative paths, wildcards, and `.`/`..` parts. On the server, the agent also keeps every folder inside its local `file_check.allow`/`deny` lists (`docs/file-check.md`). A controller config can never change those lists, so an appliance cannot make an agent watch a folder its administrator did not allow. Such a folder is reported as refused.
+
+Permissions are the existing ones:
+- A policy change needs `servers.manage`.
+- Every change of the block is audit-logged as `agent_policy.file_integrity` (required). The change is refused when the audit entry cannot be stored.
+- `/agents/config` sends `file_integrity` only to Windows agents announcing `file_integrity_v1`, and only while it is on. The capability is part of the config ETag. The block never travels as a limit, because older agents decode limits as integers.
+
+## What the agent does
+
+- **Watching.** Each folder has its own ReadDirectoryChangesW request (overlapped, 64 KiB buffer). The folder is opened through the guarded handle first, and the watch handle must be the same folder (volume and file ID). `Watch` returns only once every first request is armed. From then on Windows records every change to the folder, also between two requests, so nothing after a start or a policy change is missed. A buffer overflow asks for a rescan of the folder. A watch that fails (the folder was removed, the volume went away) closes its handle and is armed again once the folder can be opened, with a rescan. A folder that cannot be watched is rescanned every 5 minutes.
+- **Comparing.** Every 15 seconds the agent compares each changed path with its baseline. A start, a policy change or an overflow compares the whole folder. Files are hashed (SHA-256) through the guarded handle. The file's identity is checked before and after reading, so a file swapped while it is read is not hashed. A per-minute byte budget bounds hashing. A file it cannot hash yet stays waiting and is hashed later, never skipped (Collection Coverage counts these as "not hashed yet").
+- **Baseline.** The first scan of a folder (or the first one after its settings changed) is recorded silently. Only changes after it are reported. The baseline lives in the agent's file integrity queue (`fim-spool.db`). It is written in the same transaction as the batch that reports its change, so each change is reported once across restarts. A full queue refuses both, and the change is found again later. Turning file integrity off clears the baseline, so turning it on again records a new one instead of reporting what changed meanwhile.
+- **Changes reported** (`file_event` samples, at most 1,000 per batch):
+  - `created`
+  - `modified`: old and new SHA-256 and size.
+  - `renamed`: old path. A rename is paired by file ID, size and modification time; a folder rename is one record, not one per file inside it.
+  - `deleted`: the last known SHA-256.
+  - `permissions_changed`: owner SID before and after; the access list changed.
+  - Files with program extensions (`exe`, `dll`, `sys`, …) carry the embedded Authenticode state and the signer's publisher name. Catalog signatures are not looked up.
+- **Status.** The `file_integrity` block (every folder's state: `ok`, `baselining`, `limit`, `refused`, `error`; items watched; changes waiting; files not hashed yet; overflows) goes with each batch and at least every 5 minutes while on. It is stored in `agents.file_integrity_status`.
+
+### Limitations
+
+A cycle compares each changed path's final state with the baseline, every 15 seconds:
+- A file created and deleted within one cycle leaves no record.
+- Several modifications within one cycle are one `modified` record: the baseline's hash, then the last.
+- A file renamed and modified within one cycle is a deletion plus a creation, because a rename needs the same file ID, size and modification time.
+
+Programs started from such a file are still in the execution record (`docs/process-execution-record.md`) when it is on. Changes on network shares are not watched.
+
+## Appliance
+
+- Results ingest stores `file_event` samples in `host_file_events` (`file_integrity.normalize`). Each sample must have a 64-hex event ID, a known action, a drive-letter path and SHA-256 values in hex. Unknown kinds, owners that are not SIDs and unknown signature states are not stored. File events do not count as host telemetry (they have their own queue on the agent).
+- Servers › a server › Compliance › *File changes* (`GET /servers/{id}/file-events`, `servers.view`, the caller's scope, 404 outside it) lists the changes of the last day, week or 14 days. It filters by action, part of a path (old paths included) or a SHA-256 (old hashes included), and shows the agent's folder status.
+- Servers › Collection Coverage has a *File integrity* module:
+  - **Off** or **Unsupported**: file integrity is not on in the policy, or the agent is older than 1.19.0.
+  - **Unknown**: before the first status, or while a folder of the policy is not reported yet.
+  - **Late**: no status for 15 minutes.
+  - **Error**: a folder was refused or failed.
+  - **Attention**: a folder is at its file limit, files are not hashed yet, or more than 1,000 changes are waiting.
+  - **OK**: otherwise, also while a folder records its first baseline.
+- Retention: category *File changes* (`file_events`), 14 days by default, 1–90, changed on Settings › System status. The table's own TTL is the 14-day default, and the storage watchdog purges the category under disk pressure after flows and process executions.
+
+Not in this phase: alert rules on file changes, the IIS preset (site folders read from `applicationHost.config`), and file changes in fleet search and on the server timeline.

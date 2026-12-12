@@ -32,6 +32,7 @@ import { EventsTab } from './tabs/EventsTab'
 import { AlertsTab } from './tabs/AlertsTab'
 import { ComplianceTab } from './tabs/ComplianceTab'
 import { PatchesPanel } from './tabs/PatchesPanel'
+import { FileChangesPanel } from './tabs/FileChangesPanel'
 import { AgentTab } from './tabs/AgentTab'
 
 function TabNav({ tab, go, badges }: {
@@ -202,7 +203,7 @@ export function ServerDetailPage() {
         {tab === 'system' && <SystemTab server={server} sub={sub} setSub={setSub} />}
         {tab === 'events' && <EventsTab server={server} />}
         {tab === 'alerts' && <AlertsTab server={server} />}
-        {tab === 'compliance' && <div className="space-y-4"><ComplianceTab server={server} /><PatchesPanel server={server} /></div>}
+        {tab === 'compliance' && <div className="space-y-4"><ComplianceTab server={server} /><PatchesPanel server={server} /><FileChangesPanel server={server} /></div>}
         {tab === 'agent' && (
           <AgentTab
             server={server}

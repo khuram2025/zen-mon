@@ -93,11 +93,18 @@ CATEGORIES: dict[str, dict[str, Any]] = {
         "description": "Process starts and exits recorded by Windows agents (execution record)",
         "default_days": 14, "min_days": 1, "max_days": 90,
     },
+    # NemesIIS plan Phase 4: file integrity, off by default per agent policy,
+    # the same bounded pilot retention.
+    "file_events": {
+        "label": "File changes",
+        "description": "Changes in folders watched by Windows agents (file integrity)",
+        "default_days": 14, "min_days": 1, "max_days": 90,
+    },
 }
 
 # Emergency deletion order for application data: high-volume raw data first,
 # long-range history last.
-CATEGORY_PURGE_PRIORITY = ("flows", "process_executions", "raw_metrics", "apm", "rollups_5m", "events",
+CATEGORY_PURGE_PRIORITY = ("flows", "process_executions", "file_events", "raw_metrics", "apm", "rollups_5m", "events",
                            "rollups_1h", "flow_history")
 
 
@@ -111,6 +118,8 @@ def classify_table(name: str) -> Optional[str]:
         return TABLE_CATEGORIES[name]
     if name == "host_process_executions":
         return "process_executions"
+    if name == "host_file_events":
+        return "file_events"
     if name.endswith("_5m"):
         return "rollups_5m"
     if name.endswith("_1h"):

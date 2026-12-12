@@ -60,7 +60,8 @@ from app.schemas.agent import (
     NetworkCaptureUpload,
 )
 from app.services import license_capacity, package_digest
-from app.services import collection_coverage, event_log_policy, patch_inventory, process_executions, storage_backpressure
+from app.services import (collection_coverage, event_log_policy, file_integrity, patch_inventory,
+                          process_executions, storage_backpressure)
 from app.services.agent_package_names import (
     FLAVOR_FULL,
     FLAVOR_PATTERN,
@@ -369,6 +370,9 @@ async def _config_etag_for_agent(agent_row: dict, db: AsyncSession) -> tuple[str
     if patch_inventory.CAPABILITY in _capability_list(agent_row.get("capabilities")):
         # ...and the update / scheduled task inventory switches.
         parts.append(patch_inventory.CAPABILITY)
+    if file_integrity.CAPABILITY in _capability_list(agent_row.get("capabilities")):
+        # ...and the file integrity policy.
+        parts.append(file_integrity.CAPABILITY)
     etag = _sha256("|".join(parts))
     return etag, dict(policy)
 
@@ -1154,6 +1158,8 @@ async def get_config(
         process_execution=process_executions.config_for_agent(
             limits, _capability_list(agent.get("capabilities")), agent.get("platform")),
         patch_inventory=patch_inventory.config_for_agent(
+            limits, _capability_list(agent.get("capabilities")), agent.get("platform")),
+        file_integrity=file_integrity.config_for_agent(
             limits, _capability_list(agent.get("capabilities")), agent.get("platform")),
         update_ring=agent.get("update_ring") or "stable",
         signed_at=datetime.now(timezone.utc),

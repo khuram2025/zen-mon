@@ -459,6 +459,9 @@ class AgentConfigResponse(BaseModel):
     # Sent only to Windows agents announcing patch_inventory_v1 while the
     # policy turns updates and/or scheduled tasks on (patch_inventory).
     patch_inventory: Optional[Dict[str, Any]] = None
+    # Sent only to Windows agents announcing file_integrity_v1 while the
+    # policy turns file integrity on (file_integrity.config_for_agent).
+    file_integrity: Optional[Dict[str, Any]] = None
     signature: Optional[str] = None
     signed_at: datetime
 
@@ -466,7 +469,7 @@ class AgentConfigResponse(BaseModel):
 class MetricSample(BaseModel):
     """Generic batched metric envelope."""
     kind: Literal["cpu", "memory", "filesystem", "disk_io", "network",
-                  "process", "service_state", "event_log", "event_detail", "process_exec", "agent_health",
+                  "process", "service_state", "event_log", "event_detail", "process_exec", "file_event", "agent_health",
                   "inventory"]
     timestamp: datetime
     data: Dict[str, Any] = Field(default_factory=dict)
@@ -479,6 +482,9 @@ class MetricSample(BaseModel):
         elif self.kind == "process_exec":
             from app.services.process_executions import normalize as normalize_exec
             normalize_exec(self.data)
+        elif self.kind == "file_event":
+            from app.services.file_integrity import normalize as normalize_file_event
+            normalize_file_event(self.data)
         return self
 
 
