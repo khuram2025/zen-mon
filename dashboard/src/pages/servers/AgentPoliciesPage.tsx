@@ -29,6 +29,7 @@ import {
   type EventFilterMode, type EventLogFilter,
 } from '@/lib/eventLogFilters'
 import type { AgentPolicy, UpdateRing } from '@/types/servers'
+import { useCan } from '@/stores/auth'
 
 type Platform = AgentPolicy['platform']
 
@@ -261,6 +262,31 @@ type PolicyFormState = {
   event_max_bytes: number
   event_message_bytes: number
   event_interval_s: number
+  /** The process execution record (Windows agent 1.17.0+): off by default. */
+  process_execution: ProcessExecutionPolicy
+}
+
+/** cardinality_limits.process_execution (docs/process-execution-record.md). */
+type ProcessExecutionPolicy = {
+  enabled: boolean
+  sources: ('security_4688' | 'sysmon_1')[]
+  exits: boolean
+  /** shape = executable and known option names; masked = administrators only. */
+  command_line: 'shape' | 'masked'
+  hash: boolean
+  max_events: number
+  max_bytes: number
+}
+
+const DEFAULT_PROCESS_EXECUTION: ProcessExecutionPolicy = {
+  enabled: false, sources: ['security_4688', 'sysmon_1'], exits: false, command_line: 'shape', hash: true,
+  max_events: 500, max_bytes: 524288,
+}
+
+function processExecutionOf(limits: Record<string, unknown> | null | undefined): ProcessExecutionPolicy {
+  const raw = limits?.process_execution
+  return raw && typeof raw === 'object' ? { ...DEFAULT_PROCESS_EXECUTION, ...(raw as Partial<ProcessExecutionPolicy>) }
+    : { ...DEFAULT_PROCESS_EXECUTION }
 }
 
 const EMPTY_FORM: PolicyFormState = {
@@ -279,7 +305,7 @@ const EMPTY_FORM: PolicyFormState = {
   event_log_text: '',
   other_flags: {},
   event_profile: 0, event_filter_mode: 'add', event_max_events: 200, event_max_bytes: 262144,
-  event_message_bytes: 2048, event_interval_s: 60,
+  event_message_bytes: 2048, event_interval_s: 60, process_execution: { ...DEFAULT_PROCESS_EXECUTION },
 }
 
 const splitLines = (v: string) => v.split('\n').map((x) => x.trim()).filter(Boolean)
@@ -400,6 +426,7 @@ function PolicyFormDialog({
   const qc = useQueryClient()
   const editing = Boolean(policy)
   const [s, setS] = useState<PolicyFormState>(EMPTY_FORM)
+  const isAdmin = useCan()('system.admin')
 
   useEffect(() => {
     if (!open) return
@@ -429,6 +456,7 @@ function PolicyFormDialog({
         event_max_bytes: Number(policy.cardinality_limits?.event_max_bytes ?? 262144),
         event_message_bytes: Number(policy.cardinality_limits?.event_message_bytes ?? 2048),
         event_interval_s: Number(policy.cardinality_limits?.event_interval_s ?? 60),
+        process_execution: processExecutionOf(policy.cardinality_limits),
       })
     } else {
       setS(EMPTY_FORM)
@@ -449,7 +477,8 @@ function PolicyFormDialog({
         feature_flags: { ...s.other_flags, event_log: s.event_log_enabled },
         cardinality_limits: { ...(policy?.cardinality_limits || {}), event_profile: s.event_profile,
           event_filter_mode: s.event_filter_mode, event_max_events: s.event_max_events, event_max_bytes: s.event_max_bytes,
-          event_message_bytes: s.event_message_bytes, event_interval_s: s.event_interval_s },
+          event_message_bytes: s.event_message_bytes, event_interval_s: s.event_interval_s,
+          process_execution: s.process_execution },
         name: s.name.trim(),
         description: s.description.trim() || null,
         platform: s.platform,
@@ -626,6 +655,10 @@ function PolicyFormDialog({
               {s.event_log_enabled && !eventLogError && <EventLogPreview preview={preview} />}
             </div>
           )}
+          {s.platform !== 'linux' && (
+            <ProcessExecutionFields value={s.process_execution} admin={isAdmin}
+              onChange={(process_execution) => setS({ ...s, process_execution })} />
+          )}
           <FormField label="Disk ignore" hint="Comma-separated mount points to skip">
             <Input
               value={s.disk_ignore}
@@ -669,5 +702,63 @@ function PolicyFormDialog({
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The execution record's settings. Masked command lines (more detail,
+ *  secrets and values still removed on the agent) are an administrator's
+ *  opt-in; the appliance refuses the change from anyone else. */
+function ProcessExecutionFields({ value: v, admin, onChange }: {
+  value: ProcessExecutionPolicy
+  admin: boolean
+  onChange: (v: ProcessExecutionPolicy) => void
+}) {
+  // A masked record is an administrator's setting: others see it read-only
+  // (the appliance refuses their change while it stays masked).
+  const locked = !admin && v.command_line === 'masked'
+  const toggleSource = (src: 'security_4688' | 'sysmon_1', on: boolean) => {
+    const next = on ? [...new Set([...v.sources, src])] : v.sources.filter((x) => x !== src)
+    if (next.length) onChange({ ...v, sources: next })
+  }
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-medium">Process execution record</div>
+          {locked && <p className="text-xs text-warning">Detailed command lines are on: only an administrator can change these settings.</p>}
+          <p className="text-xs text-muted">Every process start from Security 4688 or Sysmon 1, kept 14 days by default (System status › retention). Windows agent 1.17.0 or later.</p>
+        </div>
+        <Switch disabled={locked} checked={v.enabled} onCheckedChange={(enabled) => onChange({ ...v, enabled })} aria-label="Process execution record" />
+      </div>
+      {v.enabled && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FormField label="Sources">
+            <div className="space-y-1 text-sm">
+              <label className="flex items-center gap-2"><Switch disabled={locked} checked={v.sources.includes('security_4688')} onCheckedChange={(on) => toggleSource('security_4688', on)} aria-label="Security 4688" /> Security 4688</label>
+              <label className="flex items-center gap-2"><Switch disabled={locked} checked={v.sources.includes('sysmon_1')} onCheckedChange={(on) => toggleSource('sysmon_1', on)} aria-label="Sysmon 1" /> Sysmon 1 (when installed)</label>
+            </div>
+          </FormField>
+          <FormField label="Also record">
+            <div className="space-y-1 text-sm">
+              <label className="flex items-center gap-2"><Switch disabled={locked} checked={v.exits} onCheckedChange={(exits) => onChange({ ...v, exits })} aria-label="Process exits" /> Process exits</label>
+              <label className="flex items-center gap-2"><Switch disabled={locked} checked={v.hash} onCheckedChange={(hash) => onChange({ ...v, hash })} aria-label="File hash and signature" /> File hash and signature (local files only)</label>
+            </div>
+          </FormField>
+          <FormField label="Command line" hint={admin ? 'Detailed keeps known switches and keywords; every path, URL, value and secret is still removed on the agent.' : 'Only administrators can choose the detailed (masked) command line.'}>
+            <Select disabled={locked} value={v.command_line} onValueChange={(command_line) => onChange({ ...v, command_line: command_line as 'shape' | 'masked' })}>
+              <SelectTrigger aria-label="Command line"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="shape">Shape only (executable and option names)</SelectItem>
+                <SelectItem value="masked" disabled={!admin && v.command_line !== 'masked'}>Detailed, masked (administrators)</SelectItem>
+              </SelectContent>
+            </Select>
+          </FormField>
+          <FormField label="Starts per collection">
+            <Input disabled={locked} type="number" required min={50} max={2000} value={v.max_events}
+              onChange={(e) => onChange({ ...v, max_events: Number(e.target.value) })} />
+          </FormField>
+        </div>
+      )}
+    </div>
   )
 }
