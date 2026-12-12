@@ -39,6 +39,6 @@ func execPublisher(*os.File) string { return "" }
 type noFimWatcher struct{}
 
 func (noFimWatcher) Watch([]config.FileIntegrityPath) {}
-func (noFimWatcher) Drain() ([]string, []string)      { return nil, nil }
+func (noFimWatcher) Drain() ([]fimNotice, []string)   { return nil, nil }
 func (noFimWatcher) Close()                           {}
 func platformFimWatcher() fimWatcher                  { return noFimWatcher{} }

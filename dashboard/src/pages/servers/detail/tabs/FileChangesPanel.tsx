@@ -145,7 +145,8 @@ export function FileChangesPanel({ server }: { server: ServerItem }) {
                       <tr key={c.event_uid} className="border-t border-border align-top">
                         <td className="whitespace-nowrap px-2 py-1.5 tabular-nums">{regionalDate(new Date(c.event_time), 'datetime')}</td>
                         <td className="px-2 py-1.5"><Pill tone={a?.tone ?? 'muted'}>{a?.label ?? c.action}</Pill>
-                          {c.kind === 'directory' && <div className="mt-0.5 text-muted">folder</div>}</td>
+                          {c.kind === 'directory' && <div className="mt-0.5 text-muted">folder</div>}
+                          {c.transient && <div className="mt-0.5 text-muted" title="Created and deleted before the agent compared it">briefly present</div>}</td>
                         <td className="max-w-[32rem] break-all px-2 py-1.5 font-mono">
                           {c.path}
                           {c.action === 'renamed' && c.old_path && <div className="text-muted">from {c.old_path}</div>}

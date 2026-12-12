@@ -18,7 +18,10 @@ func drainUntil(w *dirWatcher, want func(paths, rescan []string) bool) bool {
 	var paths, rescan []string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
 		p, r := w.Drain()
-		paths, rescan = append(paths, p...), append(rescan, r...)
+		for _, n := range p {
+			paths = append(paths, n.path)
+		}
+		rescan = append(rescan, r...)
 		if want(paths, rescan) {
 			return true
 		}
@@ -103,5 +106,42 @@ func TestDirWatcherCloseStopsEveryWatch(t *testing.T) {
 		if err := os.RemoveAll(d.Path); err != nil {
 			t.Fatalf("handle kept after Close: %v", err)
 		}
+	}
+}
+
+// End to end with the real watcher (Codex's TestLabBriefFile): a file created
+// and deleted between two cycles is a transient create and delete.
+func TestFimBriefFileWithTheWindowsWatcher(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.FileIntegrityConfig{Enabled: true, Paths: []config.FileIntegrityPath{{Path: dir, Recursive: true}},
+		Exclude: []string{"*.ignore"}}
+	e := NewFimEngine(nil, nil, nil)
+	defer e.Close()
+	cycle := func() []string {
+		c := e.Cycle(cfg, config.FileCheckConfig{}, time.Now().UTC())
+		c.Commit()
+		var out []string
+		for _, ev := range c.Events {
+			out = append(out, ev.Data["action"].(string)+" "+filepath.Base(ev.Data["path"].(string)))
+		}
+		return out
+	}
+	cycle() // baseline
+	for _, name := range []string{"brief.aspx", "skip.ignore"} {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for deadline := time.Now().Add(5 * time.Second); len(got) == 0 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		got = cycle()
+	}
+	slices.Sort(got)
+	if strings.Join(got, ",") != "created brief.aspx,deleted brief.aspx" {
+		t.Fatalf("transient file: %q", got)
 	}
 }

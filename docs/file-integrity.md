@@ -36,12 +36,13 @@ Permissions are the existing ones:
   - `deleted`: the last known SHA-256.
   - `permissions_changed`: owner SID before and after; the access list changed.
   - Files with program extensions (`exe`, `dll`, `sys`, …) carry the embedded Authenticode state and the signer's publisher name. Catalog signatures are not looked up.
+  - **Transient**: a path the folder's notifications said was added (and not renamed away), which is gone when it is compared, existed only briefly. It is reported as a `created` + `deleted` pair marked `transient`. The pair has kind `unknown`, because the notification does not say file or folder, and no hash (`hash_state` `not_found`: gone before it was hashed). Exclusions, the folder's silent first baseline and the batch limit apply as for any change. A pair that does not fit in the batch, or whose batch the queue refuses, is reported in the next cycle.
 - **Status.** The `file_integrity` block (every folder's state: `ok`, `baselining`, `limit`, `refused`, `error`; items watched; changes waiting; files not hashed yet; overflows) goes with each batch and at least every 5 minutes while on. It is stored in `agents.file_integrity_status`.
 
 ### Limitations
 
 A cycle compares each changed path's final state with the baseline, every 15 seconds:
-- A file created and deleted within one cycle leaves no record.
+- A file created and deleted within one cycle is a transient pair without a hash: its content is not known. A notification lost in a buffer overflow, or a path renamed away before it is compared, leaves no transient record; a transient path seen while the agent restarts or while its folder records its first baseline is not reported.
 - Several modifications within one cycle are one `modified` record: the baseline's hash, then the last.
 - A file renamed and modified within one cycle is a deletion plus a creation, because a rename needs the same file ID, size and modification time.
 

@@ -15,14 +15,19 @@ import (
 // fakeWatcher hands the engine the paths a test says changed.
 type fakeWatcher struct {
 	paths, rescan []string
+	notices       []fimNotice // with actions; paths are plain change notices
 	watched       []config.FileIntegrityPath
 }
 
 func (w *fakeWatcher) Watch(r []config.FileIntegrityPath) { w.watched = r }
-func (w *fakeWatcher) Drain() ([]string, []string) {
-	p, r := w.paths, w.rescan
-	w.paths, w.rescan = nil, nil
-	return p, r
+func (w *fakeWatcher) Drain() ([]fimNotice, []string) {
+	n := w.notices
+	for _, p := range w.paths {
+		n = append(n, fimNotice{path: p})
+	}
+	r := w.rescan
+	w.paths, w.notices, w.rescan = nil, nil, nil
+	return n, r
 }
 func (w *fakeWatcher) Close() {}
 
@@ -280,4 +285,68 @@ func TestFimOverflowRescanAndRemovedFolder(t *testing.T) {
 			t.Fatalf("baseline of a removed folder kept: %s", k)
 		}
 	}
+}
+
+// Codex's TestLabBriefFile: a file created and deleted between two cycles
+// leaves nothing to compare, but the folder said it was added. It is
+// reported as a transient create (hash unavailable) and delete.
+func TestFimBriefFileIsReportedAsTransientCreateAndDelete(t *testing.T) {
+	h := newFimHarness(t)
+	h.write("keep.txt", "x")
+	h.cfg.Exclude = []string{"*.log"}
+	h.cycle()
+	h.cycle()
+	sep := string(filepath.Separator)
+	added := func(rel string) fimNotice { return fimNotice{path: filepath.Join(h.dir, rel), action: fimNoticeAdded} }
+
+	h.w.notices = append(h.w.notices, added("brief.aspx"), fimNotice{path: filepath.Join(h.dir, "brief.aspx")})
+	equal(t, h.cycle(), "created "+sep+"brief.aspx", "deleted "+sep+"brief.aspx")
+	for _, ev := range h.lastEvents.Events {
+		if ev.Data["transient"] != true || ev.Data["kind"] != "unknown" || ev.Data["sha256"] != nil {
+			t.Fatalf("transient record: %+v", ev.Data)
+		}
+	}
+	if h.lastEvents.Events[0].Data["action"] == "created" && h.lastEvents.Events[0].Data["hash_state"] != fimHashNotFound {
+		t.Fatalf("the create says why there is no hash: %+v", h.lastEvents.Events[0].Data)
+	}
+	equal(t, h.cycle()) // reported once
+
+	// Renamed away (a temporary file saved under its final name): the content
+	// lives on, so only the final name is reported. An excluded name is never reported.
+	h.w.notices = append(h.w.notices, added("~tmp1.aspx"), fimNotice{path: filepath.Join(h.dir, "~tmp1.aspx"),
+		action: fimNoticeRenamedAway}, added("x.log"))
+	h.write("final.aspx", "<%@ Page %>")
+	equal(t, h.cycle(), "created "+sep+"final.aspx")
+
+	// A path that exists but is over the file limit is not "gone".
+	h.cfg.MaxFiles = 2
+	h.cycle() // other settings: the folder's baseline is recorded again, silently
+	h.w.notices = append(h.w.notices, added("over.txt"))
+	h.write("over.txt", "y")
+	if got := h.cycle(); len(got) != 0 {
+		t.Fatalf("a file kept out by the limit is neither recorded nor transient: %q", got)
+	}
+	if roots := h.lastStatus["roots"].([]fimRoot); roots[0].State != "limit" {
+		t.Fatalf("the folder is at its limit: %+v", roots)
+	}
+	h.cfg.MaxFiles = 0
+	h.cycle()
+
+	// Bounded per batch: what does not fit waits for the next cycle; a refused
+	// batch gives its transient paths back.
+	h.e.MaxEvents = 2
+	h.w.notices = append(h.w.notices, added("t1.txt"), added("t2.txt"))
+	equal(t, h.cycle(), "created "+sep+"t1.txt", "deleted "+sep+"t1.txt")
+	h.refuse = true
+	h.cycle()
+	h.refuse = false
+	equal(t, h.cycle(), "created "+sep+"t2.txt", "deleted "+sep+"t2.txt")
+	equal(t, h.cycle())
+}
+
+func TestFimFirstBaselineReportsNoTransientFiles(t *testing.T) {
+	h := newFimHarness(t)
+	h.w.notices = append(h.w.notices, fimNotice{path: filepath.Join(h.dir, "brief.txt"), action: fimNoticeAdded})
+	equal(t, h.cycle())
+	equal(t, h.cycle())
 }

@@ -216,3 +216,4 @@ c1ec77aabaee49921362be8a9346de18d1b219192495601e62170e74558f2bf0  migrate-224-ag
 8579c27be44d1bfa2925c5a1e60b7c5f66407237a40e339b8a670b72cfb1b900  migrate-230-patch-inventory-fleet-search.sql
 1adb087ed98f7fd922e0e17c9df9e76842bcda1268ba0dc880ebbbb7e60d1fb7  migrate-231-file-integrity-clickhouse.sql
 f322bfacd8e5268b2e861926e15801208d659b9235f177bfe8b543f8fc9dd836  migrate-232-file-integrity-status.sql
+d02c13f726c82eae6b9241b0e9fac677c57d1f3a6a112e896e74cf8beb88173f  migrate-233-file-events-transient-clickhouse.sql

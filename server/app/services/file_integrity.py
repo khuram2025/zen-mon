@@ -36,7 +36,7 @@ _BOUNDS = {"max_files": (100, 100000), "hash_bytes_per_minute": (1 << 20, 2 << 3
            "max_file_bytes": (64 << 10, 1 << 30)}
 
 ACTIONS = ("created", "modified", "renamed", "deleted", "permissions_changed")
-KINDS = ("file", "directory")
+KINDS = ("file", "directory", "unknown")  # unknown: a transient path (gone before compared)
 ACTION_LABELS = {"created": "Created", "modified": "Modified", "renamed": "Renamed", "deleted": "Deleted",
                  "permissions_changed": "Permissions changed"}
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
@@ -246,12 +246,14 @@ def normalize(data: dict) -> dict[str, Any]:
         "old_owner": _sid(data.get("old_owner")),
         "signature": data.get("signature") if data.get("signature") in _SIGNATURE_STATES else "",
         "publisher": _text(data.get("publisher"), 256),
+        # Created and deleted before the agent could compare it (only these two actions).
+        "transient": 1 if data.get("transient") is True and action in ("created", "deleted") else 0,
     }
 
 
 COLUMNS = ["server_id", "agent_id", "event_time", "received_at", "event_uid", "action", "kind", "root", "path",
            "old_path", "file_name", "sha256", "old_sha256", "size", "old_size", "hash_state", "modified_at",
-           "owner", "old_owner", "signature", "publisher"]
+           "owner", "old_owner", "signature", "publisher", "transient"]
 MAX_PER_ENVELOPE = 2000
 
 
@@ -300,6 +302,7 @@ def present(rows: list[dict]) -> list[dict]:
     out = []
     for r in rows:
         r = dict(r)
+        r["transient"] = bool(r.get("transient"))
         for key in ("event_time", "received_at", "modified_at"):
             t = r.get(key)
             if isinstance(t, datetime):

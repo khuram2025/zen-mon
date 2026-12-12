@@ -7,7 +7,8 @@ export type FileChange = {
   event_time: string
   received_at: string
   action: 'created' | 'modified' | 'renamed' | 'deleted' | 'permissions_changed'
-  kind: 'file' | 'directory'
+  /** unknown: a transient path, gone before the agent could compare it */
+  kind: 'file' | 'directory' | 'unknown'
   root: string
   path: string
   old_path: string
@@ -21,6 +22,8 @@ export type FileChange = {
   old_owner: string
   signature: string
   publisher: string
+  /** Created and deleted before it could be compared (a created + deleted pair, no hash). */
+  transient: boolean
 }
 
 /** Why a folder cannot be watched (the appliance refuses the same), or null. */
@@ -40,6 +43,7 @@ export function hashText(c: FileChange): string {
   const short = (h: string) => `${h.slice(0, 12)}…`
   const why: Record<string, string> = { too_large: 'too large to hash', unreadable: 'could not be read',
     not_hashed: 'not hashed yet', changed: 'changed while hashed', not_found: 'gone before hashed' }
+  if (c.transient) return c.action === 'created' ? 'gone before hashed' : ''
   const now = c.sha256 ? short(c.sha256) : c.kind === 'directory' || c.action === 'deleted' ? '' : why[c.hash_state] || 'hash unavailable'
   if (c.action === 'modified') return `${c.old_sha256 ? short(c.old_sha256) : 'unknown'} → ${now}`
   if (c.action === 'deleted') return c.old_sha256 ? `was ${short(c.old_sha256)}` : ''

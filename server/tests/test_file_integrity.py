@@ -122,6 +122,17 @@ def test_unknown_values_are_not_stored():
     assert fi.normalize(change(action="deleted", old_path=r"C:\x"))["old_path"] == "", "only renames carry one"
 
 
+def test_transient_create_and_delete_are_kept_without_a_hash():
+    made = fi.normalize(change(action="created", kind="unknown", sha256="", old_sha256="", hash_state="not_found",
+                               transient=True, modified=None))
+    gone = fi.normalize(change(action="deleted", kind="unknown", sha256="", old_sha256="", transient=True))
+    assert made["transient"] == gone["transient"] == 1 and made["kind"] == "unknown" and made["sha256"] == ""
+    assert made["hash_state"] == "not_found"
+    assert fi.normalize(change(transient=True))["transient"] == 0, "only a create or delete is transient"
+    assert fi.normalize(change(action="created", transient="yes"))["transient"] == 0
+    assert fi.present([{"transient": 1}])[0]["transient"] is True
+
+
 def test_metric_sample_validates_file_events():
     from pydantic import ValidationError
     from app.schemas.agent import MetricSample
@@ -241,7 +252,9 @@ def test_migration_default_ttl_and_columns_match():
     sql = (ROOT / "scripts" / "migrate-231-file-integrity-clickhouse.sql").read_text()
     assert "toIntervalDay(14)" in sql
     cols = sql.split("zenplus.host_file_events\n(", 1)[1].split("INDEX", 1)[0]
-    assert [line.split()[0] for line in cols.strip().splitlines() if line.strip()] == fi.COLUMNS
+    added = (ROOT / "scripts" / "migrate-233-file-events-transient-clickhouse.sql").read_text()
+    assert "ADD COLUMN IF NOT EXISTS transient UInt8 DEFAULT 0" in added
+    assert [line.split()[0] for line in cols.strip().splitlines() if line.strip()] + ["transient"] == fi.COLUMNS
 
 
 # ── Disposable PostgreSQL ───────────────────────────────────────────

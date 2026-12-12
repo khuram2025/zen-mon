@@ -39,6 +39,8 @@ assert.equal(F.hashText(c({ sha256: '', hash_state: 'too_large' })), 'bbbbbbbbbb
 assert.equal(F.hashText(c({ action: 'deleted', sha256: '' })), 'was bbbbbbbbbbbb…')
 assert.equal(F.hashText(c({ action: 'created', old_sha256: '' })), 'aaaaaaaaaaaa…')
 assert.equal(F.hashText(c({ action: 'created', kind: 'directory', sha256: '' })), '')
+assert.equal(F.hashText(c({ action: 'created', kind: 'unknown', sha256: '', transient: true })), 'gone before hashed')
+assert.equal(F.hashText(c({ action: 'deleted', kind: 'unknown', sha256: '', old_sha256: '', transient: true })), '')
 
 // Wiring: the panel is on the server page's Compliance tab, and the policy editor uses the shared folder check.
 const page = fs.readFileSync(path.join(src, 'pages/servers/detail/ServerDetailPage.tsx'), 'utf8')

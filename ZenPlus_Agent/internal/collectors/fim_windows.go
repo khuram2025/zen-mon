@@ -152,7 +152,7 @@ type dirWatcher struct {
 	mu      sync.Mutex
 	watches []*dirWatch
 	failed  map[string]*failedWatch
-	paths   []string
+	notices []fimNotice
 	rescan  []string
 }
 
@@ -313,14 +313,22 @@ func (w *dirWatcher) recordLocked(dw *dirWatch, n uint32) {
 	buf := dw.buf
 	for off := uint32(0); off+12 <= n; {
 		next := binary.LittleEndian.Uint32(buf[off:])
+		action := binary.LittleEndian.Uint32(buf[off+4:])
 		nameLen := binary.LittleEndian.Uint32(buf[off+8:])
 		if off+12+nameLen > n {
 			break
 		}
 		rel := windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[off+12])), nameLen/2))
-		if rel != "" && !strings.Contains(rel, ":") && len(w.paths) < fimMaxDirty {
-			w.paths = append(w.paths, dw.root+`\`+rel)
-		} else if len(w.paths) >= fimMaxDirty {
+		if rel != "" && !strings.Contains(rel, ":") && len(w.notices) < fimMaxDirty {
+			n := fimNotice{path: dw.root + `\` + rel}
+			switch action {
+			case windows.FILE_ACTION_ADDED, windows.FILE_ACTION_RENAMED_NEW_NAME:
+				n.action = fimNoticeAdded
+			case windows.FILE_ACTION_RENAMED_OLD_NAME:
+				n.action = fimNoticeRenamedAway
+			}
+			w.notices = append(w.notices, n)
+		} else if len(w.notices) >= fimMaxDirty {
 			w.rescan = append(w.rescan, dw.root)
 		}
 		if next == 0 {
@@ -333,7 +341,7 @@ func (w *dirWatcher) recordLocked(dw *dirWatch, n uint32) {
 // Drain returns what changed, after re-arming failed watches: a folder armed
 // again is rescanned (what changed while it was not watched), one still not
 // watchable is rescanned every fimUnwatchedRescan.
-func (w *dirWatcher) Drain() ([]string, []string) {
+func (w *dirWatcher) Drain() ([]fimNotice, []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	now := time.Now()
@@ -346,8 +354,8 @@ func (w *dirWatcher) Drain() ([]string, []string) {
 			w.rescan = append(w.rescan, f.root.Path)
 		}
 	}
-	p, r := w.paths, w.rescan
-	w.paths, w.rescan = nil, nil
+	p, r := w.notices, w.rescan
+	w.notices, w.rescan = nil, nil
 	return p, r
 }
 

@@ -92,11 +92,34 @@ type fimSource interface {
 }
 
 // fimWatcher reports what changed under the watched folders since the last
-// Drain: paths, and folders to rescan (a buffer overflow or a lost watch).
+// Drain: notices (path and action), and folders to rescan (a buffer overflow
+// or a lost watch).
 type fimWatcher interface {
 	Watch(roots []config.FileIntegrityPath)
-	Drain() (paths []string, rescan []string)
+	Drain() (notices []fimNotice, rescan []string)
 	Close()
+}
+
+// fimNotice is one change notification. The action matters only for a path
+// that is gone by the time it is compared: one the folder saw added (and not
+// renamed away) existed briefly and is reported as a transient create and
+// delete (fimBrief).
+type fimNotice struct {
+	path   string
+	action int
+}
+
+const (
+	fimNoticeChanged = iota
+	fimNoticeAdded
+	fimNoticeRenamedAway
+)
+
+// fimBrief: what the notifications said about a path not yet compared.
+type fimBrief struct {
+	path        string
+	added       bool
+	renamedAway bool
 }
 
 type fimRoot struct {
@@ -119,7 +142,8 @@ type FimEngine struct {
 	cfgKey   string
 	roots    []fimRoot
 	dirty    map[string]string // key -> path
-	rescan   map[string]bool   // key of a folder to rescan
+	brief    map[string]*fimBrief
+	rescan   map[string]bool // key of a folder to rescan
 	budget   int64
 	budgetAt time.Time
 	overflow int
@@ -140,7 +164,7 @@ func NewFimEngine(src fimSource, watcher fimWatcher, allowed func(string) bool) 
 		allowed = execImagePathAllowed
 	}
 	return &FimEngine{src: src, watcher: watcher, allowed: allowed, baseline: map[string]FimEntry{},
-		marks: map[string]string{}, dirty: map[string]string{}, rescan: map[string]bool{}}
+		marks: map[string]string{}, dirty: map[string]string{}, brief: map[string]*fimBrief{}, rescan: map[string]bool{}}
 }
 
 func fimKey(path string) string { return strings.ToLower(path) }
@@ -180,6 +204,9 @@ type FimCycle struct {
 	Change map[string][]byte // key -> value; nil value deletes
 	Status map[string]any
 	commit func()
+	// transient: the briefly existing paths this cycle reported; a cycle
+	// that is discarded gives their notices back for the next one.
+	transient []*fimBrief
 }
 
 // Commit applies the cycle's baseline change after its batch was queued.
@@ -249,7 +276,7 @@ func (e *FimEngine) Cycle(cfg config.FileIntegrityConfig, local config.FileCheck
 	defer e.mu.Unlock()
 	cfg = normalizeFim(cfg)
 	c := &fimRun{e: e, cfg: cfg, local: local, now: now, change: map[string][]byte{},
-		next: map[string]*FimEntry{}, seen: map[string]bool{}}
+		next: map[string]*FimEntry{}, seen: map[string]bool{}, gone: map[string]bool{}, briefs: map[string]*fimBrief{}}
 	c.prepareRoots()
 	c.drainWatcher()
 	c.refillBudget()
@@ -257,6 +284,7 @@ func (e *FimEngine) Cycle(cfg config.FileIntegrityConfig, local config.FileCheck
 	c.scan()
 	c.pair()
 	c.emit()
+	c.emitTransient()
 	c.fillHashes()
 	return c.finish()
 }
@@ -279,6 +307,12 @@ type fimRun struct {
 	limited map[string]bool
 	counts  map[string]int // root key -> paths recorded under it
 	cut     bool
+	// gone: dirty paths compared this cycle that exist neither now nor in
+	// the baseline; briefs: their notices; transient: those reported as a
+	// transient create and delete (put back by Discard).
+	gone      map[string]bool
+	briefs    map[string]*fimBrief
+	transient []*fimBrief
 }
 
 func (c *fimRun) prepareRoots() {
@@ -362,8 +396,9 @@ func (c *fimRun) watched(path string) bool {
 
 func (c *fimRun) drainWatcher() {
 	e := c.e
-	paths, rescan := e.watcher.Drain()
-	for _, p := range paths {
+	notices, rescan := e.watcher.Drain()
+	for _, n := range notices {
+		p := n.path
 		if len(e.dirty) >= fimMaxDirty {
 			// Too much at once: the folder is rescanned instead.
 			if r := c.rootOf(p); r != nil {
@@ -372,7 +407,23 @@ func (c *fimRun) drainWatcher() {
 			}
 			continue
 		}
-		e.dirty[fimKey(p)] = p
+		k := fimKey(p)
+		e.dirty[k] = p
+		b := e.brief[k]
+		if b == nil && n.action != fimNoticeAdded {
+			continue
+		}
+		if b == nil {
+			b = &fimBrief{}
+			e.brief[k] = b
+		}
+		b.path = p
+		switch n.action {
+		case fimNoticeAdded:
+			b.added, b.renamedAway = true, false
+		case fimNoticeRenamedAway:
+			b.renamedAway = true // its content lives on under the new name
+		}
 	}
 	for _, d := range rescan {
 		e.rescan[fimKey(d)] = true
@@ -415,10 +466,43 @@ func (c *fimRun) scan() {
 	for _, k := range keys {
 		p := e.dirty[k]
 		delete(e.dirty, k)
+		b := e.brief[k]
+		delete(e.brief, k)
 		if c.seen[k] || !c.watched(p) {
 			continue
 		}
 		c.visit(p)
+		if c.gone[k] && b != nil && b.added && !b.renamedAway {
+			c.briefs[k] = b
+		}
+	}
+}
+
+// emitTransient reports paths that were added and are gone again before
+// they could be compared: a create (hash unavailable: gone before it was
+// hashed) and a delete, both marked transient. Within the batch limit; the
+// rest wait for the next cycle with their notices.
+func (c *fimRun) emitTransient() {
+	keys := make([]string, 0, len(c.briefs))
+	for k := range c.briefs {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		b := c.briefs[k]
+		if c.silentFor(b.path) {
+			continue // the folder is recording its first baseline
+		}
+		if len(c.events)+2 > c.maxEvents() {
+			c.cut = true
+			c.e.dirty[k], c.e.brief[k] = b.path, b
+			c.pending++
+			continue
+		}
+		c.add(map[string]any{"action": "created", "path": b.path, "kind": "unknown", "hash_state": fimHashNotFound,
+			"transient": true})
+		c.add(map[string]any{"action": "deleted", "path": b.path, "kind": "unknown", "transient": true})
+		c.transient = append(c.transient, b)
 	}
 }
 
@@ -587,6 +671,9 @@ func (c *fimRun) visit(p string) *FimEntry {
 	switch refused {
 	case "":
 	case imageNotFound:
+		if !known {
+			c.gone[k] = true
+		}
 		if known {
 			c.setNext(k, nil)
 			if old.Dir {
@@ -985,7 +1072,7 @@ func (c *fimRun) finish() *FimCycle {
 		"not_hashed": notHashed, "overflows": e.overflow, "max_files": c.cfg.MaxFiles,
 		"hash_bytes_per_minute": c.cfg.HashBytesPerMinute, "cut": c.cut,
 	}
-	return &FimCycle{Events: c.events, Change: change, Status: status, commit: func() {
+	return &FimCycle{Events: c.events, Change: change, Status: status, transient: c.transient, commit: func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		for k, v := range change {
@@ -1030,6 +1117,9 @@ func (e *FimEngine) Discard(c *FimCycle) {
 				e.dirty[key] = ent.Path
 			}
 		}
+	}
+	for _, b := range c.transient {
+		e.dirty[fimKey(b.path)], e.brief[fimKey(b.path)] = b.path, b
 	}
 	e.cfgKey = "" // a silent baseline not stored is made again
 }
