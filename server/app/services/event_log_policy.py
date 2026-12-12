@@ -57,7 +57,7 @@ DEFAULT_FILTERS: list[dict[str, Any]] = [
 # Part of every agent's config ETag. Changing what /agents/config sends for an
 # unchanged policy must change the ETag too, or agents holding the old one get
 # 304 Not Modified and never see it. Bump this whenever that happens.
-CONFIG_REVISION = "event-filter-mode-3"
+CONFIG_REVISION = "security-1102-information-4"
 
 LEVELS = ("critical", "error", "warning", "information", "verbose", "audit")
 

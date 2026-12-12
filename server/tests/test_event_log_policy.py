@@ -259,6 +259,14 @@ def test_config_etag_carries_the_revision(as_agent, monkeypatch):
         assert before != after
 
 
+def test_agent_limits_and_flags_carry_only_values_agents_decode():
+    from app.api.v1 import agents
+    assert agents.agent_int_limits({"event_filter_mode": "add", "event_profile": 1, "x": True, "y": 1.5,
+                                    "z": {"a": 1}, "max_processes": 40}) == {"event_profile": 1, "max_processes": 40}
+    assert agents.agent_bool_flags({"event_details": True, "cpu": 1, "note": "x", "memory": False}) == \
+        {"event_details": True, "memory": False}
+
+
 def test_policy_api_validates_and_stores_filters(world):
     db, pid = world["db"], world["policy"]
     with admin(db) as c:
@@ -289,6 +297,10 @@ def test_policy_api_add_mode_reaches_the_agent(as_agent):
             sent = c.get("/api/v1/agents/config", headers={"X-Agent-Id": "a", "Authorization": "Bearer t"}).json()
             # The agent here has no detailed-events capability: defaults as preset, the audit line left out.
             assert sent["event_log_filters"] == DEFAULTS
+            # Agents decode limits as {str: int} and flags as {str: bool}; the
+            # mode string made every agent up to 1.16.0 drop the whole policy.
+            assert sent["cardinality_limits"] == {"event_profile": 2}
+            assert all(isinstance(v, bool) for v in sent["feature_flags"].values())
             r = c.patch(f"/api/v1/agent-policies/{pid}", json={"cardinality_limits": {"event_filter_mode": "merge"}})
             assert r.status_code == 422
             many = [{"channel": f"Custom-{i}", "levels": ["error"]} for i in range(31)]

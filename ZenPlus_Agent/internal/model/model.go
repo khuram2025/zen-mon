@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 const AgentVersion = "1.16.0"
 
@@ -258,8 +261,8 @@ type AgentConfigResponse struct {
 	EventLogFilters   []EventLogFilter       `json:"event_log_filters"`
 	DiskIgnore        []string               `json:"disk_ignore"`
 	NetworkIgnore     []string               `json:"network_ignore"`
-	CardinalityLimits map[string]int         `json:"cardinality_limits"`
-	FeatureFlags      map[string]bool        `json:"feature_flags"`
+	CardinalityLimits IntMap                 `json:"cardinality_limits"`
+	FeatureFlags      BoolMap                `json:"feature_flags"`
 	UpdateRing        string                 `json:"update_ring"`
 	Signature         *string                `json:"signature"`
 	SignedAt          time.Time              `json:"signed_at"`
@@ -418,4 +421,45 @@ type UpdateStatus struct {
 	FromVersion   string    `json:"from_version,omitempty"`
 	Error         string    `json:"error,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// IntMap and BoolMap decode a JSON object keeping only values of their type.
+// Before 1.16.0 one other value (the appliance's "event_filter_mode": "add")
+// failed the whole config response and the agent silently kept its old
+// policy; a value it does not understand must never cost it the policy. A
+// null is no value: the key is left out, never read as 0 or false.
+type IntMap map[string]int
+
+func (m *IntMap) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := make(IntMap, len(raw))
+	for k, v := range raw {
+		var n *int
+		if json.Unmarshal(v, &n) == nil && n != nil {
+			out[k] = *n
+		}
+	}
+	*m = out
+	return nil
+}
+
+type BoolMap map[string]bool
+
+func (m *BoolMap) UnmarshalJSON(data []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	out := make(BoolMap, len(raw))
+	for k, v := range raw {
+		var b *bool
+		if json.Unmarshal(v, &b) == nil && b != nil {
+			out[k] = *b
+		}
+	}
+	*m = out
+	return nil
 }

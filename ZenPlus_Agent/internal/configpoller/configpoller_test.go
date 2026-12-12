@@ -575,3 +575,23 @@ func TestPollAcceptsLegacyPolicyOnlyDocument(t *testing.T) {
 		t.Fatalf("policy-only document changed local settings")
 	}
 }
+
+// The appliance stored "event_filter_mode": "add" in cardinality_limits and
+// sent it on; decoding failed and the agent kept its old policy silently.
+func TestDecodeConfigIgnoresForeignLimitAndFlagValues(t *testing.T) {
+	body := []byte(`{"config_version":3,"policy_id":"p","etag":"e","metric_interval_s":30,"upload_interval_s":60,` +
+		`"process_top_n":25,"service_watchlist":[],"process_watchlist":[],` +
+		`"event_log_filters":[{"channel":"Security","levels":["audit"]}],"disk_ignore":[],"network_ignore":[],` +
+		`"cardinality_limits":{"event_profile":1,"event_filter_mode":"add","max_processes":40,"nested":{"a":1}},` +
+		`"feature_flags":{"event_details":true,"note":"x","cpu":1},"update_ring":"stable","signed_at":"2026-12-12T00:00:00Z"}`)
+	got, err := decodeConfig(body, config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PolicyID != "p" || got.Collectors.EventLog.Filters == nil || len(*got.Collectors.EventLog.Filters) != 1 {
+		t.Fatalf("policy not applied: policy=%q filters=%v", got.PolicyID, got.Collectors.EventLog.Filters)
+	}
+	if !got.Collectors.EventLog.DetailsEnabled {
+		t.Fatal("boolean flag next to a foreign value was dropped")
+	}
+}

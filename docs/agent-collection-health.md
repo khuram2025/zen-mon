@@ -109,6 +109,11 @@ per channel and level either all events or the union of event IDs, split at
 the agent's limits, in first-seen order, so overlapping lines never collect an
 event twice and a list without overlap is sent unchanged (its bookmarks stay).
 A combination over the agent's limits is refused when the policy is saved.
+`/agents/config` sends agents only integer `cardinality_limits` and boolean
+`feature_flags` (`agents.agent_int_limits`/`agent_bool_flags`): agents decode
+those maps strictly up to 1.16.0, and the stored `"event_filter_mode": "add"`
+made them drop the whole response and keep their old policy. From 1.16.0 the
+agent skips values it cannot read (nulls included) instead.
 A policy saved before a release grew the preset can exceed the limits
 afterwards: the agent then gets the preset as it was before it grew
 (`event_log_policy.previous_preset`; for 1.25.54 the domain controller's

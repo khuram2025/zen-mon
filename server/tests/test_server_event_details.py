@@ -77,7 +77,7 @@ def test_lifecycle_time_handles_dst_and_unknown_timezone():
 def test_role_profiles_select_audit_failures_without_success_logon_stream():
     dc = policy.role_filters(1)
     security = next(f for f in dc if f["channel"] == "Security")
-    assert security["levels"] == ["audit"] and 4625 in security["ids"] and 4624 not in security["ids"]
+    assert security["levels"] == ["audit", "information"] and 4625 in security["ids"] and 4624 not in security["ids"]
     assert policy.role_filters(0)[0]["levels"] == ["critical", "error"]
     assert any(f["channel"].startswith("Microsoft-Windows-IIS") for f in policy.role_filters(2))
     assert any(825 in f.get("ids",[]) for f in policy.role_filters(3))
@@ -320,7 +320,7 @@ def test_config_negotiates_details_and_role_filters_without_breaking_old_agents(
         assert r.status_code==200,r.text
         data=r.json()
         assert data["feature_flags"]["event_details"] is (capable and platform=="windows")
-        if capable and platform=="windows":assert any(f["channel"]=="Security" and f["levels"]==["audit"] for f in data["event_log_filters"])
+        if capable and platform=="windows":assert any(f["channel"]=="Security" and f["levels"]==["audit","information"] for f in data["event_log_filters"])
         else:assert not any("audit" in f["levels"] for f in data["event_log_filters"])
         if platform=="linux":assert data["feature_flags"]["event_log"] is False
 
