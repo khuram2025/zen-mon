@@ -16,8 +16,8 @@ concurrency:
 jobs:
   server:
     runs-on: ubuntu-24.04
-    # The suite alone takes ~14 min on hosted runners (7,100+ tests).
-    timeout-minutes: 25
+    # Allow for slow hosted runners and database fixture setup.
+    timeout-minutes: 40
     env:
       ZENPLUS_DIR: ${{ github.workspace }}
       ZENPLUS_API: http://127.0.0.1:1
@@ -63,6 +63,7 @@ jobs:
       - run: npm run build
       - run: npm run smoke:routes
       - run: node scripts/test-dashboard-entry.mjs
+      - run: node scripts/test-agent-update-badge.mjs
       - run: node scripts/test-network-contracts.mjs
       - run: npm run test:rum
       - run: npm run test:service-availability

@@ -8,7 +8,7 @@ import (
 )
 
 func TestAgentVersionAndCapabilitiesContract(t *testing.T) {
-	if AgentVersion != "1.19.1" {
+	if AgentVersion != "1.19.2" {
 		t.Fatalf("unexpected agent version %q", AgentVersion)
 	}
 	want := []string{

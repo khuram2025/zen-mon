@@ -103,3 +103,24 @@ func TestCoreAgentFallsBackWhenControllerOnlyPublishesFull(t *testing.T) {
 		t.Fatalf("full agent could not use the legacy controller manifest: %+v %v", full, err)
 	}
 }
+
+func TestRejectConflictingPackageFlavor(t *testing.T) {
+	for _, tc := range []struct{ requested, declared, file string }{
+		{FlavorCore, FlavorFull, "zenplus-agent-core-1.19.2.exe"},
+		{FlavorFull, FlavorCore, "zenplus-agent-1.19.2.exe"},
+		{FlavorCore, "", "zenplus-agent-1.19.2.exe"},
+		{FlavorFull, "", "zenplus-agent-core-1.19.2.exe"},
+	} {
+		m := Manifest{Flavor: tc.declared, FileName: tc.file}
+		split := Manifest{Flavors: map[string]Manifest{tc.requested: m}}
+		if _, err := selectFlavor(split, tc.requested); !errors.Is(err, ErrFlavorUnavailable) {
+			t.Errorf("accepted conflicting entry %+v", tc)
+		}
+		if tc.declared == "" {
+			m.Flavor = tc.requested
+			if _, err := selectFlavor(m, tc.requested); !errors.Is(err, ErrFlavorUnavailable) {
+				t.Errorf("accepted conflicting file %+v", tc)
+			}
+		}
+	}
+}
