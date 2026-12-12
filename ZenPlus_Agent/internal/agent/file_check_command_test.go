@@ -38,7 +38,7 @@ func TestFileCheckCommand(t *testing.T) {
 	}
 	r := runFileCheck(context.Background(), model.Command{Params: map[string]any{"paths": []any{`\\srv\share\x.exe`}}}, config.FileCheckConfig{}, now)
 	files := r.Output["files"].([]collectors.FileCheckResult)
-	if !r.Success || files[0].State != "refused" {
+	if !r.Success || files[0].State != collectors.FileCouldNotCheck {
 		t.Fatalf("result %+v", r)
 	}
 }
@@ -50,8 +50,11 @@ func TestFileCheckRunsOneAtATime(t *testing.T) {
 		config.FileCheckConfig{}, up, t.Logf)
 	<-up.done
 	files := up.results["second"].Output["files"].([]collectors.FileCheckResult)
-	if files[0].State != "unavailable" {
-		t.Fatalf("a busy check answers unavailable, never not_found: %+v", files)
+	if files[0].State != collectors.FileCouldNotCheck || files[0].CheckedAt == "" {
+		t.Fatalf("a busy check could not check, never not_found: %+v", files)
+	}
+	if h := fileCheckHashes(map[string]any{"hashes": []any{"md5", "sha512", 3}}); h.SHA1 || !h.MD5 {
+		t.Fatalf("hashes = %+v", h)
 	}
 	fileCheckRunning.Store(false)
 	startFileCheck(context.Background(), model.Command{ID: "third", Params: map[string]any{"paths": []any{`relative.exe`}}},

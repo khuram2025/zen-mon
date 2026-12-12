@@ -65,7 +65,7 @@ func execImageFacts(path string, wantHash, useCache bool, budget *int64) (sum, h
 		return "skipped"
 	}
 	f, refused := openExecImage(path)
-	if refused == imageNotFound {
+	if refused == imageNotFound || refused == imageDenied {
 		refused = "unavailable"
 	}
 	if refused != "" {

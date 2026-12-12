@@ -1,6 +1,7 @@
 /** Collection coverage: for every agent server, is each part of its data arriving?
  *  One row per server, one column per module, one state per cell (GET /agent-fleet/coverage).
- *  The second tab (?tab=hosts) lists hosts other sources see that have no agent (HostsWithoutAgentPanel). */
+ *  The second tab (?tab=hosts) lists hosts other sources see that have no agent (HostsWithoutAgentPanel);
+ *  the third (?tab=files, administrators) runs on-demand file checks (FileCheckPanel). */
 
 import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -18,6 +19,7 @@ import { Skeleton } from '@/components/ui/Skeleton'
 import { KpiTile } from '@/components/servers/shared'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/Tabs'
 import { HostsWithoutAgentPanel } from './HostsWithoutAgentPanel'
+import { FileCheckPanel } from './FileCheckPanel'
 import {
   EMPTY_FILTER, STATE_SHORT, STATE_TONE, coverageCsv, filterRows,
   type CoverageCell, type CoverageFilter, type CoverageModule, type CoverageResponse,
@@ -39,10 +41,11 @@ function CellBadge({ cell, label }: { cell: CoverageCell; label: string }) {
 
 export function CollectionCoveragePage() {
   const [params, setParams] = useSearchParams()
-  const tab = params.get('tab') === 'hosts' ? 'hosts' : 'servers'
+  const tabParam = params.get('tab')
+  const tab = tabParam === 'hosts' || tabParam === 'files' ? tabParam : 'servers'
   const setTab = (v: string) => setParams((p) => {
     const next = new URLSearchParams(p)
-    if (v === 'hosts') next.set('tab', 'hosts')
+    if (v === 'hosts' || v === 'files') next.set('tab', v)
     else next.delete('tab')
     return next
   }, { replace: true })
@@ -96,8 +99,10 @@ export function CollectionCoveragePage() {
         <TabsList>
           <TabsTrigger value="servers">Agent servers</TabsTrigger>
           <TabsTrigger value="hosts">Hosts without an agent</TabsTrigger>
+          <TabsTrigger value="files">File check</TabsTrigger>
         </TabsList>
         <TabsContent value="hosts"><HostsWithoutAgentPanel /></TabsContent>
+        <TabsContent value="files"><FileCheckPanel /></TabsContent>
         <TabsContent value="servers" className="space-y-4">
           {query.isError && (
             <Card><CardContent className="p-4 text-sm text-danger">{apiErrorMessage(query.error, 'Coverage could not be loaded.')}</CardContent></Card>

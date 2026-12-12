@@ -13,7 +13,7 @@ import (
 // The on-demand file check (docs/file-check.md) runs outside the heartbeat
 // loop, one at a time, with a deadline: the command's expiry, at most
 // fileCheckDeadline. A second check while one runs is answered
-// "unavailable" at once (never queued unboundedly, never "not found").
+// could_not_check at once (never queued unboundedly, never "not found").
 const fileCheckDeadline = 10 * time.Minute
 
 var fileCheckRunning atomic.Bool
@@ -47,7 +47,7 @@ func runFileCheck(ctx context.Context, cmd model.Command, local config.FileCheck
 	}
 	checkCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	results := collectors.CheckFiles(checkCtx, paths, local)
+	results := collectors.CheckFiles(checkCtx, paths, fileCheckHashes(cmd.Params), local)
 	return model.CommandResult{Success: true, Output: map[string]any{"files": results, "checked_at": time.Now().UTC().Format(time.RFC3339)}}
 }
 
@@ -55,7 +55,8 @@ func busyFileCheck(cmd model.Command) model.CommandResult {
 	paths, _ := fileCheckPaths(cmd.Params)
 	files := make([]collectors.FileCheckResult, 0, len(paths))
 	for _, p := range paths {
-		files = append(files, collectors.FileCheckResult{Path: p, State: "unavailable", Reason: "another file check is running on this server"})
+		files = append(files, collectors.FileCheckResult{Path: p, State: collectors.FileCouldNotCheck,
+			Reason: "limit: another file check is running on this server", CheckedAt: time.Now().UTC().Format(time.RFC3339)})
 	}
 	return model.CommandResult{Success: true, Output: map[string]any{"files": files, "checked_at": time.Now().UTC().Format(time.RFC3339)}}
 }
@@ -74,6 +75,22 @@ func fileCheckPaths(params map[string]any) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
+}
+
+// fileCheckHashes: params.hashes may ask for "sha1" and/or "md5" (matching
+// indicators only); anything else is ignored.
+func fileCheckHashes(params map[string]any) collectors.FileCheckHashes {
+	var out collectors.FileCheckHashes
+	raw, _ := params["hashes"].([]any)
+	for _, v := range raw {
+		switch v {
+		case "sha1":
+			out.SHA1 = true
+		case "md5":
+			out.MD5 = true
+		}
+	}
+	return out
 }
 
 func send(ctx context.Context, up commandResultSender, id string, result model.CommandResult, logf func(string, ...any)) {
