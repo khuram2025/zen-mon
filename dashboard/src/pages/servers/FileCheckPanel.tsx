@@ -21,13 +21,14 @@ import { FormField } from '@/components/ui/FormField'
 import { toast } from '@/components/ui/Toast'
 import type { CoverageResponse } from './collectionCoverage'
 import {
-  PATH_STATES, PATH_STATE_LABEL, PATH_STATE_TONE, answerFor, fileCheckCsv, parseHashes, parsePaths,
-  type FileAnswer, type FileCheck, type FileCheckList, type PathState,
+  PATH_STATES, PATH_STATE_LABEL, PATH_STATE_TONE, answerFor, fileCheckCsv, parseHashes, parsePaths, parseRegistry,
+  registryAnswerFor, registryLabel,
+  type FileAnswer, type FileCheck, type FileCheckList, type PathState, type RegistryAnswer,
 } from './fileCheck'
 
 const LIST_KEY = ['agent-fleet', 'file-checks']
 
-type Named = { id: string; name: string }
+export type Named = { id: string; name: string }
 
 export function FileCheckPanel() {
   const admin = useCan()('system.admin')
@@ -72,7 +73,7 @@ export function FileCheckPanel() {
   )
 }
 
-function Chips({ items, picked, toggle, empty }: { items: Named[]; picked: Set<string>; toggle: (id: string) => void; empty: string }) {
+export function Chips({ items, picked, toggle, empty }: { items: Named[]; picked: Set<string>; toggle: (id: string) => void; empty: string }) {
   if (!items.length) return <p className="text-2xs text-muted">{empty}</p>
   return (
     <div className="flex max-h-24 flex-wrap gap-1 overflow-auto">
@@ -93,6 +94,7 @@ function NewCheck({ limits, onStarted }: { limits?: FileCheckList['limits']; onS
   const qc = useQueryClient()
   const [text, setText] = useState('')
   const [hashText, setHashText] = useState('')
+  const [regText, setRegText] = useState('')
   const [extra, setExtra] = useState<Set<string>>(new Set())
   const [reason, setReason] = useState('')
   const [q, setQ] = useState('')
@@ -116,9 +118,12 @@ function NewCheck({ limits, onStarted }: { limits?: FileCheckList['limits']; onS
   const shown = useMemo(() => windows.filter((r) => !q || `${r.server_name} ${r.ip}`.toLowerCase().includes(q.toLowerCase())), [windows, q])
   const { paths, invalid } = parsePaths(text)
   const { hashes, invalid: badHashes } = parseHashes(hashText)
+  const { items: registry, invalid: badKeys } = parseRegistry(regText)
   const maxPaths = limits?.paths ?? 10
   const maxServers = limits?.servers ?? 500
-  const problem = invalid.length ? `Not an exact local path (wildcards are not supported yet): ${invalid[0]}`
+  const problem = invalid.length ? `Not a local path (* and ? only in the last part): ${invalid[0]}`
+    : badKeys.length ? `Not an exact HKLM or HKU key: ${badKeys[0]}`
+    : registry.length > (limits?.registry ?? 10) ? `At most ${limits?.registry ?? 10} registry keys per check`
     : badHashes.length ? `Not a SHA-256, SHA-1 or MD5 hash: ${badHashes[0]}`
       : paths.length > maxPaths ? `At most ${maxPaths} paths per check`
         : picked.size > maxServers ? `At most ${maxServers} servers per check` : null
@@ -126,7 +131,7 @@ function NewCheck({ limits, onStarted }: { limits?: FileCheckList['limits']; onS
   const tagNames = (tagCatalog.data || []).filter((t) => tags.has(t.id)).map((t) => t.name)
   const start = useMutation({
     mutationFn: async () => (await api.post('/agent-fleet/file-checks', {
-      server_ids: [...picked], tags: tagNames, group_ids: [...groups], paths,
+      server_ids: [...picked], tags: tagNames, group_ids: [...groups], paths, registry,
       extra_hashes: [...extra], match_hashes: hashes, reason: reason || null,
     })).data as { id: string; servers: number },
     onSuccess: (r) => { toast.success(`File check sent to ${r.servers} server${r.servers === 1 ? '' : 's'}`); onStarted(r.id); qc.invalidateQueries({ queryKey: LIST_KEY }) },
@@ -136,8 +141,11 @@ function NewCheck({ limits, onStarted }: { limits?: FileCheckList['limits']; onS
     <Card>
       <CardContent className="grid gap-4 p-4 lg:grid-cols-2">
         <div className="space-y-3">
-          <FormField label={`Paths (one per line, up to ${maxPaths}, exact files or folders)`}>
-            <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={'C:\\inetpub\\wwwroot\\shell.aspx\nC:\\Windows\\Temp\\tool.exe'} className="font-mono text-xs" />
+          <FormField label={`Paths (one per line, up to ${maxPaths}; * and ? in the file name need agent 1.18.0)`}>
+            <Textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={'C:\\inetpub\\wwwroot\\shell.aspx\nC:\\inetpub\\wwwroot\\*.aspx'} className="font-mono text-xs" />
+          </FormField>
+          <FormField label="Registry keys (optional, one per line, agent 1.18.0; add | name to check one value; never value data)">
+            <Textarea rows={2} value={regText} onChange={(e) => setRegText(e.target.value)} placeholder={'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run | Updater'} className="font-mono text-xs" />
           </FormField>
           <FormField label="Indicator hashes to match (optional: SHA-256, SHA-1 or MD5)">
             <Textarea rows={2} value={hashText} onChange={(e) => setHashText(e.target.value)} className="font-mono text-xs" />
@@ -154,8 +162,8 @@ function NewCheck({ limits, onStarted }: { limits?: FileCheckList['limits']; onS
             <Input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="Indicator from incident 2026-12" />
           </FormField>
           {problem && <p className="text-xs text-danger">{problem}</p>}
-          <Button disabled={!paths.length || !chosen || !!problem || start.isPending} onClick={() => start.mutate()}>
-            <FileSearch className="h-4 w-4" />Check {paths.length || ''} path{paths.length === 1 ? '' : 's'}
+          <Button disabled={!(paths.length || registry.length) || !chosen || !!problem || start.isPending} onClick={() => start.mutate()}>
+            <FileSearch className="h-4 w-4" />Check {paths.length + registry.length || ''} item{paths.length + registry.length === 1 ? '' : 's'}
           </Button>
         </div>
         <div className="space-y-3">
@@ -196,10 +204,22 @@ function NewCheck({ limits, onStarted }: { limits?: FileCheckList['limits']; onS
 }
 
 function details(a: FileAnswer | null, reason: string | null): string {
+  if (a?.matches) {
+    const names = a.matches.filter((m) => m.state === 'found').map((m) => m.path)
+    return [names.length ? `${names.length} match${names.length === 1 ? '' : 'es'}: ${names.slice(0, 5).join(', ')}${names.length > 5 ? ', …' : ''}` : '',
+      reason].filter(Boolean).join(' · ')
+  }
   if (!a || a.state !== 'found') return reason || ''
   return [a.kind === 'directory' ? 'folder' : a.size != null && `${a.size.toLocaleString()} bytes`,
     a.created && `created ${a.created}`, a.modified && `modified ${a.modified}`, a.owner && `owner ${a.owner}`,
     a.signature, a.sha256 && `SHA-256 ${a.sha256}`, a.sha1 && `SHA-1 ${a.sha1}`, a.md5 && `MD5 ${a.md5}`, reason]
+    .filter(Boolean).join(' · ')
+}
+
+function registryDetails(a: RegistryAnswer | null, reason: string | null): string {
+  if (!a || a.state !== 'found') return reason || ''
+  return [a.last_write && `last write ${a.last_write}`, a.subkeys != null && `${a.subkeys} subkeys`,
+    a.values != null && `${a.values} values`, a.value_type && `value ${a.value_type}, ${a.value_size ?? '?'} bytes`, reason]
     .filter(Boolean).join(' · ')
 }
 
@@ -224,8 +244,14 @@ function CheckResult({ id }: { id: string }) {
     a.click()
     URL.revokeObjectURL(url)
   }
-  const rows = check.targets.flatMap((t) => check.paths.map((p) => ({ t, p, ...answerFor(t, p) })))
-    .filter((r) => !only || (only === 'matched' ? r.answer?.matched : r.state === only))
+  const rows = [
+    ...check.targets.flatMap((t) => check.paths.map((p) => ({ t, p, ...answerFor(t, p) }))),
+    ...check.targets.flatMap((t) => (check.registry || []).map((r) => {
+      const got = registryAnswerFor(t, r)
+      return { t, p: registryLabel(r), state: got.state, reason: registryDetails(got.answer, got.reason),
+               answer: null as FileAnswer | null, checkedAt: got.answer?.checked_at }
+    })),
+  ].filter((r) => !only || (only === 'matched' ? r.answer?.matched : r.state === only))
   const columns: (PathState | 'matched')[] = [...PATH_STATES, ...(matching ? ['matched' as const] : [])]
   return (
     <Card>
@@ -240,7 +266,7 @@ function CheckResult({ id }: { id: string }) {
         <Table>
           <THead><Tr><Th>Path</Th>{columns.map((k) => <Th key={k}>{k === 'matched' ? 'Matches an indicator' : PATH_STATE_LABEL[k]}</Th>)}</Tr></THead>
           <TBody>
-            {check.summary.paths.map((p) => (
+            {[...check.summary.paths, ...(check.summary.registry || []).map((r) => ({ ...r, path: registryLabel({ key: r.key, value: r.value }), matched: 0 }))].map((p) => (
               <Tr key={p.path}>
                 <Td className="font-mono text-xs">{p.path}</Td>
                 {columns.map((k) => (
@@ -255,7 +281,7 @@ function CheckResult({ id }: { id: string }) {
         <Table>
           <THead><Tr><Th>Server</Th><Th>Path</Th><Th>State</Th><Th>Checked</Th><Th>Details</Th></Tr></THead>
           <TBody>
-            {rows.slice(0, 2000).map(({ t, p, state, answer, reason }) => (
+            {rows.slice(0, 2000).map(({ t, p, state, answer, reason, ...rest }) => (
               <Tr key={`${t.server_id}|${p}`}>
                 <Td><Link to={`/servers/${t.server_id}`} className="hover:underline">{t.server_name}</Link></Td>
                 <Td className="font-mono text-xs">{p}</Td>
@@ -263,8 +289,8 @@ function CheckResult({ id }: { id: string }) {
                   <Badge variant={PATH_STATE_TONE[state]}>{PATH_STATE_LABEL[state]}</Badge>
                   {answer?.matched && <Badge variant="danger" className="ml-1">Indicator</Badge>}
                 </Td>
-                <Td className="text-xs text-muted">{answer?.checked_at || t.completed_at ? relativeTime((answer?.checked_at || t.completed_at) as string) : ''}</Td>
-                <Td className="break-all text-xs text-muted">{details(answer, reason)}</Td>
+                <Td className="text-xs text-muted">{answer?.checked_at || ('checkedAt' in rest && rest.checkedAt) || t.completed_at ? relativeTime((answer?.checked_at || ('checkedAt' in rest && rest.checkedAt) || t.completed_at) as string) : ''}</Td>
+                <Td className="break-all text-xs text-muted">{answer || state !== 'found' ? details(answer, reason) : reason}</Td>
               </Tr>
             ))}
           </TBody>

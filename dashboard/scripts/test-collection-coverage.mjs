@@ -115,9 +115,12 @@ assert(panel.includes("useCan()('servers.manage')"), 'reviews need servers.manag
 assert(!/text-\[\d+px\]/.test(panel), 'rem type scale only')
 
 const F = await load(`export * from './src/pages/servers/fileCheck'`)
-const parsed = F.parsePaths('C:\\inetpub\\x.aspx\n c:\\INETPUB\\x.aspx \n\n\\\\srv\\share\\x\nC:\\a\\..\\b\nC:\\x*.aspx\nD:\\a b\\c.dll')
-assert.deepEqual(parsed.paths, ['C:\\inetpub\\x.aspx', 'D:\\a b\\c.dll'], 'paths deduplicated ignoring case')
-assert.deepEqual(parsed.invalid, ['\\\\srv\\share\\x', 'C:\\a\\..\\b', 'C:\\x*.aspx'], 'UNC, relative parts and wildcards refused')
+const parsed = F.parsePaths('C:\\inetpub\\x.aspx\n c:\\INETPUB\\x.aspx \n\n\\\\srv\\share\\x\nC:\\a\\..\\b\nC:\\x*.aspx\nC:\\d*r\\x.dll\nC:\\w\\[a]*\nD:\\a b\\c.dll')
+assert.deepEqual(parsed.paths, ['C:\\inetpub\\x.aspx', 'C:\\x*.aspx', 'D:\\a b\\c.dll'], 'paths deduplicated ignoring case; a wildcard name allowed')
+assert.deepEqual(parsed.invalid, ['\\\\srv\\share\\x', 'C:\\a\\..\\b', 'C:\\d*r\\x.dll', 'C:\\w\\[a]*'], 'UNC, relative parts, wildcard folders and classes refused')
+const reg = F.parseRegistry('HKLM\\SOFTWARE\\Vendor\\\nhklm\\software\\vendor\nHKU\\S-1-5-18\\Run | Updater\nHKCU\\Software\nHKLM\\*')
+assert.deepEqual(reg.items, [{ key: 'HKLM\\SOFTWARE\\Vendor' }, { key: 'HKU\\S-1-5-18\\Run', value: 'Updater' }])
+assert.deepEqual(reg.invalid, ['HKCU\\Software', 'HKLM\\*'], 'HKLM and HKU exact keys only')
 const hp = F.parseHashes(`${'A'.repeat(64)}, ${'b'.repeat(40)} ${'b'.repeat(40)}\nxyz ${'c'.repeat(33)}`)
 assert.deepEqual(hp.hashes, ['a'.repeat(64), 'b'.repeat(40)])
 assert.deepEqual(hp.invalid, ['xyz', 'c'.repeat(33)])
@@ -148,6 +151,29 @@ assert(fl[2].includes(',Found,,file,0,'), 'a zero-byte file keeps its size')
 assert(fl[3].includes(',Unavailable,the agent is older than 1.17.0,'))
 assert(fl[5].includes(',Waiting,'))
 assert(fl[7].includes(',Could not check,access denied,'))
+const wild = { ...fcheck, paths: ['C:\\w\\*.aspx'], registry: [{ key: 'HKLM\\SOFTWARE\\Evil', value: 'Run' }],
+  targets: [{ server_id: 'a', server_name: 'web', state: 'answered', reason: null, completed_at: 't',
+    files: [ans('C:\\w\\*.aspx', 'found', { matches: [ans('C:\\w\\a.aspx', 'found', { kind: 'file', size: 1 })] })],
+    registry: [{ key: 'HKLM\\SOFTWARE\\Evil', value: 'Run', state: 'found', reason: null, last_write: 'w', subkeys: 0, values: 2,
+      value_type: 'string', value_size: 20, checked_at: 'c' }] }] }
+const wl = F.fileCheckCsv(wild).trim().split('\r\n')
+assert(wl[2].startsWith('web,C:\\w\\a.aspx,Found,matches C:\\w\\*.aspx,file,1,'), 'one CSV line per wildcard match')
+assert(wl[3].startsWith('web,HKLM\\SOFTWARE\\Evil [Run],Found,') && wl[3].includes('value string, 20 bytes'), 'registry facts, never data')
+const fsearch = fs.readFileSync('src/pages/servers/FleetSearchPage.tsx', 'utf8')
+assert(fsearch.includes("useCan()('system.admin')") && fsearch.includes('live: admin && live && canLive'), 'live checks are an administrator\'s')
+assert(nav.includes("to: '/fleet-search', label: 'Fleet Search'") && /fleet-search'[^\n]*permission: 'servers\.view'/.test(nav))
+assert(app.includes('path="fleet-search" element={<FleetSearchPage />}'))
+assert(JSON.stringify(catalog).includes('/fleet-search') && JSON.stringify(catalog).includes('/inventory/patches'), 'page catalog regenerated')
+const S = await load(`export * from './src/pages/servers/fleetSearch'`)
+const search = { indicators: [{ type: 'kb', value: 'KB5034441' }], sources: { updates: 'Installed updates' },
+  servers: [{ server_id: 'a', server_name: '+db', indicators: [{ state: 'unavailable', sources: {
+    updates: { state: 'unavailable', reason: 'the installed updates list was cut at 2,000 entries', hits: null, first_seen: null, last_seen: null, sample: null } } }] }] }
+const sl = S.fleetSearchCsv(search).trim().split('\r\n')
+assert(sl[1].startsWith("'+db,kb,KB5034441,Unavailable,Installed updates,Unavailable,\"the installed updates list was cut at 2,000 entries\""), 'each source and its reason exported')
+assert.equal(S.indicatorProblem({ type: 'sha256', value: 'xyz' }), 'Not a SHA256')
+assert.equal(S.indicatorProblem({ type: 'file', value: 'evil.exe' }), null)
+const P = await load(`export * from './src/pages/inventory/patches'`)
+assert.deepEqual(P.patchName({ title: null, description: 'Security Update' }), { text: 'Security Update', note: 'Title not reported by the server' })
 assert(page.includes('<FileCheckPanel />') && page.includes("tabParam === 'files'"), 'the third tab')
 const fpanel = fs.readFileSync('src/pages/servers/FileCheckPanel.tsx', 'utf8')
 assert(fpanel.includes("useCan()('system.admin')") && fpanel.includes('enabled: admin'), 'administrators only')

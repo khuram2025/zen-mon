@@ -369,7 +369,7 @@ export function BaselineFormDialog({
             rule_type: r.rule_type,
             package_match: r.package_match.trim(),
             match_type: r.match_type,
-            min_version: r.rule_type === 'prohibited' ? null : r.min_version.trim() || null,
+            min_version: r.rule_type !== 'required' ? null : r.min_version.trim() || null,
             severity: r.severity,
           })),
       }
@@ -456,22 +456,25 @@ export function BaselineFormDialog({
                   value={r.rule_type}
                   onValueChange={(v) => updateRule(i, {
                     rule_type: v as BaselineRuleType,
-                    ...(v === 'prohibited' ? { min_version: '' } : {}),
+                    ...(v === 'prohibited' || v === 'required_kb' ? { min_version: '' } : {}),
+                    ...(v === 'required_kb' ? { match_type: 'exact' as BaselineMatchType } : {}),
                   })}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="required">Required</SelectItem>
                     <SelectItem value="prohibited">Prohibited</SelectItem>
+                    <SelectItem value="required_kb">Update installed (KB)</SelectItem>
                   </SelectContent>
                 </Select>
                 <Input
                   value={r.package_match}
                   onChange={(e) => updateRule(i, { package_match: e.target.value })}
-                  placeholder="e.g. Google Chrome"
+                  placeholder={r.rule_type === 'required_kb' ? 'KB5034441 (or several: any counts)' : 'e.g. Google Chrome'}
                 />
                 <Select
                   value={r.match_type}
+                  disabled={r.rule_type === 'required_kb'}
                   onValueChange={(v) => updateRule(i, { match_type: v as BaselineMatchType })}
                 >
                   <SelectTrigger><SelectValue /></SelectTrigger>
@@ -485,7 +488,7 @@ export function BaselineFormDialog({
                   value={r.min_version}
                   onChange={(e) => updateRule(i, { min_version: e.target.value })}
                   placeholder="optional, e.g. 150.0"
-                  disabled={r.rule_type === 'prohibited'}
+                  disabled={r.rule_type === 'prohibited' || r.rule_type === 'required_kb'}
                 />
                 <Select
                   value={r.severity}

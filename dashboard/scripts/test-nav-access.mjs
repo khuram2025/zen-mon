@@ -177,9 +177,9 @@ const visible = (perms) => {
   assert.equal(group.label, 'Inventory & Compliance')
   assert.equal(group.short, 'Inventory', 'UI-23: the collapsed rail names the module, not its first tab')
   assert.notEqual(group.short, group.items[1].label)
-  assert.deepEqual(group.items.map((i) => i.label), ['Overview', 'Assets', 'Operating Systems', 'Software', 'Services', 'Hardware', 'Changes', 'Inventory Settings'])
+  assert.deepEqual(group.items.map((i) => i.label), ['Overview', 'Assets', 'Operating Systems', 'Software', 'Patches', 'Services', 'Hardware', 'Changes', 'Inventory Settings'])
   assert.deepEqual(group.items.map((i) => i.to), [
-    '/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/services', '/inventory/hardware', '/inventory/changes', '/inventory/settings',
+    '/inventory', '/inventory/assets', '/inventory/os', '/inventory/software', '/inventory/patches', '/inventory/services', '/inventory/hardware', '/inventory/changes', '/inventory/settings',
   ])
   // "Inventory" means one thing: the Servers row is All Servers (same route).
   const servers = NAV_GROUPS.find((g) => g.id === 'servers').items

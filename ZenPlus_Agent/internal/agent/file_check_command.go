@@ -42,28 +42,62 @@ func runFileCheck(ctx context.Context, cmd model.Command, local config.FileCheck
 		return model.CommandResult{Success: false, ErrorMessage: "command expired before execution"}
 	}
 	paths, ok := fileCheckPaths(cmd.Params)
-	if !ok {
-		return model.CommandResult{Success: false, ErrorMessage: "file_check needs params.paths: 1 to 10 paths"}
+	keys, keysOK := fileCheckRegistry(cmd.Params)
+	if !ok || !keysOK || len(paths)+len(keys) == 0 {
+		return model.CommandResult{Success: false, ErrorMessage: "file_check needs params.paths and/or params.registry: up to 10 each"}
 	}
 	checkCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	results := collectors.CheckFiles(checkCtx, paths, fileCheckHashes(cmd.Params), local)
-	return model.CommandResult{Success: true, Output: map[string]any{"files": results, "checked_at": time.Now().UTC().Format(time.RFC3339)}}
+	out := map[string]any{"files": collectors.CheckFiles(checkCtx, paths, fileCheckHashes(cmd.Params), local)}
+	if len(keys) > 0 {
+		out["registry"] = collectors.CheckRegistry(checkCtx, keys, local)
+	}
+	out["checked_at"] = time.Now().UTC().Format(time.RFC3339)
+	return model.CommandResult{Success: true, Output: out}
+}
+
+// fileCheckRegistry: params.registry = [{"key": "HKLM\\...", "value": "..."}] (1.18.0).
+func fileCheckRegistry(params map[string]any) ([]collectors.RegistryCheck, bool) {
+	raw, present := params["registry"]
+	if !present {
+		return nil, true
+	}
+	list, _ := raw.([]any)
+	if len(list) > collectors.FileCheckMaxPaths {
+		return nil, false
+	}
+	out := make([]collectors.RegistryCheck, 0, len(list))
+	for _, v := range list {
+		m, ok := v.(map[string]any)
+		key, _ := m["key"].(string)
+		value, _ := m["value"].(string)
+		if !ok || key == "" {
+			return nil, false
+		}
+		out = append(out, collectors.RegistryCheck{Key: key, Value: value})
+	}
+	return out, true
 }
 
 func busyFileCheck(cmd model.Command) model.CommandResult {
 	paths, _ := fileCheckPaths(cmd.Params)
+	const busy = "limit: another file check is running on this server"
+	now := time.Now().UTC().Format(time.RFC3339)
 	files := make([]collectors.FileCheckResult, 0, len(paths))
 	for _, p := range paths {
-		files = append(files, collectors.FileCheckResult{Path: p, State: collectors.FileCouldNotCheck,
-			Reason: "limit: another file check is running on this server", CheckedAt: time.Now().UTC().Format(time.RFC3339)})
+		files = append(files, collectors.FileCheckResult{Path: p, State: collectors.FileCouldNotCheck, Reason: busy, CheckedAt: now})
 	}
-	return model.CommandResult{Success: true, Output: map[string]any{"files": files, "checked_at": time.Now().UTC().Format(time.RFC3339)}}
+	keys, _ := fileCheckRegistry(cmd.Params)
+	registry := make([]collectors.RegistryResult, 0, len(keys))
+	for _, k := range keys {
+		registry = append(registry, collectors.RegistryResult{Key: k.Key, Value: k.Value, State: collectors.FileCouldNotCheck, Reason: busy, CheckedAt: now})
+	}
+	return model.CommandResult{Success: true, Output: map[string]any{"files": files, "registry": registry, "checked_at": now}}
 }
 
 func fileCheckPaths(params map[string]any) ([]string, bool) {
 	raw, _ := params["paths"].([]any)
-	if len(raw) == 0 || len(raw) > collectors.FileCheckMaxPaths {
+	if len(raw) > collectors.FileCheckMaxPaths {
 		return nil, false
 	}
 	out := make([]string, 0, len(raw))

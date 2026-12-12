@@ -132,10 +132,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install "$(grep -E '^clickhouse-connect==' server/requirements.txt)"
+      - run: python -m pip install "$(grep -E '^clickhouse-connect==' server/requirements.txt)" "$(grep -E '^sqlalchemy\[asyncio\]==' server/requirements.txt)"
       - run: python scripts/dev/clickhouse-upgrade/run.py
       - run: python scripts/dev/clickhouse-upgrade/view_repair_test.py
       - run: python scripts/dev/clickhouse-upgrade/fleet_runs_test.py
+      - run: python scripts/dev/clickhouse-upgrade/fleet_search_test.py
       - run: sudo -E env "PATH=$PATH" python scripts/dev/clickhouse-upgrade/hook_test.py
 
   poller:

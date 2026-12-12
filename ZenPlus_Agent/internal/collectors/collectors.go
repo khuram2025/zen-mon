@@ -81,6 +81,13 @@ var procState = struct {
 
 // due reports whether a collector configured for every interval seconds
 // should run now, and records the run. interval <= 0 means "every tick".
+// forgetRun makes a collector due on the next cycle.
+func forgetRun(name string) {
+	lastRun.Lock()
+	delete(lastRun.at, name)
+	lastRun.Unlock()
+}
+
 func due(name string, interval int, now time.Time) bool {
 	if interval <= 0 {
 		return true
@@ -194,8 +201,14 @@ func CollectWithEventCursors(ctx context.Context, cfg config.Config, cursors map
 			}
 		})
 	}
+	// A newly installed update or a restart that became due is inventoried
+	// at once, not at the next 6-hourly cycle (patch_inventory_v1).
+	if cfg.Collectors.Inventory.Enabled && cfg.Collectors.PatchInventory.Updates && runtime.GOOS == "windows" &&
+		updatesChangedSince(now) {
+		forgetRun("inventory")
+	}
 	if cfg.Collectors.Inventory.Enabled && due("inventory", cfg.Collectors.Inventory.IntervalSeconds, now) {
-		run("inventory", func() { collectInventory(ctx, &r) })
+		run("inventory", func() { collectInventory(ctx, &r, cfg.Collectors.PatchInventory) })
 	}
 	// Restart evidence recorded by the agent itself (Linux), independent of
 	// the event-log policy; empty unless StartLifecycle found a new boot.
@@ -879,7 +892,7 @@ func eventLogQueries(cfg config.EventLogConfig) ([]eventLogQuery, error) {
 	return queries, nil
 }
 
-func collectInventory(ctx context.Context, r *Result) {
+func collectInventory(ctx context.Context, r *Result, patches config.PatchInventoryConfig) {
 	info, err := host.InfoWithContext(ctx)
 	if err == nil && info != nil {
 		osInfo := map[string]any{
@@ -903,6 +916,21 @@ func collectInventory(ctx context.Context, r *Result) {
 			r.Errors["software_inventory"] = err.Error()
 		} else if len(software) > 0 {
 			r.Inventory["software"] = software
+		}
+		// Each list only while the controller's policy turns it on.
+		if patches.Updates {
+			if updates, err := collectUpdates(ctx); err != nil {
+				r.Errors["update_inventory"] = truncateUTF8(err.Error(), 256)
+			} else {
+				r.Inventory["updates"] = updates
+			}
+		}
+		if patches.ScheduledTasks {
+			if tasks, err := collectScheduledTasks(ctx); err != nil {
+				r.Errors["task_inventory"] = truncateUTF8(err.Error(), 256)
+			} else {
+				r.Inventory["scheduled_tasks"] = tasks
+			}
 		}
 	}
 }

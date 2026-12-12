@@ -192,11 +192,25 @@ async def evaluate_server(db: AsyncSession, server_id: str, commit: bool = True)
         {"sid": server_id},
     )).all()]
 
-    summary = {"evaluated": len(rules), "compliant": 0, "missing": 0, "outdated": 0, "prohibited": 0}
+    summary = {"evaluated": len(rules), "compliant": 0, "missing": 0, "outdated": 0, "prohibited": 0,
+               "not_evaluated": 0}
     applicable_rule_ids: list[str] = []
+    kb_state: Any = ...
 
     for rule in rules:
-        outcome = _evaluate_rule(rule, software)
+        if rule["rule_type"] == "required_kb":
+            # Installed updates (patch_inventory): no current list means the
+            # rule is not evaluated (its result row is dropped below), never
+            # "missing".
+            from app.services import patch_inventory
+            if kb_state is ...:
+                kb_state = await patch_inventory.installed_kbs(db, server_id)
+            outcome = patch_inventory.evaluate_required_kb(rule, kb_state)
+            if outcome is None:
+                summary["not_evaluated"] += 1
+                continue
+        else:
+            outcome = _evaluate_rule(rule, software)
         summary[outcome["status"]] += 1
         applicable_rule_ids.append(str(rule["id"]))
 
@@ -234,7 +248,10 @@ async def evaluate_server(db: AsyncSession, server_id: str, commit: bool = True)
         if outcome["status"] == "compliant" or not baseline.get("alerting", True):
             await resolve_server_alerts(db, server_id, dedupe)
         else:
-            if outcome["status"] == "missing":
+            if outcome["status"] == "missing" and rule["rule_type"] == "required_kb":
+                msg = (f"Baseline '{baseline['name']}': required update {rule['package_match']} "
+                       f"not installed on {server_label}")
+            elif outcome["status"] == "missing":
                 msg = f"Baseline '{baseline['name']}': required software '{rule['package_match']}' missing on {server_label}"
             elif outcome["status"] == "outdated":
                 msg = (f"Baseline '{baseline['name']}': {outcome['found_package']} "

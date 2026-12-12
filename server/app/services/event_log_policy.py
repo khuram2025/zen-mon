@@ -378,4 +378,7 @@ def validated_limits(raw: dict) -> dict:
     if process_executions.POLICY_KEY in raw:
         # The process execution record's settings, stored complete.
         raw[process_executions.POLICY_KEY] = process_executions.validated_policy(raw[process_executions.POLICY_KEY])
+    from app.services import patch_inventory
+    if patch_inventory.POLICY_KEY in raw:
+        raw[patch_inventory.POLICY_KEY] = patch_inventory.validated_policy(raw[patch_inventory.POLICY_KEY])
     return raw

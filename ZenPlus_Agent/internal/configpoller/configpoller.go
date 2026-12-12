@@ -331,7 +331,9 @@ func rejectLocalOverrides(next, current config.Config) error {
 	if next.Spool != current.Spool {
 		changed = append(changed, "spool")
 	}
-	if !slices.Equal(next.FileCheck.Allow, current.FileCheck.Allow) || !slices.Equal(next.FileCheck.Deny, current.FileCheck.Deny) {
+	if !slices.Equal(next.FileCheck.Allow, current.FileCheck.Allow) || !slices.Equal(next.FileCheck.Deny, current.FileCheck.Deny) ||
+		!slices.Equal(next.FileCheck.RegistryAllow, current.FileCheck.RegistryAllow) ||
+		!slices.Equal(next.FileCheck.RegistryDeny, current.FileCheck.RegistryDeny) {
 		changed = append(changed, "file_check")
 	}
 	if next.AgentID != current.AgentID || next.ServerID != current.ServerID {
@@ -425,6 +427,11 @@ func applyControllerConfig(current config.Config, remote model.AgentConfigRespon
 			Enabled: true, Sources: append([]string(nil), p.Sources...), Exits: p.Exits,
 			CommandLine: p.CommandLine, Hash: p.Hash, MaxEvents: p.MaxEvents, MaxBytes: p.MaxBytes,
 		}
+	}
+	// ...and the update / scheduled task lists: no policy means off.
+	next.Collectors.PatchInventory = config.PatchInventoryConfig{}
+	if p := remote.PatchInventory; p != nil {
+		next.Collectors.PatchInventory = config.PatchInventoryConfig{Updates: p.Updates, ScheduledTasks: p.ScheduledTasks}
 	}
 	applyFeatureFlag(remote.FeatureFlags, "event_details", &next.Collectors.EventLog.DetailsEnabled)
 	if next.Collectors.EventLog.DetailsEnabled {

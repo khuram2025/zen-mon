@@ -44,6 +44,7 @@ const (
 
 type FileCheckResult struct {
 	Path      string `json:"path"`
+	Pattern   string `json:"pattern,omitempty"` // the wildcard path this file matched (v2)
 	State     string `json:"state"`
 	Reason    string `json:"reason,omitempty"`
 	Kind      string `json:"kind,omitempty"` // file | directory
@@ -68,6 +69,10 @@ func CheckFiles(ctx context.Context, paths []string, extra FileCheckHashes, loca
 	out := make([]FileCheckResult, 0, len(paths))
 	budget := int64(fileCheckBudget)
 	for i, p := range paths {
+		if _, _, wild := splitPattern(p); wild && i < FileCheckMaxPaths && ctx.Err() == nil {
+			out = append(out, checkPattern(ctx, p, extra, local, &budget)...)
+			continue
+		}
 		r := FileCheckResult{Path: truncateUTF8(p, execMaxPathBytes)}
 		switch {
 		case i >= FileCheckMaxPaths:

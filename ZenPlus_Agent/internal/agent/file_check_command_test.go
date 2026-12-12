@@ -31,7 +31,8 @@ func TestFileCheckCommand(t *testing.T) {
 	if r := runFileCheck(context.Background(), model.Command{ExpiresAt: &past, Params: map[string]any{"paths": []any{`C:\x.exe`}}}, config.FileCheckConfig{}, now); r.Success {
 		t.Fatal("an expired check must not run")
 	}
-	for _, params := range []map[string]any{{}, {"paths": []any{}}, {"paths": []any{1}}, {"paths": make([]any, 11)}} {
+	for _, params := range []map[string]any{{}, {"paths": []any{}}, {"paths": []any{1}}, {"paths": make([]any, 11)},
+		{"registry": []any{"HKLM\\x"}}, {"registry": []any{map[string]any{"value": "v"}}}, {"registry": make([]any, 11)}} {
 		if r := runFileCheck(context.Background(), model.Command{Params: params}, config.FileCheckConfig{}, now); r.Success {
 			t.Fatalf("bad params accepted: %v", params)
 		}
@@ -52,6 +53,11 @@ func TestFileCheckRunsOneAtATime(t *testing.T) {
 	files := up.results["second"].Output["files"].([]collectors.FileCheckResult)
 	if files[0].State != collectors.FileCouldNotCheck || files[0].CheckedAt == "" {
 		t.Fatalf("a busy check could not check, never not_found: %+v", files)
+	}
+	r2 := runFileCheck(context.Background(), model.Command{Params: map[string]any{"registry": []any{map[string]any{"key": `HKLM\SOFTWARE\X`}}}},
+		config.FileCheckConfig{}, time.Now())
+	if !r2.Success || len(r2.Output["registry"].([]collectors.RegistryResult)) != 1 {
+		t.Fatalf("registry-only check = %+v", r2)
 	}
 	if h := fileCheckHashes(map[string]any{"hashes": []any{"md5", "sha512", 3}}); h.SHA1 || !h.MD5 {
 		t.Fatalf("hashes = %+v", h)

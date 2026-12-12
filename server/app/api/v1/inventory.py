@@ -25,6 +25,8 @@ Routes (prefix /api/v1/inventory):
     GET /services                         server services across the estate, grouped by name and classified
                                           (server_service_catalog), with the category facet
     GET /services/servers?name=           the servers that report one service, with its state there
+    GET /patches                          installed Windows updates by KB, with restart / reporting figures
+    GET /patches/servers?kb=              servers that have, lack or cannot tell about one or more KBs
     GET /trends                           daily snapshot series (200 with restricted=true for a scoped caller)
     GET /settings                         module settings (inventory.view); PUT needs inventory.manage, is audited and
                                           answers 503 (nothing saved) when its audit entry cannot be stored
@@ -356,6 +358,41 @@ async def list_service_servers(
 
 
 # ── Trends and settings ──────────────────────────────────────────────
+
+@router.get("/patches")
+async def list_patches(
+    q: Optional[str] = Query(None, max_length=64, description="KB number, title or description"),
+    page: int = Query(1, ge=1, le=iq.MAX_PAGE),
+    page_size: int = Query(iq.DEFAULT_PAGE_SIZE, ge=1, le=iq.MAX_PAGE_SIZE),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Installed Windows updates reported by current lists in scope, one row
+    per KB, with the estate's restart and reporting figures
+    (docs/patch-inventory.md)."""
+    from app.services import patch_inventory as pi
+    scope = await scoping.visible_tags(db, user)
+    out = await pi.catalog(db, scope=scope, q=q, page=page, page_size=page_size)
+    out["summary"] = await pi.summary(db, scope=scope)
+    return out
+
+
+@router.get("/patches/servers")
+async def list_patch_servers(
+    kb: str = Query(..., min_length=3, max_length=200, description="One or more KB numbers (any of them counts)"),
+    state: Optional[Literal["has", "lacks", "unknown"]] = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Every Windows server in scope against the KBs: has, lacks (a current,
+    complete list without it) or unknown (no current list, or a cut one)."""
+    from app.services import patch_inventory as pi
+    try:
+        kbs = pi.parse_kbs(kb)
+    except pi.PatchError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return await pi.kb_servers(db, kbs, scope=await scoping.visible_tags(db, user), state=state)
+
 
 @router.get("/trends", response_model=schemas.TrendsResponse)
 async def get_trends(

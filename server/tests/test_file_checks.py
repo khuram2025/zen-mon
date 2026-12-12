@@ -30,8 +30,8 @@ T = "2026-12-12T08:00:00Z"
 
 
 @pytest.mark.parametrize("paths", [
-    [], ["relative.exe"], [r"\\srv\share\x.exe"], [r"C:\x.exe:ads"], [r"C:\dir\..\x.exe"], [r"C:\x*.exe"],
-    [r"C:\x?.exe"], [r"C:/x.exe"], [r"C:\dir.\x.exe"], [r"C:\a\\b.exe"], [f"C:\\f{i}.exe" for i in range(11)], [42],
+    [], ["relative.exe"], [r"\\srv\share\x.exe"], [r"C:\x.exe:ads"], [r"C:\dir\..\x.exe"], [r"C:\*\x.exe"],
+    [r"C:\d?r\x.exe"], [r"C:\x[ab].exe"], [r"C:\dir\*:ads"], [r"C:\dir\.."], [r"C:/x.exe"], [r"C:\dir.\x.exe"], [r"C:\a\\b.exe"], [f"C:\\f{i}.exe" for i in range(11)], [42],
 ])
 def test_paths_refused(paths):
     with pytest.raises(fc.FileCheckError):
@@ -41,6 +41,45 @@ def test_paths_refused(paths):
 def test_paths_deduplicated_ignoring_case():
     assert fc.validated_paths([r" C:\inetpub\x.aspx ", r"c:\INETPUB\x.aspx", r"D:\a b\c.dll"]) == [
         r"C:\inetpub\x.aspx", r"D:\a b\c.dll"]
+
+
+def test_wildcards_only_in_the_last_part():
+    assert fc.validated_paths([r"C:\inetpub\wwwroot\*.aspx", r"C:\Windows\Temp\x?.dll"]) == [
+        r"C:\inetpub\wwwroot\*.aspx", r"C:\Windows\Temp\x?.dll"]
+    assert fc.is_pattern(r"C:\a\*.dll") and not fc.is_pattern(r"C:\a*b\x.dll".replace("*", ""))
+
+
+def test_registry_items():
+    assert fc.validated_registry(["HKLM\\SOFTWARE\\Vendor\\", {"key": r"hkey_users\S-1-5-18\Run", "value": "x"}]) == [
+        {"key": r"HKLM\SOFTWARE\Vendor"}, {"key": r"hkey_users\S-1-5-18\Run", "value": "x"}]
+    for bad in ([r"HKCU\Software"], [r"HKLM\a\\b"], [r"HKLM\*"], ["HKLM"], [{"key": r"HKLM\x", "value": "a\x01"}],
+                [f"HKLM\\k{i}" for i in range(11)]):
+        with pytest.raises(fc.FileCheckError):
+            fc.validated_registry(bad)
+
+
+def test_pattern_and_registry_answers():
+    pat = r"C:\inetpub\*.aspx"
+    out = fc.normalize_files({"files": [
+        dict(_found(r"C:\inetpub\a.aspx", sha1=SHA1), pattern=pat),
+        dict(_found(r"C:\inetpub\b.aspx"), pattern=pat),
+        {"path": pat, "pattern": pat, "state": "could_not_check",
+         "reason": "limit: more than 100 matches; the first 100 are listed"},
+        {"path": r"C:\x\*.php", "pattern": r"C:\x\*.php", "state": "not_found", "reason": "no name in the folder matches"},
+    ]}, [pat, r"C:\x\*.php", r"C:\y\*.js"], [SHA1])
+    assert out[0]["state"] == "found" and len(out[0]["matches"]) == 2 and out[0]["matched"] is True
+    assert "first 100" in out[0]["reason"]
+    assert out[1]["state"] == "not_found" and out[1]["matches"] == []
+    assert out[2]["state"] == "could_not_check", "a pattern the agent did not answer was not checked"
+    old = fc.normalize_files({"files": []}, [pat], v2=False)[0]
+    assert old["state"] == "unavailable" and old["reason"] == fc.OLD_AGENT_REASON
+    reg = fc.normalize_registry({"registry": [
+        {"key": r"HKLM\SOFTWARE\X", "state": "found", "subkeys": 2, "values": 3, "last_write": T, "data": "never"},
+        {"key": r"HKLM\SOFTWARE\X", "value": "Run", "state": "found", "value_type": "string", "value_size": 40}]},
+        [{"key": r"HKLM\SOFTWARE\X"}, {"key": r"HKLM\SOFTWARE\X", "value": "Run"}, {"key": r"HKU\.DEFAULT"}])
+    assert reg[0]["subkeys"] == 2 and "data" not in reg[0] and reg[1]["value_size"] == 40
+    assert reg[2]["state"] == "could_not_check"
+    assert fc.normalize_registry({}, [{"key": "HKLM\\X"}], v2=False)[0]["state"] == "unavailable"
 
 
 def test_hashes():
@@ -95,6 +134,37 @@ def test_summary_counts_unanswered_servers_for_every_path():
     assert s["servers"] == {"pending": 1, "answered": 1, "could_not_check": 1, "unavailable": 1}
     assert s["paths"][0] == {"path": "P1", "pending": 1, "found": 1, "not_found": 0, "could_not_check": 1,
                              "unavailable": 1, "matched": 1}
+
+
+def test_v1_agents_get_exact_paths_only(pg_db, as_agent):
+    db = pg_db
+    v1, v1_aid = _server(db, "fc-v1")
+    v2, v2_aid = _server(db, "fc-v2", caps=(fc.CAPABILITY, fc.CAPABILITY_V2))
+    pat_only, _ = _server(db, "fc-v1-pat")
+    exact, pat = r"C:\Windows\cmd.exe", r"C:\inetpub\*.aspx"
+    with api_client(db, role="admin", username="fc-v2", persist_user=True) as c:
+        r = c.post("/api/v1/agent-fleet/file-checks", json={
+            "server_ids": [v1, v2], "paths": [exact, pat], "registry": [r"HKLM\SOFTWARE\Evil"]})
+        assert r.status_code == 200, r.text
+        cid = r.json()["id"]
+        p1 = json.loads(db.scalar("SELECT params::text FROM agent_commands WHERE id = $1::uuid", _command(db, v1, cid)))
+        p2 = json.loads(db.scalar("SELECT params::text FROM agent_commands WHERE id = $1::uuid", _command(db, v2, cid)))
+        assert p1["paths"] == [exact] and "registry" not in p1
+        assert p2["paths"] == [exact, pat] and p2["registry"] == [{"key": r"HKLM\SOFTWARE\Evil"}]
+        _answer(c, v1_aid, _command(db, v1, cid), {"success": True, "output": {"files": [_found(exact)]}})
+        _answer(c, v2_aid, _command(db, v2, cid), {"success": True, "output": {
+            "files": [_found(exact), dict(_found(r"C:\inetpub\s.aspx"), pattern=pat)],
+            "registry": [{"key": r"HKLM\SOFTWARE\Evil", "state": "not_found", "checked_at": T}]}})
+        got = c.get(f"/api/v1/agent-fleet/file-checks/{cid}").json()
+        assert db.scalar("SELECT count(*) FROM agent_commands WHERE params ? 'registry' OR params ? 'paths'") == 0
+        only = c.post("/api/v1/agent-fleet/file-checks", json={"server_ids": [pat_only], "paths": [pat]}).json()
+        t = c.get(f"/api/v1/agent-fleet/file-checks/{only['id']}").json()["targets"][0]
+        assert (t["state"], t["reason"]) == ("unavailable", fc.OLD_AGENT_REASON), "nothing to ask an old agent"
+    by = {t["server_id"]: t for t in got["targets"]}
+    assert [f["state"] for f in by[v1]["files"]] == ["found", "unavailable"]
+    assert by[v1]["registry"][0]["state"] == "unavailable"
+    assert by[v2]["files"][1]["matches"][0]["path"] == r"C:\inetpub\s.aspx"
+    assert got["summary"]["registry"][0]["not_found"] == 1 and got["summary"]["registry"][0]["unavailable"] == 1
 
 
 def test_sweeper_is_scheduled():

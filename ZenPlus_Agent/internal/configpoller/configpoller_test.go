@@ -618,3 +618,34 @@ func TestProcessExecutionPolicyIsControllerOwned(t *testing.T) {
 		t.Fatal("absent policy must mean off")
 	}
 }
+
+func TestPatchInventoryPolicyIsControllerOwned(t *testing.T) {
+	base := `{"config_version":3,"policy_id":"p","etag":"e","metric_interval_s":30,"upload_interval_s":60,` +
+		`"process_top_n":25,"service_watchlist":[],"process_watchlist":[],"event_log_filters":[],"disk_ignore":[],` +
+		`"network_ignore":[],"cardinality_limits":{},"feature_flags":{},"update_ring":"stable","signed_at":"2026-12-12T00:00:00Z"`
+	// A policy saved before 1.25.56 sends no block: both lists stay off.
+	old, err := decodeConfig([]byte(base+`}`), config.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.Collectors.PatchInventory.Updates || old.Collectors.PatchInventory.ScheduledTasks {
+		t.Fatal("no policy must mean off")
+	}
+	if !config.Default().Collectors.Inventory.Enabled || config.Default().Collectors.PatchInventory != (config.PatchInventoryConfig{}) {
+		t.Fatal("inventory on by default must not turn on the update or task lists")
+	}
+	got, err := decodeConfig([]byte(base+`,"patch_inventory":{"updates":true,"scheduled_tasks":false}}`), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Collectors.PatchInventory.Updates || got.Collectors.PatchInventory.ScheduledTasks {
+		t.Fatalf("policy not applied: %+v", got.Collectors.PatchInventory)
+	}
+	off, err := decodeConfig([]byte(base+`}`), got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Collectors.PatchInventory.Updates {
+		t.Fatal("a removed policy must turn the list off")
+	}
+}

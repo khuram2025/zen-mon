@@ -1545,6 +1545,18 @@ async def ingest_host_metric_batch(
             logger.exception("Inventory metric upsert failed")
             raise HostMetricStorageError("inventory") from exc
 
+    # Installed updates and scheduled tasks (patch_inventory_v1, when the
+    # policy turns them on). A new update list re-evaluates baselines.
+    if isinstance(batch.inventory, dict) and (
+            "updates" in batch.inventory or "scheduled_tasks" in batch.inventory):
+        from app.services import patch_inventory
+        try:
+            if await patch_inventory.store(db, server_id, batch.inventory):
+                software_updated = True
+        except Exception as exc:
+            logger.exception("Patch inventory upsert failed")
+            raise HostMetricStorageError("inventory") from exc
+
     # The execution record's source health (its own queue on the agent sends
     # it even while no process starts).
     if isinstance(batch.inventory, dict) and process_executions.POLICY_KEY in batch.inventory:

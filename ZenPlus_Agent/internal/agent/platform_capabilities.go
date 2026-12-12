@@ -22,7 +22,7 @@ func platformCapabilities(goos string) []string {
 	case "linux":
 		return []string{systemdServicesCapability}
 	case "windows":
-		return []string{processExecCapability, collectors.FileCheckCapability}
+		return []string{processExecCapability, collectors.FileCheckCapability, collectors.FileCheckV2Capability, collectors.PatchInventoryCapability}
 	}
 	return nil
 }
