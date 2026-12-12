@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
+import { regionalQuery } from './components/RegionalTimeGate'
 import { ToastViewport } from './components/ui/Toast'
 import { resetQueryCacheOnSessionChange, useAuth } from './stores/auth'
 import '@fontsource-variable/inter'
@@ -23,6 +24,7 @@ const queryClient = new QueryClient({
 // Responses depend on who asked (Inventory is tag-scoped per caller) and query keys carry no identity: when the
 // signed-in user changes or the token goes away, nothing fetched for the previous session may be shown to the next.
 resetQueryCacheOnSessionChange(useAuth, queryClient)
+if (useAuth.getState().token) void queryClient.prefetchQuery(regionalQuery)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

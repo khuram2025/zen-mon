@@ -236,8 +236,8 @@ export function NetworkSecurityDashboard() {
   const nfOpts = { keepPrevious: false } as const
   const nfOverviewQ = useNfQuery<NetflowOverview>('/netflow/overview', { minutes: range.minutes }, { ...nfOpts, refetchInterval: 30_000 })
   const nfSeriesQ = useNfQuery<NetflowPoint[]>('/netflow/timeseries', { minutes: range.minutes, points: 48 }, { ...nfOpts, refetchInterval: 30_000 })
-  const talkersQ = useNfQuery<TopTalker[]>('/netflow/top-talkers', { minutes: range.minutes, limit: 6 }, { ...nfOpts, refetchInterval: 60_000 })
-  const protocolsQ = useNfQuery<ProtocolRow[]>('/netflow/protocols', { minutes: range.minutes }, { ...nfOpts, refetchInterval: 60_000 })
+  const talkersQ = useNfQuery<TopTalker[]>('/netflow/top-talkers', { minutes: range.minutes, limit: 6, overview: 1 }, { ...nfOpts, refetchInterval: 60_000 })
+  const protocolsQ = useNfQuery<ProtocolRow[]>('/netflow/protocols', { minutes: range.minutes, overview: 1 }, { ...nfOpts, refetchInterval: 60_000 })
   // Findings recorded by the detection engine, seen in the range (not an ad-hoc raw scan).
   // Enough rows to group the same activity seen by several exporters (one row per subject).
   const findingsQ = useNfQuery<FindingsResponse>('/netflow/findings', { hours: range.hours, status: 'active', limit: 60 }, { ...nfOpts, refetchInterval: 120_000 })

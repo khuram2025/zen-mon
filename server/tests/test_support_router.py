@@ -132,3 +132,7 @@ def test_delete_bundle_rejects_running_job(client, as_admin, fake_jobs):
 def test_delete_bundle_404_for_unknown(client, as_admin, fake_jobs):
     r = client.delete("/api/v1/support/bundles/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
     assert r.status_code == 404
+
+
+def test_performance_snapshot_requires_admin(client, as_viewer):
+    assert client.get("/api/v1/support/performance").status_code == 403

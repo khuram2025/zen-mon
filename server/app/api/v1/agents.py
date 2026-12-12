@@ -44,7 +44,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.client_ip import client_ip
-from app.core.database import get_db, get_clickhouse_client
+from app.core.database import POOL_SIZE, get_db, get_clickhouse_client
 from app.schemas.agent import (
     AgentCommandPoll,
     AgentCommandResult,
@@ -71,6 +71,7 @@ from app.services.host_metric_service import (
     HOST_TELEMETRY_KINDS,
     HostMetricStorageError,
     ingest_host_metric_batch,
+    valid_service_numbers,
 )
 
 router = APIRouter(prefix="/agents", tags=["Agents (runtime)"])
@@ -1198,7 +1199,27 @@ def agent_bool_flags(flags: dict) -> dict[str, bool]:
 
 # ── Results ingestion ────────────────────────────────────────────────
 
-@router.post("/results/host", response_model=AgentResultsResponse)
+# A claim pins a connection until all stores have answered. Limit admission
+# before authentication checks out a connection. Each worker has 20 + 10
+# slots. Keep at least 14 out of reach of host uploads even on storage stalls.
+_HOST_UPLOAD_SLOTS = asyncio.BoundedSemaphore(max(1, POOL_SIZE - 4))
+_HOST_UPLOAD_WAIT_S = 2.0
+
+
+async def _host_upload_slot():
+    try:
+        await asyncio.wait_for(_HOST_UPLOAD_SLOTS.acquire(), _HOST_UPLOAD_WAIT_S)
+    except TimeoutError as exc:
+        raise HTTPException(503, "Host telemetry busy; retry the same batch",
+                            headers={"Retry-After": "2"}) from exc
+    try:
+        yield
+    finally:
+        _HOST_UPLOAD_SLOTS.release()
+
+
+@router.post("/results/host", response_model=AgentResultsResponse,
+             dependencies=[Depends(_host_upload_slot)])
 async def post_results(
     data: AgentResultsBatch,
     db: AsyncSession = Depends(get_db),
@@ -1381,7 +1402,9 @@ async def post_results(
     # Server module is delivering host signals.  Keep last_metric_at stable for
     # agent_health-only batches so heartbeat and host readiness remain distinct.
     has_host_telemetry = any(
-        sample.kind in HOST_TELEMETRY_KINDS for sample in data.metrics
+        sample.kind in HOST_TELEMETRY_KINDS
+        and (sample.kind != "service_state" or valid_service_numbers(sample.data))
+        for sample in data.metrics
     )
     await db.execute(
         text("""UPDATE agents SET last_metric_at = CASE WHEN :has_host_telemetry

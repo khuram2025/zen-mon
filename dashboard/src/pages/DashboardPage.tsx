@@ -234,7 +234,7 @@ export function DashboardPage() {
   // Ranked by all traffic a host took part in (sent + received), stated in the card header.
   const talkers = useQuery<TopTalker[]>({
     queryKey: ['noc', 'nf-talkers', range.minutes, 'total'],
-    queryFn: async () => (await api.get(`/netflow/top-talkers?minutes=${range.minutes}&limit=6&by=total`)).data,
+    queryFn: async () => (await api.get(`/netflow/top-talkers?minutes=${range.minutes}&limit=6&by=total&overview=true`)).data,
     refetchInterval: 60_000,
     enabled: canNetflow,
   }).data
