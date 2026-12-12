@@ -6,7 +6,7 @@
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
-  Activity, Bell, Bot, ClipboardCheck, Cpu, Gauge, ScrollText, Server as ServerIcon, Wrench,
+  Activity, Bell, Bot, ClipboardCheck, Cpu, Gauge, History, ScrollText, Server as ServerIcon, Wrench,
 } from 'lucide-react'
 import { api } from '@/lib/api'
 import type {
@@ -24,6 +24,7 @@ export const TABS = [
   { key: 'system', label: 'System', icon: ServerIcon },
   { key: 'events', label: 'Events', icon: ScrollText },
   { key: 'alerts', label: 'Alerts', icon: Bell },
+  { key: 'timeline', label: 'Timeline', icon: History },
   { key: 'compliance', label: 'Compliance', icon: ClipboardCheck },
   { key: 'agent', label: 'Agent', icon: Bot },
 ] as const

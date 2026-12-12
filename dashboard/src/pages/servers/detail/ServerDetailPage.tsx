@@ -1,7 +1,7 @@
 /** Server detail: one monitored server.
  *
  *  Tabs: Overview · Performance · Processes · Services · System · Events ·
- *  Alerts · Compliance · Agent. The header (identity, health, live tiles)
+ *  Alerts · Timeline · Compliance · Agent. The header (identity, health, live tiles)
  *  stays above every tab; the tab bar sticks while scrolling and carries a
  *  count wherever something needs attention. */
 
@@ -34,6 +34,7 @@ import { ComplianceTab } from './tabs/ComplianceTab'
 import { PatchesPanel } from './tabs/PatchesPanel'
 import { FileChangesPanel } from './tabs/FileChangesPanel'
 import { AgentTab } from './tabs/AgentTab'
+import { TimelineTab } from './tabs/TimelineTab'
 
 function TabNav({ tab, go, badges }: {
   tab: TabKey
@@ -203,6 +204,7 @@ export function ServerDetailPage() {
         {tab === 'system' && <SystemTab server={server} sub={sub} setSub={setSub} />}
         {tab === 'events' && <EventsTab server={server} />}
         {tab === 'alerts' && <AlertsTab server={server} />}
+        {tab === 'timeline' && <TimelineTab server={server} />}
         {tab === 'compliance' && <div className="space-y-4"><ComplianceTab server={server} /><PatchesPanel server={server} /><FileChangesPanel server={server} /></div>}
         {tab === 'agent' && (
           <AgentTab
