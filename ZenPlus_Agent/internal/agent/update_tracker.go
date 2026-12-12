@@ -32,6 +32,7 @@ var (
 
 const (
 	updateRetryCooldown = time.Hour
+	setupHandoffWindow  = 2 * time.Minute
 	updateLogTailBytes  = 600
 
 	changeUpgrade = "upgrade"
@@ -81,6 +82,9 @@ type updateTracker struct {
 	mu       sync.Mutex
 	status   *model.UpdateStatus
 	inFlight bool
+	// Setup is detached. It takes a few seconds to stop this service.
+	activeUpgrade string
+	handoffUntil  time.Time
 }
 
 func newUpdateTracker(stateDir, logDir, currentVersion string) *updateTracker {
@@ -244,8 +248,14 @@ func flavorName(flavor string) string {
 func (t *updateTracker) start(ctx context.Context, attempt updateAttempt, explicit bool, logf func(string, ...any),
 	fetch func() (selfupdate.Manifest, error), apply func(selfupdate.Manifest, string) error) error {
 	t.mu.Lock()
-	if t.inFlight {
+	if t.inFlight || t.now().Before(t.handoffUntil) {
+		// A heartbeat and its command poll can carry the same upgrade.
+		// Acknowledge the existing request without launching Setup again.
+		same := attempt.Kind == changeUpgrade && attempt.TargetVersion != "" && t.activeUpgrade == attempt.TargetVersion
 		t.mu.Unlock()
+		if same {
+			return nil
+		}
 		return errChangeInProgress
 	}
 	if a, ok := t.load(); ok && !explicit && a.key() == attempt.key() && t.now().Sub(a.StartedAt) < updateRetryCooldown {
@@ -253,6 +263,10 @@ func (t *updateTracker) start(ctx context.Context, attempt updateAttempt, explic
 		return errRetryCooldown // its failure is already being reported
 	}
 	t.inFlight = true
+	t.activeUpgrade = ""
+	if attempt.Kind == changeUpgrade {
+		t.activeUpgrade = attempt.TargetVersion
+	}
 	t.mu.Unlock()
 
 	attempt.StartedAt = t.now()
@@ -264,6 +278,11 @@ func (t *updateTracker) start(ctx context.Context, attempt updateAttempt, explic
 		defer func() {
 			t.mu.Lock()
 			t.inFlight = false
+			if attempt.SetupLaunched && attempt.Error == "" && attempt.Kind == changeUpgrade {
+				t.handoffUntil = t.now().Add(setupHandoffWindow)
+			} else {
+				t.activeUpgrade = ""
+			}
 			t.mu.Unlock()
 		}()
 		fail := func(err error) {

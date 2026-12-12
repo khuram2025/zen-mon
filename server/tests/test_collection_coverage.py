@@ -323,3 +323,48 @@ def test_rule_api_accepts_agent_data_lost(pg_db):
         assert c.post("/api/v1/alert-rules", json=body).status_code == 201
         bad = c.post("/api/v1/alert-rules", json={**body, "threshold": 0})
         assert bad.status_code == 422 and "collections" in bad.json()["detail"]
+
+
+@pytest.mark.parametrize("version", ["1.14.3", "1.14.4", "1.19.0"])
+def test_fleet_upgrade_is_offered_once_per_heartbeat(pg_db, as_agent, version):
+    db = pg_db
+    _, aid = add_agent_server(db)
+    target = "1.19.1"
+    db.execute("INSERT INTO agent_packages (platform, arch, version, channel, file_name, file_size, "
+               "sha256, download_path) VALUES ('windows','amd64',$1,'stable','setup.exe',1,repeat('a',64),'/setup.exe')",
+               target)
+    headers = {"X-Agent-Id": aid}
+    with api_client(db, role="admin", persist_user=True, username="fleet-upgrade") as c:
+        def beat(current=version):
+            r = c.post("/api/v1/agents/heartbeat", json={"version": current}, headers=headers)
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        assert beat()["desired_version"] is None
+        r = c.post("/api/v1/agent-fleet/bulk", json={
+            "agent_ids": [aid], "action": "trigger_upgrade", "target_version": target,
+        })
+        assert r.status_code == 200 and r.json()["affected"] == 1, r.text
+        # The old agent starts desired_version before it polls commands.
+        queued = beat()
+        assert queued["has_commands"] and queued["desired_version"] is None
+        poll = c.post("/api/v1/agents/commands/poll", headers=headers)
+        assert poll.status_code == 200, poll.text
+        commands = poll.json()["commands"]
+        assert len(commands) == 1 and commands[0]["command"] == "upgrade_agent"
+        assert commands[0]["params"]["version"] == target
+        sent = beat()
+        assert sent["has_commands"] and sent["desired_version"] is None
+        assert db.scalar("SELECT desired_version FROM agents WHERE id=$1", aid) == target
+        # If the command fails, the agent's ordinary retry cooldown still applies.
+        db.execute("UPDATE agent_commands SET status='failed' WHERE agent_id=$1", aid)
+        failed = beat()
+        assert not failed["has_commands"] and failed["desired_version"] == target
+        db.execute("INSERT INTO agent_commands(agent_id,command) VALUES ($1,'status')", aid)
+        unrelated = beat()
+        assert unrelated["has_commands"] and unrelated["desired_version"] == target
+        db.execute("UPDATE agent_commands SET status='queued', expires_at=now()-interval '1 second' "
+                   "WHERE agent_id=$1 AND command='upgrade_agent'", aid)
+        assert beat()["desired_version"] == target
+        assert beat(target)["desired_version"] is None
+        assert db.scalar("SELECT desired_version FROM agents WHERE id=$1", aid) is None

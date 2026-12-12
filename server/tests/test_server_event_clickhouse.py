@@ -89,3 +89,33 @@ def test_fleet_scale_group_query_uses_server_scope(isolated_ch):
     data=events.query_groups(isolated_ch,servers[500],stamp-timedelta(minutes=1),stamp+timedelta(minutes=1),level=None,channel=None,search="",limit=50,offset=0)
     assert data["total_events"]==100 and data["total_groups"]==5
     print(f"event fleet fixture: servers=1000 raw_rows=200000 load_s={loaded-started:.3f} scoped_query_s={time.monotonic()-loaded:.3f}")
+
+
+def test_linux_lifecycle_evidence_is_not_a_windows_event(isolated_ch):
+    from app.services import server_timeline
+
+    sid, aid = str(uuid4()), str(uuid4())
+    stamp = datetime.now(timezone.utc) - timedelta(minutes=1)
+    cases = [
+        ("System", "zenplus-agent", 12),
+        ("System", "zenplus-agent", 13),
+        ("System", "ZenPlus-Agent", 41),
+        ("System", "Microsoft-Windows-Kernel-General", 12),
+        ("System", "Microsoft-Windows-Kernel-Power", 41),
+        ("System", "zenplus-agent", 100),
+        ("Application", "zenplus-agent", 13),
+    ]
+    rows = [
+        {"event_time": stamp, "record_id": n, "log_name": channel, "provider": provider,
+         "event_id": eid, "level": "information", "message": "fixture"}
+        for n, (channel, provider, eid) in enumerate(cases, 1)
+    ]
+    events.insert_details(isolated_ch, aid, sid, rows)
+    params = dict(server_id=sid, since=stamp - timedelta(minutes=1),
+                  until=stamp + timedelta(minutes=1), limit=20)
+    result = isolated_ch.query(server_timeline.events_sql("events"), parameters=params)
+    actual = sorted((r["log_name"].lower(), r["provider"].lower(), r["event_id"])
+                    for r in result.named_results())
+    expected = sorted((channel.lower(), provider.lower(), eid) for channel, provider, eid in cases[3:])
+    assert actual == expected
+    assert [events.lifecycle_kind(r) for r in rows[:3]] == ["restart", "shutdown", "unexpected_restart"]

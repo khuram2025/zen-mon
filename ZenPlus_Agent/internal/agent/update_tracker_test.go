@@ -125,3 +125,53 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition not met in time")
 }
+
+func TestUpgradeDuplicateWhileDownloadingAndStartingSetup(t *testing.T) {
+	dir := t.TempDir()
+	tr := newUpdateTracker(dir, dir, "1.19.0")
+	logf := func(string, ...any) {}
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	fetch := func() (selfupdate.Manifest, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return selfupdate.Manifest{LatestVersion: "1.19.1"}, nil
+	}
+	apply := func(selfupdate.Manifest, string) error { return nil }
+	request := func(kind, target string) error {
+		return tr.start(context.Background(), updateAttempt{
+			Kind: kind, TargetVersion: target, TargetFlavor: selfupdate.FlavorFull,
+		}, true, logf, fetch, apply)
+	}
+	if err := request(changeUpgrade, "1.19.1"); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	duplicate := request(changeUpgrade, "1.19.1")
+	conflict := request(changeUpgrade, "1.19.2")
+	profile := request(changeProfile, "1.19.1")
+	close(release)
+	waitFor(t, func() bool { tr.mu.Lock(); defer tr.mu.Unlock(); return !tr.inFlight })
+	if duplicate != nil || conflict != errChangeInProgress || profile != errChangeInProgress {
+		t.Fatalf("duplicate=%v, different version=%v, profile=%v", duplicate, conflict, profile)
+	}
+	// The launcher has returned, but Setup has not stopped the service yet.
+	if err := request(changeUpgrade, "1.19.1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { tr.mu.Lock(); defer tr.mu.Unlock(); return !tr.inFlight })
+	if calls.Load() != 1 || tr.Status().State != "installing" {
+		t.Fatalf("fetch count=%d, status=%+v", calls.Load(), tr.Status())
+	}
+	// A stalled launcher must not block an explicit retry indefinitely.
+	tr.now = func() time.Time { return time.Now().UTC().Add(5 * time.Minute) }
+	if err := request(changeUpgrade, "1.19.1"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { tr.mu.Lock(); defer tr.mu.Unlock(); return !tr.inFlight })
+	if calls.Load() != 2 {
+		t.Fatal("explicit retry did not run after the setup window")
+	}
+}
