@@ -297,7 +297,7 @@ export interface RumRelease {
   first_seen?: string | null
 }
 
-export type RumVitalDimension = 'view_name' | 'device_type' | 'browser' | 'browser_version' | 'os' | 'country' | 'connection_type' | 'service_version'
+export type RumVitalDimension = 'view_name' | 'device_type' | 'browser' | 'browser_version' | 'os' | 'country' | 'connection_type' | 'service_version' | 'client_ip'
 
 export interface RumVitalDistribution {
   samples: number
@@ -346,6 +346,8 @@ export interface RumVitalsResponse {
     rows: RumVitalBreakdownRow[]
   }
   attribution: Record<'lcp' | 'cls' | 'inp', RumVitalAttribution[]>
+  /** Finalized samples of each vital, and how many of them carry an attributed element. */
+  attribution_coverage?: Record<'lcp' | 'cls' | 'inp', { samples: number; attributed: number }>
   releases: Array<{ service_version: string; first_seen: string; views: number }>
 }
 
@@ -378,13 +380,57 @@ export interface RumTimeseries {
   series: RumTimeseriesPoint[]
 }
 
-export interface RumListResponse<T> {
+export interface RumListResponse<T, S = never> {
   total: number
   page: number
   page_size: number
   items: T[]
   coverage?: RumCoverage
   sampling?: RumSamplingMetadata
+  /** Errors explorer with counts=1: groups each state filter returns (null above the count limit). */
+  status_counts?: RumErrorStateCounts | null
+  /** Resources / actions explorers with summary=1: whole-scope figures for the tiles. */
+  summary?: S | null
+}
+
+export interface RumErrorStateCounts {
+  all: number
+  new: number
+  open: number
+  regressed: number
+  resolved: number
+  ignored: number
+}
+
+export type RumSessionFilter = 'errors' | 'trace' | 'long'
+export type RumResourceKind = 'api' | 'css' | 'script' | 'image' | 'font' | 'other'
+export type RumActionKind = 'interactions' | 'long_tasks'
+
+export interface RumResourceSummary {
+  requests: number
+  with_duration: number
+  with_size: number
+  /** Timing-capable requests whose phases were all zero (cross-origin without Timing-Allow-Origin). */
+  opaque: number
+  failed: number
+  resources: number
+}
+
+export interface RumActionSummary {
+  interactions: number
+  interaction_targets: number
+  actions_with_error_flag: number
+  custom_actions: number
+  timed_interactions: number
+  /** Actions with a JavaScript error in the same view within error_follow_ms (a correlation in time). */
+  actions_followed_by_error: number
+  error_follow_ms: number
+  long_tasks: number
+  long_task_p75: number | null
+  long_task_samples: number
+  long_tasks_with_target: number
+  long_tasks_by_view: Array<{ view_name: string; count: number; p75: number | null; samples: number }>
+  long_tasks_other_views: number
 }
 
 export interface RumSamplingMetadata {
@@ -573,6 +619,8 @@ export interface RumResource {
   name: string
   url?: string
   resource_type: string
+  /** What the file is (from the initiator and the URL's extension). */
+  kind?: RumResourceKind
   method?: string
   status_code?: number | null
   application_id: string
@@ -802,12 +850,26 @@ export interface RumGeoCountry {
   lcp_poor_pct: number | null
 }
 
+export interface RumGeoClient {
+  client_ip: string
+  events: number
+  sessions: number
+  errors: number
+  located_events: number
+  lcp_p75: number | null
+  lcp_samples: number
+}
+
 export interface RumGeo {
   range: RumRange
   window: RumWindow
   countries: RumGeoCountry[]
   unresolved: RumGeoCountry | null
   geoip_available: boolean
+  coverage?: RumCoverage
+  /** Busiest client addresses (raw events only), at most client_totals.limit. */
+  clients?: RumGeoClient[]
+  client_totals?: { events: number; events_with_ip: number; distinct_ips: number; limit: number }
 }
 
 export interface RumFunnelStep {
