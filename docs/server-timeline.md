@@ -88,12 +88,7 @@ The service changes source has no agent-side service history: it shows only what
 ## What is never returned
 
 - **Command lines.** The execution query does not select `command_line` or its mode, masked or not, for administrators either. Execution rows carry the image, parent, account, SHA-256 and signature only. The Executions panel stays the only place an administrator sees a masked command line.
-- **Message text of events that carry commands or scripts.** These events have no excerpt. The condition is in the ClickHouse query, so their text never leaves the store, and the row builder drops it again:
-  - Security 4688/4689 (process creation and exit);
-  - Sysmon 1;
-  - PowerShell Operational 4103/4104;
-  - the fleet search list, plus service and task creation, which carry the program's command: Security 4697/4698/4702, System 7045 and Windows PowerShell 400/403/600/800.
-  Channels are compared ignoring case: the appliance stores channels other than the few canonical ones in lower case.
+- **Message text of events that carry commands, scripts or task definitions.** These events keep their row and metadata (channel, ID, provider, level, times) but have no excerpt. The list is `app.services.event_text_policy`, shared with fleet search: Security 4688/4689/4697/4698/4702, System 7045, Sysmon 1, PowerShell Operational 4103/4104 and Windows PowerShell 400/403/600/800. The condition is in the ClickHouse query, so their text never leaves the store, and the row builder drops it again. Channels are compared ignoring case: the appliance stores channels other than the few canonical ones in lower case.
 - **Service programs.** Service rows read only the service name, state, start type and account fields, never `ImagePath` or the message.
 
 Other events carry the first line of their message, at most 160 characters. The Events tab already shows these messages to everyone who can see the server. File rows never carry file content.

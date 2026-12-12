@@ -17,9 +17,9 @@ that cannot be read makes its source unavailable; it never yields an empty
 list as if nothing had happened.
 
 Never returned: command-line text (the execution query does not select it,
-masked or not) and message text of events that carry command lines or
-scripts (``TEXT_EXCLUDED``: the fleet search list plus service and task
-creation). Other events carry at most a one-line excerpt, as the Events tab
+masked or not) and message text of events that carry command lines,
+scripts or task definitions (``app.services.event_text_policy``, the list
+fleet search shares). Other events carry at most a one-line excerpt, as the Events tab
 already shows their messages to anyone who can see the server.
 """
 
@@ -34,6 +34,8 @@ from typing import Any, Optional
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.services import event_text_policy
 
 logger = logging.getLogger(__name__)
 
@@ -62,22 +64,9 @@ CLOCK_FLAG_S = 120
 BATCH_MATCH_BEFORE_S = 60
 BATCH_MATCH_AFTER_S = 2
 
-SYSMON = "microsoft-windows-sysmon/operational"
-POWERSHELL = "microsoft-windows-powershell/operational"
-WINDOWS_POWERSHELL = "windows powershell"
-# Event channels are stored as the agent's canonical name for a few known
-# channels and lower case otherwise (server_event_service.normalize), so every
-# comparison below is on lower(log_name).
-# (channel, event IDs) whose message text is never returned: process creation
-# and exit (command lines), PowerShell script blocks, modules and pipelines,
-# and service / scheduled task creation (they carry the program's command line).
-TEXT_EXCLUDED = (
-    ("security", (4688, 4689, 4697, 4698, 4702)),
-    (SYSMON, (1,)),
-    (POWERSHELL, (4103, 4104)),
-    (WINDOWS_POWERSHELL, (400, 403, 600, 800)),
-    ("system", (7045,)),
-)
+# Message text of events that carry command lines, scripts or task
+# definitions is never returned: app.services.event_text_policy (shared with
+# fleet search) decides which.
 # Service Control Manager events: the services source (never the events
 # source, so a row is not shown twice).
 SCM_PROVIDER = "service control manager"
@@ -231,13 +220,11 @@ def _scm_cond() -> str:
 
 
 def _excluded_cond() -> str:
-    return " OR ".join(f"(lower(log_name) = '{ch}' AND event_id IN ({', '.join(map(str, ids))}))"
-                       for ch, ids in TEXT_EXCLUDED)
+    return event_text_policy.excluded_sql()
 
 
 def text_excluded(log_name: str, event_id: int) -> bool:
-    ch = str(log_name or "").casefold()
-    return any(ch == c and event_id in ids for c, ids in TEXT_EXCLUDED)
+    return event_text_policy.text_excluded(log_name, event_id)
 
 
 def events_sql(kind: str) -> str:

@@ -120,8 +120,8 @@ def test_indicators():
     stored = normalize({"event_time": "2026-12-12T10:00:00Z", "record_id": 1, "event_id": 1, "provider": "Sysmon",
                         "log_name": "Microsoft-Windows-Sysmon/Operational"})["log_name"]
     assert stored == "microsoft-windows-sysmon/operational"
-    assert f"lower(log_name) IN ('{stored}')" in cond
-    assert "lower(log_name) IN ('microsoft-windows-powershell/operational')" in cond
+    assert f"lower(log_name) = '{stored}' AND event_id IN (1)" in cond
+    assert "lower(log_name) = 'microsoft-windows-powershell/operational' AND event_id IN (4103, 4104)" in cond
     for kind, value in (("ip", "10.0.0.1"), ("domain", "bad.example.com")):
         _, net, _ = fs._ch_query("network_events", {"type": kind, "value": value})
         assert f"lower(log_name) = '{stored}'" in net and f"lower(log_name) = '{stored}'" in fs.present_sql(kind)

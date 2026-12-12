@@ -24,9 +24,11 @@ servers only by an administrator's file check started with the search.
 
 Never searched: command-line text (owner decision for the execution record,
 2026-12-10: its filters match image name, account or SHA-256 only), so the
-message text search skips process creation (Security 4688/4689, Sysmon 1)
-and PowerShell script block/module events (4103/4104), whose text carries
-command lines and scripts. Results keep counts, times and a short sample
+message text search skips every event whose text carries a command line, a
+script or a task definition (``app.services.event_text_policy``: Security
+4688/4689/4697/4698/4702, System 7045, Sysmon 1, PowerShell Operational
+4103/4104, Windows PowerShell 400/403/600/800). Event ID indicators still
+find those events by their metadata. Results keep counts, times and a short sample
 (image path, service, package, task path, KB, event channel and ID), never
 event message text.
 
@@ -108,9 +110,8 @@ TYPE_SOURCES = {
 INVENTORY_FRESH = {"software": timedelta(hours=24), "services": timedelta(hours=24),
                    "processes": timedelta(hours=1)}
 SYSMON = "Microsoft-Windows-Sysmon/Operational"
-# Events whose text carries command lines or script text: never text-searched.
-TEXT_EXCLUDED = ((("Security",), (4688, 4689)), ((SYSMON,), (1,)),
-                 (("Microsoft-Windows-PowerShell/Operational",), (4103, 4104)))
+# Events whose text carries command lines, scripts or task definitions are
+# never text-searched: the one shared list is app.services.event_text_policy.
 # host_event_details keeps a few channels in their canonical spelling
 # (server_event_service.CHANNEL_NAMES: System, Security, ...) and every other
 # one in lower case, so channel conditions compare lower(log_name).
@@ -503,11 +504,9 @@ def _ch_query(source: str, ind: dict) -> Optional[tuple[str, str, dict]]:
                 params["ch"] = m.group("channel").strip().lower()
             return "host_event_details", cond, params
         if kind == "event_text":
-            excluded = " AND ".join(
-                f"NOT (lower(log_name) IN ({', '.join(repr(c.lower()) for c in chans)}) "
-                f"AND event_id IN ({', '.join(map(str, ids))}))"
-                for chans, ids in TEXT_EXCLUDED)
-            return "host_event_details", f"positionCaseInsensitive(message, {{v:String}}) > 0 AND {excluded}", {"v": v}
+            from app.services.event_text_policy import allowed_sql
+            return ("host_event_details", f"positionCaseInsensitive(message, {{v:String}}) > 0 AND {allowed_sql()}",
+                    {"v": v})
     if source == "network_events":
         if kind == "ip":
             return ("host_event_details",
