@@ -270,7 +270,12 @@ def _obj(v: Any) -> dict:
 _SERVER_SQL = """
 SELECT s.id::text AS server_id, COALESCE(s.display_name, s.hostname) AS server_name, s.os_type,
        s.software_truncated, a.id::text AS agent_id, a.platform, a.capabilities, a.status AS agent_status,
+       a.last_heartbeat_at, a.collection_status, a.process_execution_status, a.process_execution_status_at,
        COALESCE(p.cardinality_limits, fb.cardinality_limits) AS cardinality_limits,
+       COALESCE(p.feature_flags, fb.feature_flags) AS feature_flags,
+       COALESCE(p.event_log_filters, fb.event_log_filters) AS event_log_filters,
+       COALESCE(p.metric_interval_s, fb.metric_interval_s) AS metric_interval_s,
+       COALESCE(p.upload_interval_s, fb.upload_interval_s) AS upload_interval_s,
        us.updates_reported_at, us.updates_complete, us.tasks_reported_at, us.tasks_complete,
        (SELECT MAX(updated_at) FROM server_software_inventory x WHERE x.server_id = s.id) AS software_at,
        (SELECT MAX(updated_at) FROM server_service_inventory x WHERE x.server_id = s.id) AS services_at,
@@ -286,11 +291,70 @@ WHERE s.id = ANY(CAST(:ids AS uuid[]))
 """
 
 
-def source_gate(source: str, srv: dict, now: datetime) -> tuple[Optional[str], Optional[str]]:
+def _offline(srv: dict, now: datetime) -> Optional[str]:
+    from app.services.collection_coverage import HEARTBEAT_LATE_S, _ago
+    hb = _aware(srv.get("last_heartbeat_at"))
+    if hb is None:
+        return "the agent has never reported"
+    age = (now - hb).total_seconds()
+    if age >= HEARTBEAT_LATE_S:
+        return f"the agent is offline (silent for {_ago(age)}); what it saw since has not arrived"
+    return None
+
+
+def _event_collection(srv: dict, now: datetime, since: Optional[datetime]) -> Optional[str]:
+    """Why Windows event details cannot show that an event is absent, or None."""
+    from app.services import agent_collection as ac
+    from app.services.windows_event_alerts import DETAILS_CAPABILITY
+
+    if DETAILS_CAPABILITY not in _caps(srv.get("capabilities")):
+        return "the agent does not send event details"
+    flags = _obj(srv.get("feature_flags"))
+    if ac._flag_off(flags, "events") or flags.get("event_details") is False:
+        return "Windows event collection is off in this server's policy"
+    offline = _offline(srv, now)
+    if offline:
+        return offline
+    policy = {k: srv.get(k) for k in ("feature_flags", "cardinality_limits", "metric_interval_s", "upload_interval_s")}
+    entry = next(e for e in ac.assess(srv.get("_collectors") or {}, policy, srv.get("last_heartbeat_at"), now)
+                 if e["collector"] == "events")
+    if entry["state"] == "error":
+        return f"event collection reports an error ({entry['error']})"[:200]
+    if entry["state"] == "none":
+        return "no Windows events received from this server"
+    if entry["state"] == "late":
+        return ac.reason(entry, now)
+    last = _aware(srv.get("_collectors", {}).get("events", {}).get("last_received_at"))
+    if since is not None and (last is None or last < since):
+        return "no Windows events received from this server in the window"
+    return None
+
+
+def _event_filters(srv: dict) -> list[dict]:
+    from app.services import event_log_policy
+    filters = srv.get("event_log_filters")
+    if isinstance(filters, str):
+        try:
+            filters = json.loads(filters or "[]")
+        except ValueError:
+            filters = []
+    return event_log_policy.config_filters(
+        filters if isinstance(filters, list) else [], _obj(srv.get("cardinality_limits")), detailed=True,
+        conditions=event_log_policy.CONDITIONS_CAPABILITY in _caps(srv.get("capabilities")))
+
+
+def source_gate(source: str, srv: dict, now: datetime, ind: Optional[dict] = None,
+                since: Optional[datetime] = None) -> tuple[Optional[str], Optional[str]]:
     """(why the source cannot answer for this server, a note that holds only
-    when the indicator is not found). Both None: searchable."""
+    when the indicator is not found). Both None: searchable. A source only
+    answers "not found" while it was demonstrably collecting: an offline
+    agent, a collector that reports an error, is late or delivered nothing in
+    the window, or a policy that does not collect the event cannot prove
+    absence (``since`` is the window start, aware)."""
+    from app.services import collection_coverage as cc
     from app.services import patch_inventory as pi
     from app.services import process_executions as px
+    from app.services.windows_event_alerts import COVERAGE_LABELS, collects
 
     windows = srv.get("platform") == "windows"
     if source in ("executions", "events", "network_events"):
@@ -305,8 +369,28 @@ def source_gate(source: str, srv: dict, now: datetime) -> tuple[Optional[str], O
             return "the agent is older than 1.17.0 (no execution record)", None
         if not px.policy_of(_obj(srv.get("cardinality_limits")))["enabled"]:
             return "the execution record is off in this server's policy", None
+        offline = _offline(srv, now)
+        if offline:
+            return offline, None
+        health = cc.executions_cell(srv, _obj(srv.get("collection_status")), now)
+        if health["state"] in ("error", "late", "unknown"):
+            return f"the execution record is not collecting ({health['detail']})"[:200], None
+        if health["state"] == "warning":
+            return None, f"the execution record is incomplete ({health['detail']})"[:160]
         return None, None
     if source in ("events", "network_events"):
+        why = _event_collection(srv, now, since)
+        if why:
+            return why, None
+        if source == "events" and ind and ind.get("type") == "event_id":
+            m = _EVENT_ID.match(ind["value"])
+            if m and m.group("channel"):
+                channel, eid = m.group("channel").strip(), int(m.group("id"))
+                covered = collects(_event_filters(srv), {"channel": channel, "event_ids": [eid]})
+                if covered == "no":
+                    return f"this server's policy does not collect {channel} {eid}", None
+                if covered != "yes":
+                    return None, COVERAGE_LABELS[covered]
         return None, None
     if source in ("software", "services", "processes"):
         at = _aware(srv.get(f"{source}_at"))
@@ -506,6 +590,12 @@ async def run(db: AsyncSession, *, servers: list[dict], indicators: list[dict], 
     ids = [s["server_id"] for s in servers]
     detail = {r["server_id"]: dict(r) for r in (await db.execute(
         text(_SERVER_SQL), {"ids": ids})).mappings().all()}
+    from app.services import agent_collection
+
+    states = await agent_collection.load_states(db, ids)
+    for sid, srv in detail.items():
+        srv["_collectors"] = states.get(sid, {})
+    window_start = now - timedelta(hours=hours)
     ch = ch or ThreadedClickHouse()
     rows: list[dict] = []
     present_cache: dict[str, Any] = {}
@@ -540,13 +630,16 @@ async def run(db: AsyncSession, *, servers: list[dict], indicators: list[dict], 
                 failure = "the store could not be searched; try again"
             for sid in ids:
                 srv = detail.get(sid) or {}
-                why, note = source_gate(source, srv, now)
+                why, note = source_gate(source, srv, now, ind, window_start)
                 hit = found.get(sid)
                 if failure:
                     a = answer("unavailable", reason=failure)
-                elif hit and not why:
+                elif hit:
+                    # What the appliance holds stays a find, even when the source can no
+                    # longer answer (collection turned off, agent offline, stale list).
                     hits, first, last, sample = hit
-                    a = answer("found", hits=int(hits), first=_iso(first), last=_iso(last), sample=sample)
+                    a = answer("found", reason=why and f"recorded earlier; now {why}", hits=int(hits),
+                               first=_iso(first), last=_iso(last), sample=sample)
                 elif why:
                     a = answer("unavailable", reason=why)
                 elif note:

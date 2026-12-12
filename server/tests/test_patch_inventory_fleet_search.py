@@ -121,20 +121,31 @@ def test_indicators():
 
 # ── Disposable PostgreSQL ───────────────────────────────────────────
 
-def _server(db, name, *, caps=(pi.CAPABILITY,), tags=(), agent=True, platform="windows", limits=None):
+def _server(db, name, *, caps=(pi.CAPABILITY,), tags=(), agent=True, platform="windows", limits=None,
+            filters=None, heartbeat="now()", events_at=None, events_error=None, exec_status=None):
     sid = str(db.scalar("INSERT INTO servers (display_name, hostname, primary_ip, collection_mode, tags, os_type) "
                         "VALUES ($1, $1, '192.0.2.30', 'agent', $2::jsonb, $3) RETURNING id",
                         name, list(tags), platform))
     if agent:
         policy = None
-        if limits is not None:
-            policy = db.scalar("INSERT INTO agent_policies (name, platform, cardinality_limits) "
-                               "VALUES ($1, 'windows', $2::jsonb) RETURNING id", f"pol-{name}", limits)
+        if limits is not None or filters is not None:
+            policy = db.scalar("INSERT INTO agent_policies (name, platform, cardinality_limits, event_log_filters) "
+                               "VALUES ($1, 'windows', $2::jsonb, COALESCE($3::jsonb, '[]'::jsonb)) RETURNING id",
+                               f"pol-{name}", limits or {}, filters)
         db.execute("INSERT INTO agents (agent_uid, server_id, hostname, platform, version, status, authorized_at, "
-                   "api_key_hash, last_heartbeat_at, capabilities, policy_id) "
-                   "VALUES ($1, $2, $1, $3, '1.18.0', 'online', now(), repeat('a', 64), now(), $4::jsonb, $5)",
-                   f"uid-{name}", sid, platform, list(caps), policy)
+                   "api_key_hash, last_heartbeat_at, capabilities, policy_id, process_execution_status, "
+                   f"process_execution_status_at) VALUES ($1, $2, $1, $3, '1.18.0', 'online', now(), repeat('a', 64), "
+                   f"{heartbeat}, $4::jsonb, $5, $6::jsonb, CASE WHEN $6::jsonb IS NULL THEN NULL ELSE now() END)",
+                   f"uid-{name}", sid, platform, list(caps), policy, exec_status)
+        if events_at is not None or events_error:
+            db.execute("INSERT INTO agent_collector_state (server_id, collector, last_received_at, error, error_since) "
+                       f"VALUES ($1, 'events', {events_at or 'NULL'}, $2, CASE WHEN $2::text IS NULL THEN NULL "
+                       "ELSE now() END)", sid, events_error)
     return sid
+
+
+EVENTS = "event_details_v1"
+EXEC_OK = {"sources": [{"source": "security_4688", "state": "ok"}, {"source": "sysmon_1", "state": "ok"}]}
 
 
 async def _with_session(db, fn):
@@ -235,8 +246,10 @@ def test_fleet_search_answers_every_source(pg_db, monkeypatch):
 
     db = pg_db
     exec_on = {"process_execution": {"enabled": True}}
-    w1 = _server(db, "fs-w1", caps=(pi.CAPABILITY, "process_exec_v1"), limits=exec_on, tags=["iis"])
-    w2 = _server(db, "fs-w2", caps=(pi.CAPABILITY, "process_exec_v1"), tags=["iis"])  # record off
+    w1 = _server(db, "fs-w1", caps=(pi.CAPABILITY, "process_exec_v1", EVENTS), limits=exec_on, tags=["iis"],
+                 events_at="now()", exec_status=EXEC_OK)
+    w2 = _server(db, "fs-w2", caps=(pi.CAPABILITY, "process_exec_v1", EVENTS), tags=["iis"],  # record off
+                 events_at="now()")
     old = _server(db, "fs-old", caps=(), tags=["iis"])
     lin = _server(db, "fs-lin", platform="linux", caps=(), tags=["iis"])
     bare = _server(db, "fs-bare", agent=False, tags=["iis"])
@@ -247,7 +260,7 @@ def test_fleet_search_answers_every_source(pg_db, monkeypatch):
                "($1, 'Evil RAT', '1.0'), ($2, 'Other', '2')", w1, w2)
     db.execute("UPDATE server_software_inventory SET updated_at = now() - interval '3 days' WHERE server_id = $1", w2)
     ts = NOW.replace(tzinfo=None)
-    fake = FakeCH({"sha256 = {v:String}": [(w1, 3, ts, ts, "C:\\Temp\\evil.exe")],
+    fake = FakeCH({"sha256 = {v:String}": [(w1, 3, ts, ts, "C:\\Temp\\evil.exe"), (w2, 1, ts, ts, "C:\\x.exe")],
                    "event_id = {id:UInt32}": [(w2, 2, ts, ts, "Security 4625 Microsoft-Windows-Security-Auditing")]},
                   present={w1})
     monkeypatch.setattr(database, "ThreadedClickHouse", lambda: fake)
@@ -282,11 +295,13 @@ def test_fleet_search_answers_every_source(pg_db, monkeypatch):
     assert src(bare, 1, "software") == ("unavailable", "no software inventory reported")
     # Execution record: found / off in policy / too old / no agent.
     assert src(w1, 2, "executions")[0] == "found" and by[w1][2]["sources"]["executions"]["hits"] == 3
-    assert src(w2, 2, "executions") == ("unavailable", "the execution record is off in this server's policy")
+    assert src(w2, 2, "executions") == ("found", "recorded earlier; now the execution record is off in this "
+                                                  "server's policy"), "a past find stays visible"
     assert "older than 1.17.0" in src(old, 2, "executions")[1]
     assert src(bare, 2, "executions") == ("unavailable", "no agent")
     assert src(w1, 2, "live") == ("unavailable", "no live check was run with this search")
-    assert by[w1][2]["state"] == "found" and by[w2][2]["state"] == "unavailable"
+    assert by[w1][2]["state"] == "found" and by[w2][2]["state"] == "found"
+    assert src(old, 2, "executions")[0] == "unavailable" and by[old][2]["state"] == "unavailable"
     # Events: found on w2, not found on w1 (searchable), Linux unavailable.
     assert src(w2, 3, "events")[0] == "found" and src(w1, 3, "events") == ("not_found", None)
     assert src(lin, 3, "events") == ("unavailable", "not a Windows agent")
@@ -302,7 +317,7 @@ def test_fleet_search_answers_every_source(pg_db, monkeypatch):
 
     # A store that cannot be read is unavailable for that source only; the
     # live check answers per server (pending, or unavailable on an old agent).
-    w3 = _server(db, "fs-w3", caps=(pi.CAPABILITY, "file_check_v1", "file_check_v2"))
+    w3 = _server(db, "fs-w3", caps=(pi.CAPABILITY, "file_check_v1", "file_check_v2", EVENTS), events_at="now()")
     _store(db, w3, {"updates": UPDATES})
     fake2 = FakeCH({}, present=set(), fail="host_process_executions")
     monkeypatch.setattr(database, "ThreadedClickHouse", lambda: fake2)
@@ -323,6 +338,63 @@ def test_fleet_search_answers_every_source(pg_db, monkeypatch):
     assert by[w3][0]["sources"]["live"]["state"] == "pending" and by[w3][1]["state"] == "found"
     assert by[w3][2]["state"] == "pending"
     assert params["paths"] == ["C:\\inetpub\\*.aspx"], "a live check asks the paths; hashes are matched in them"
+
+
+def test_sources_without_evidence_never_answer_not_found(pg_db, monkeypatch):
+    """Windows validator, Phase 3: an offline agent, a collector that sent
+    nothing, reports an error or is late, an execution record with no source
+    status or failing sources, and a policy that does not collect the event
+    are unavailable with the reason; only a collecting source is not_found."""
+    from app.core import database
+
+    db = pg_db
+    on = {"process_execution": {"enabled": True}}
+    caps = (pi.CAPABILITY, "process_exec_v1", EVENTS)
+    system_only = [{"channel": "System", "levels": ["critical", "error", "warning"]}]
+    ok = _server(db, "nx-ok", caps=caps, limits=on, events_at="now()", exec_status=EXEC_OK)
+    offline = _server(db, "nx-offline", caps=caps, limits=on, heartbeat="now() - interval '2 hours'",
+                      events_at="now() - interval '2 hours'", exec_status=EXEC_OK)
+    quiet = _server(db, "nx-quiet", caps=caps, limits=on)  # nothing ever received
+    broken = _server(db, "nx-broken", caps=caps, limits=on, events_at="now()", events_error="Security: access denied",
+                     exec_status={"sources": [{"source": "security_4688", "state": "error", "error": "audit off"}]})
+    late = _server(db, "nx-late", caps=caps, limits=on, events_at="now() - interval '3 days'",
+                   exec_status={"sources": [{"source": "security_4688", "state": "ok"},
+                                            {"source": "sysmon_1", "state": "absent"}]})
+    narrow = _server(db, "nx-narrow", caps=caps, limits=on, filters=system_only, events_at="now()",
+                     exec_status=EXEC_OK)
+    nodetail = _server(db, "nx-nodetail", caps=(pi.CAPABILITY,), limits=on)
+    monkeypatch.setattr(database, "ThreadedClickHouse", lambda: FakeCH({}, present=set()))
+    with api_client(db, role="admin", username="nx-admin", persist_user=True) as c:
+        r = c.post("/api/v1/agent-fleet/searches", json={
+            "indicators": [{"type": "sha256", "value": SHA256}, {"type": "event_id", "value": "Security:4625"},
+                           {"type": "event_text", "value": "mimikatz"}],
+            "server_ids": [ok, offline, quiet, broken, late, narrow, nodetail], "hours": 24})
+        assert r.status_code == 200, r.text
+        got = c.get(f"/api/v1/agent-fleet/searches/{r.json()['id']}").json()
+    by = {s["server_id"]: s["indicators"] for s in got["servers"]}
+
+    def src(sid, i, source):
+        a = by[sid][i]["sources"][source]
+        return a["state"], a["reason"] or ""
+
+    assert src(ok, 0, "executions") == ("not_found", "") and src(ok, 2, "events") == ("not_found", "")
+    assert by[ok][0]["state"] == "unavailable", "the live source did not answer"
+    for i, source in ((0, "executions"), (1, "events"), (2, "events")):
+        state, why = src(offline, i, source)
+        assert state == "unavailable" and "offline" in why, (source, why)
+    assert src(quiet, 0, "executions")[0] == "unavailable" and "no source status" in src(quiet, 0, "executions")[1]
+    assert src(quiet, 2, "events") == ("unavailable", "no Windows events received from this server")
+    assert "audit off" in src(broken, 0, "executions")[1]
+    assert src(broken, 2, "events")[0] == "unavailable" and "access denied" in src(broken, 2, "events")[1]
+    assert src(late, 2, "events")[0] == "unavailable" and "no data for" in src(late, 2, "events")[1]
+    state, why = src(late, 0, "executions")
+    assert state == "unavailable" and "incomplete" in why and "Sysmon not present" in why, \
+        "one source of two missing cannot prove absence"
+    assert src(narrow, 1, "events") == ("unavailable", "this server's policy does not collect Security 4625")
+    assert src(narrow, 2, "events") == ("not_found", ""), "text over what is collected"
+    assert src(nodetail, 2, "events") == ("unavailable", "the agent does not send event details")
+    for sid in (offline, quiet, broken, late, nodetail):
+        assert all(x["state"] != "not_found" for x in by[sid]), sid
 
 
 def test_searches_purged_with_the_retention(pg_db):

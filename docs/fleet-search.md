@@ -33,19 +33,40 @@ Each server, indicator and source answers on its own:
 
 - **Found**: hits, first and last seen, one short sample (image path, package,
   service, task path, KB, event channel and ID).
-- **Not found**: the source was searchable for that server and holds none.
-- **Unavailable**, with the reason: no agent, not Windows, agent too old, the
-  source off in the server's policy (execution record, update and task lists),
-  nothing reported, a list older than its limit (software and services 24 h,
-  running processes 1 h, updates and tasks 24 h), a list cut at its limit
-  (software, updates, tasks) when the indicator is not in it, no Sysmon or
-  connection-audit events collected in the window, or the store could not be
-  read.
+- **Not found**: the source was demonstrably collecting for that server and
+  holds none.
+- **Unavailable**, with the reason, whenever absence cannot be shown: no agent,
+  not Windows, agent too old, the source off in the server's policy (execution
+  record, Windows events, update and task lists), nothing reported, a list older
+  than its limit (software and services 24 h, running processes 1 h, updates and
+  tasks 24 h), a list cut at its limit (software, updates, tasks) when the
+  indicator is not in it, or the store could not be read. For the execution
+  record and Windows events also: the agent is offline (heartbeat silent
+  180 s; what it saw since has not arrived), the agent does not send event
+  details, event collection reports an error, is late (Collection Coverage's
+  rule) or delivered nothing in the search window, the execution record has
+  no current source status, a failing source or only one of its two sources
+  (Collection Coverage's *Process executions* state), an event ID asked with
+  its channel that the server's effective filters do not collect (or collect
+  only for some levels or conditions), and no Sysmon or connection-audit
+  events collected in the window for addresses and domains.
+- A find stays a find: what the appliance already holds is shown as Found
+  even when the source can no longer answer (collection turned off since, an
+  offline agent, a stale list), with the current reason beside it.
 
 A server's result for an indicator is Found when any source found it, Not found
 only when every source answered Not found, otherwise Unavailable (Waiting while
 a live check is pending). Nothing is inferred from a source that could not
 answer.
+
+## Not searched (pilot limits)
+
+- **NetFlow** is not a source for IP indicators: flows belong to exporters and
+  NetFlow's own permission (`netflow.view`), not to servers. Look an address up
+  in NetFlow › Forensics separately.
+- **Stored file check answers** (hashes and paths an administrator's earlier
+  file check returned) are not searched: they are administrator-only, and fleet
+  search is `servers.view`. Run a live check with the search instead.
 
 ## Never searched
 
