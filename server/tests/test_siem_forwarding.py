@@ -740,3 +740,33 @@ def test_migration_and_wiring():
     assert "siem_sender_loop()" in main and '"siem_sender"' in main
     has = (root / "server" / "app" / "services" / "host_alert_service.py").read_text()
     assert "await siem_forwarding.enqueue_alert(db, ctx)" in has
+
+
+def test_syslog_tls_finishes_the_frame_with_close_notify(localhost_cert):
+    # Requiring a clean TLS EOF makes the former send-and-close race deterministic.
+    outcome = []
+
+    def receive():
+        try:
+            raw, _ = listener.accept()
+            raw.settimeout(3)
+            with localhost_cert["ctx"].wrap_socket(raw, server_side=True, suppress_ragged_eofs=False) as peer:
+                chunks = []
+                while data := peer.recv(16384):
+                    chunks.append(data)
+                peer.unwrap().close()
+                outcome.append(len(_read_framed(b"".join(chunks))))
+        except OSError as exc:
+            outcome.append(type(exc).__name__)
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(4)
+        thread = threading.Thread(target=receive, daemon=True)
+        thread.start()
+        dest = {"host": "127.0.0.1", "port": listener.getsockname()[1],
+                "transport": "tls", "ca_pem": localhost_cert["pem"]}
+        sf.send_syslog(dest, _records(2), timeout=3)
+        thread.join(5)
+    assert outcome == [2]
