@@ -30,13 +30,16 @@ import asyncio
 import hashlib
 import logging
 import os
+import struct
 import threading
 import time
 import weakref
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
+
+from clickhouse_connect.driver.exceptions import DataError
 
 logger = logging.getLogger("zenplus.host_insert_batcher")
 
@@ -47,6 +50,21 @@ MAX_DELAY_S = float(os.environ.get("HOST_INSERT_BATCH_DELAY_S", "1.0"))
 RETRY_WINDOW_S = float(os.environ.get("HOST_INSERT_RETRY_WINDOW_S", "12"))
 # How long a written upload token is remembered for replay detection.
 RECENT_TOKEN_S = 600.0
+
+# Local to this API process. Do not combine counters from different workers.
+_ingest_counts: Counter[str] = Counter()
+_counts_lock = threading.Lock()
+
+
+def _count(key: str, amount: int = 1) -> None:
+    with _counts_lock:
+        _ingest_counts[key] += amount
+
+
+def ingest_snapshot() -> dict[str, int]:
+    with _counts_lock:
+        return {key: _ingest_counts[key] for key in
+                ("retries", "encoding_errors", "failed_groups", "verified", "replays_joined")}
 
 
 # ─── Column types: one DESCRIBE per table per process, not per insert ────────
@@ -74,6 +92,12 @@ def forget_column_types(table: str) -> None:
             del _column_types[key]
 
 
+def _encoding_error(exc: BaseException) -> bool:
+    # The native driver wraps array packing errors in DataError whose text
+    # mentions "column". It must not trigger DESCRIBE and another encode.
+    return isinstance(exc, (DataError, struct.error, OverflowError, UnicodeEncodeError))
+
+
 def insert_rows(client, table: str, columns: list[str], rows: list[list], token: str) -> None:
     """One INSERT with cached column types and a deduplication token."""
     settings = {"insert_deduplication_token": token, "insert_deduplicate": 1}
@@ -82,6 +106,8 @@ def insert_rows(client, table: str, columns: list[str], rows: list[list], token:
         client.insert(table, rows, column_names=columns, column_type_names=types,
                       settings=settings)
     except Exception as exc:
+        if _encoding_error(exc):
+            raise
         # A migration may have added a column or changed a type: describe
         # again once (a column missing from the cached schema is a KeyError).
         if isinstance(exc, KeyError) or "type" in str(exc).lower() or "column" in str(exc).lower():
@@ -126,6 +152,18 @@ def rows_present(client, table: str, columns: list[str], rows: list[list]) -> bo
     if len(agents) != 1:
         return False
     stamps = sorted({_ts_literal(r[ti]) for r in rows})
+    if table.split(".")[-1] == "host_service_state":
+        # Hundreds of services can share a timestamp. A count alone could
+        # acknowledge different services or an older state update.
+        keys = ("server_id", "service_name", "state", "start_mode", "pid", "exit_code")
+        idx = [columns.index(k) for k in keys]
+        wanted = Counter((_ts_literal(r[ti]), *(str(r[j]) for j in idx)) for r in rows)
+        actual = client.query(
+            f"SELECT timestamp, {', '.join(keys)} FROM {table} WHERE agent_id = %(a)s "
+            "AND timestamp IN (SELECT toDateTime64(arrayJoin(%(ts)s), 3, 'UTC'))",
+            parameters={"a": next(iter(agents)), "ts": stamps},
+        ).result_rows
+        return wanted <= Counter((_ts_literal(r[0]), *map(str, r[1:])) for r in actual)
     result = client.query(
         f"SELECT count() FROM {table} WHERE agent_id = %(a)s "
         "AND timestamp IN (SELECT toDateTime64(arrayJoin(%(ts)s), 3, 'UTC'))",
@@ -188,6 +226,7 @@ class HostInsertBatcher:
             fut = prior[0]
             if not fut.done() or (not fut.cancelled() and fut.exception() is None):
                 self.stats["replays_joined"] += 1
+                _count("replays_joined")
                 await asyncio.shield(fut)
                 return
         key = (table, tuple(columns))
@@ -233,10 +272,15 @@ class HostInsertBatcher:
             # Acknowledge exactly the uploads whose rows are stored; each
             # upload's rows were always written in one block, so one probe
             # row per upload decides it. The rest replay from their spools.
-            try:
-                stored = await asyncio.to_thread(self._stored_members, batch)
-            except Exception:
-                stored = set()
+            # Packing errors cannot be fixed by replaying the same bytes or
+            # proved successful by counting older rows at the same timestamp.
+            if not _encoding_error(error):
+                try:
+                    stored = await asyncio.to_thread(self._stored_members, batch)
+                except Exception:
+                    stored = set()
+            _count("failed_groups")
+            _count("verified", len(stored))
             self.stats["verified"] += len(stored)
             self.stats["failures"] += 1
             logger.warning("host telemetry batch insert into %s failed (%d uploads, %d verified "
@@ -269,9 +313,13 @@ class HostInsertBatcher:
                 insert_rows(self.client_factory(), table, columns, rows, token)
                 return
             except Exception as exc:
+                if _encoding_error(exc):
+                    _count("encoding_errors")
+                    raise
                 last = exc
             if time.monotonic() + delay > deadline:
                 break
+            _count("retries")
             time.sleep(delay)
             delay = min(delay * 2, 4.0)
         raise last  # type: ignore[misc]

@@ -15,11 +15,13 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 # PostgreSQL async engine
+POOL_SIZE = 20
+POOL_OVERFLOW = 10
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=settings.DEBUG,
-    pool_size=20,
-    max_overflow=10,
+    pool_size=POOL_SIZE,
+    max_overflow=POOL_OVERFLOW,
     pool_pre_ping=True,
 )
 

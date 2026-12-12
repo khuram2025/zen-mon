@@ -10,24 +10,56 @@ log entries.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.database import get_db
+from app.core.database import POOL_OVERFLOW, engine, get_db
 from app.core.security import require_admin_user
 from app.models.user import User
-from app.services import support_jobs
+from app.services import host_insert_batcher, support_jobs
 from app.services.audit_service import write_audit_log
 
 
 logger = logging.getLogger("zenplus.support.api")
 
 router = APIRouter(prefix="/support", tags=["Support"])
+
+
+@router.get("/performance")
+async def performance_snapshot(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin_user),
+):
+    """On-demand aggregates only. Never return SQL, payloads or identities."""
+    response.headers["Cache-Control"] = "no-store"
+    row = (await db.execute(text("""
+        SELECT count(*) FILTER (WHERE state = 'idle in transaction') AS idle_transactions,
+               count(*) FILTER (WHERE state = 'idle in transaction'
+                   AND query ILIKE '%agent_host_result_batches%') AS idle_uploads,
+               count(*) FILTER (WHERE wait_event_type = 'Lock') AS lock_waiters,
+               (SELECT coalesce(sum(queue_depth), 0) FROM agents
+                WHERE revoked_at IS NULL AND last_heartbeat_at > now() - interval '10 minutes')
+                AS queued
+        FROM pg_stat_activity
+        WHERE datname = current_database() AND usename = current_user
+          AND pid <> pg_backend_pid()
+    """))).mappings().one()
+    pool = engine.sync_engine.pool
+    return {
+        "worker": os.getpid(),
+        "checked_out": pool.checkedout(),
+        "capacity": pool.size() + POOL_OVERFLOW,
+        **host_insert_batcher.ingest_snapshot(),
+        **dict(row),
+    }
 
 
 class CreateBundleRequest(BaseModel):

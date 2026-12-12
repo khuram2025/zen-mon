@@ -296,6 +296,25 @@ def _insert_process(client, agent_id: str, server_id: str, rows: list[dict]) -> 
     return len(data)
 
 
+def _service_number(value: Any) -> int:
+    """Windows DWORD or signed legacy value. Never turn an invalid exit into success."""
+    if (isinstance(value, str) and len(value) <= 11 and value.isascii()
+            and value.removeprefix("-").isdecimal()):
+        value = int(value, 10)
+    if type(value) is not int or not -(1 << 31) <= value < (1 << 32):
+        raise ValueError("invalid service integer")
+    return value
+
+
+def valid_service_numbers(row: dict) -> bool:
+    try:
+        for key in ("exit_code", "pid"):
+            _service_number(row.get(key, 0))
+        return True
+    except ValueError:
+        return False
+
+
 def _insert_service_state(client, agent_id: str, server_id: str, rows: list[dict]) -> int:
     data = []
     for d in rows:
@@ -305,8 +324,8 @@ def _insert_service_state(client, agent_id: str, server_id: str, rows: list[dict
             _ts(d.get("timestamp")),
             str(d.get("state") or "unknown")[:64],
             str(d.get("start_mode") or "unknown")[:64],
-            _i(d.get("pid")),
-            _i(d.get("exit_code")),
+            _service_number(d.get("pid", 0)),
+            _service_number(d.get("exit_code", 0)),
         ])
     if not data:
         return 0
@@ -1472,8 +1491,15 @@ async def ingest_host_metric_batch(
 
     # Group by kind
     by_kind: dict[str, list[dict]] = {}
-    for sample in batch.metrics:
+    for index, sample in enumerate(batch.metrics):
         kind = sample.kind
+        # Record permanent rejections in the same durable batch ledger as
+        # successful samples. Never log payloads or mutate the claim digest.
+        if kind == "service_state" and not valid_service_numbers(sample.data):
+            rejected += 1
+            if len(errors) < 25:
+                errors.append(f"sample {index}: invalid service_state exit_code or pid")
+            continue
         row = dict(sample.data) if sample.data else {}
         row.setdefault("timestamp", sample.timestamp)
         row["timestamp"] = _ts(row.get("timestamp"))

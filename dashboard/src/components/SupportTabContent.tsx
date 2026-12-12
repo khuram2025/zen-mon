@@ -118,6 +118,64 @@ const STATUS_LABELS: Record<BundleStatus['status'], string> = {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
+interface PerformanceSnapshot {
+  worker: number
+  checked_out: number
+  capacity: number
+  retries: number
+  failed_groups: number
+  encoding_errors: number
+  idle_transactions: number
+  idle_uploads: number
+  lock_waiters: number
+  queued: number
+}
+
+function PerformanceCard() {
+  const snapshot = useQuery<PerformanceSnapshot>({
+    queryKey: ['support', 'performance'],
+    queryFn: async () => (await api.get('/support/performance')).data,
+    retry: false,
+    staleTime: 0,
+  })
+  const data = snapshot.data
+  return (
+    <Card>
+      <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardTitle className="text-base">Upload and database activity</CardTitle>
+        <Button type="button" size="sm" variant="outline" disabled={snapshot.isFetching}
+          onClick={() => void snapshot.refetch()}>
+          <RefreshCw className={snapshot.isFetching ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'} />
+          Refresh
+        </Button>
+      </CardHeader>
+      <CardContent>
+        {snapshot.isError ? (
+          <p role="alert" className="text-sm text-muted">Activity unavailable. Retry or collect a support bundle.</p>
+        ) : !data ? (
+          <p role="status" className="text-sm text-muted">Checking upload activity…</p>
+        ) : (
+          <div className="space-y-3 text-xs text-muted">
+            <p>Captured {regionalDate(new Date(snapshot.dataUpdatedAt), 'datetime')}. Database counts cover all API workers. Queue depth sums agent reports from the last 10 minutes.</p>
+            <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              {[
+                ['Idle transactions', data.idle_transactions],
+                ['Of those, upload claims', data.idle_uploads],
+                ['Lock waiters', data.lock_waiters],
+                ['Queued agent items', data.queued],
+              ].map(([label, value]) => (
+                <div key={label}><dt>{label}</dt><dd className="text-lg font-semibold text-text">{value}</dd></div>
+              ))}
+            </dl>
+            <p>API worker {data.worker} has {data.checked_out} of {data.capacity} connections in use, including this check.
+              {' '}Since this worker started, it recorded {data.retries} insert retries, {data.failed_groups} failed groups and {data.encoding_errors} encoding errors. Refresh may reach a different worker.</p>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 export function SupportTabContent() {
   const qc = useQueryClient()
   const [form, setForm] = useState<CreatePayload>(DEFAULT_FORM)
@@ -203,6 +261,7 @@ export function SupportTabContent() {
 
   return (
     <div className="space-y-4">
+      <PerformanceCard />
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

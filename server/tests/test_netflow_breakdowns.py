@@ -722,3 +722,29 @@ def test_reverse_dns_follows_the_operator_switch(monkeypatch):
     rows = [{"ip": "10.0.0.3"}]
     asyncio.run(B._enrich(rows, "ip", False))
     assert len(calls) == 1 and "hostname_pending" not in rows[0]
+
+
+@pytest.mark.parametrize("endpoint", ["/protocols", "/top-talkers"])
+def test_overview_uses_scoped_plan_without_service_detail(fake, endpoint):
+    ch, _ = fake
+    api = _make_client(SCOPED)
+    r = api.get(URL + endpoint, params={"overview": 1, "hours": 1, "protocol": 6})
+    assert r.status_code == 200, r.text
+    calls = ch.flow_calls()
+    assert len(calls) == 1
+    sql, params = calls[0]
+    assert "10.9.0.1" in str(params)
+    assert "GROUP BY proto, svc" not in sql and "x_dport" not in sql
+
+
+@pytest.mark.parametrize("endpoint", ["/protocols", "/top-talkers"])
+def test_overview_matches_full_totals_and_ranking(ch_api, endpoint):
+    for params in ({}, {"protocol": 6}, {"service_port": 443}):
+        full = _get(ch_api, endpoint, with_totals=1, **params)
+        small = _get(ch_api, endpoint, with_totals=1, overview=1, **params)
+        for key in ("total", "distinct", "basis", "additive", "remainder"):
+            assert small[key] == full[key]
+        assert len(full["items"]) == len(small["items"])
+        for summary, item in zip(small["items"], full["items"]):
+            assert "ports" not in summary
+            assert summary == {k: item[k] for k in summary}

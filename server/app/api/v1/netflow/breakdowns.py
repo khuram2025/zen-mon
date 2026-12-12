@@ -547,6 +547,7 @@ _BY_LABEL = {"src": "sent", "dst": "received", "total": "endpoint"}
 
 async def _talkers(
     ctx: Ctx, *, by: str, sort: str, limit: int, offset: int, resolve: bool, with_totals: bool,
+    overview: bool = False,
 ) -> list[dict] | dict:
     """Hosts ranked by traffic they sent (``by=src``), received (``dst``) or
     were involved in (``total``: a flow counts for both of its endpoints, so
@@ -603,8 +604,9 @@ async def _talkers(
     if total and total["bytes"]:
         for it in items:
             it["share_pct"] = _pct(it["rank_value"], total[sort])
-    await _talker_detail(ctx, plan, items)
-    await _enrich(items, "ip", resolve)
+    if not overview:
+        await _talker_detail(ctx, plan, items)
+        await _enrich(items, "ip", resolve)
     _truncation(limit, offset, len(items), distinct)
     if not with_totals:
         return items
@@ -689,6 +691,7 @@ def _validate_choice(value: str, allowed: Iterable[str], key: str) -> str:
 
 @router.get("/top-talkers")
 async def netflow_top_talkers(
+    overview: bool = False,
     limit: int = Query(default=10, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=100000),
     by: str = Query(default="total", description="Ranking: bytes sent (src), received (dst) or both (total)"),
@@ -700,7 +703,7 @@ async def netflow_top_talkers(
     by = _validate_choice(by, ("total", "src", "dst"), "by")
     sort = _validate_choice(sort, ("bytes", "packets", "flows"), "sort")
     return await _talkers(ctx, by=by, sort=sort, limit=limit, offset=offset, resolve=bool(resolve),
-                          with_totals=bool(with_totals))
+                          with_totals=bool(with_totals), overview=overview)
 
 
 @router.get("/top-endpoints")
@@ -952,12 +955,27 @@ _SERVICE_AGGS = (
 
 @router.get("/protocols")
 async def netflow_protocols(
+    overview: bool = False,
     with_totals: int = Query(default=0),
     ctx: Ctx = Depends(_ctx(24)),
 ):
     """Every IP protocol in scope with its top services (request and
     response halves of a service counted under the service port)."""
     plan = await _plan(ctx, CONVERSATIONS_1H)
+    if overview:
+        # Use the same half-open windows, rollups, scope and filters. The
+        # protocol mix card does not need service ranking or classification.
+        sub, params = _union(plan, {"x_proto": "protocol", "x_b": "bytes",
+                                    "x_p": "packets", "x_n": FLOWS}, ctx)
+        res = await run_query(
+            f"SELECT x_proto, sum(x_b), sum(x_p), sum(x_n) FROM {sub} AS src "
+            "GROUP BY x_proto ORDER BY sum(x_b) DESC, x_proto ASC",
+            params, label="protocol overview",
+        )
+        items = [{"protocol": _i(proto), "name": nc.protocol_name(_i(proto)),
+                  "bytes": _i(b), "packets": _i(p), "flows": _i(n)}
+                 for proto, b, p, n in res.result_rows]
+        return _protocol_response(items, with_totals)
     sub, params = _union(plan, _service_columns(), ctx)
     res = await run_query(
         f"""
@@ -999,6 +1017,10 @@ async def netflow_protocols(
                                "application": svc["application"], "bytes": svc["bytes"],
                                "packets": svc["packets"], "flows": svc["flows"]})
     items = sorted(protos.values(), key=lambda x: (-x["bytes"], x["protocol"]))
+    return _protocol_response(items, with_totals)
+
+
+def _protocol_response(items: list[dict], with_totals: int):
     total = _totals(sum(x["bytes"] for x in items), sum(x["packets"] for x in items), sum(x["flows"] for x in items))
     for it in items:
         it["share_pct"] = _pct(it["bytes"], total["bytes"])
