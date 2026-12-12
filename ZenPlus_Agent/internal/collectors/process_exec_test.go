@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -302,8 +303,12 @@ func TestCollectProcessExecBudgetsHashesAndSysmonAbsence(t *testing.T) {
 	if status[0]["undecodable"] != 1 || status[1]["state"] != "absent" {
 		t.Fatalf("status = %v", status)
 	}
-	if d["signature"] != "not_checked" {
-		t.Fatalf("signature off Windows = %v", d["signature"])
+	wantSig := "not_checked"
+	if runtime.GOOS == "windows" {
+		wantSig = "unsigned"
+	}
+	if d["signature"] != wantSig {
+		t.Fatalf("signature = %v on %s, want %s", d["signature"], runtime.GOOS, wantSig)
 	}
 	// A gone image is "unavailable", never blank; a cached image needs no
 	// budget; a link is never followed.
