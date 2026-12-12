@@ -1,502 +1,723 @@
-import type { KeyboardEvent } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Clock3,
-  FileWarning,
-  Gauge,
-  Layers3,
-  MousePointerClick,
-  Network,
-  ServerCog,
-  Users,
-} from 'lucide-react'
+import { fmtCount } from '@/components/apm/viz'
+import { kbUrl } from '@/components/apm/KbLink'
+import { regionalDate, regionalZoneLabel } from '@/lib/regionalTime'
 import { cn, relativeTime } from '@/lib/utils'
-import { fmtPct } from '@/components/apm/shared'
-import { APM_SERIES, ApmKpi, ApmTimeChart, ChartPanel, RankBar, errorTone, fmtCount } from '@/components/apm/viz'
-import { EXPLORER_HEAD, EXPLORER_ROWS } from '@/components/apm/explorer'
-import { Badge } from '@/components/ui/Badge'
-import { Button } from '@/components/ui/Button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Table, TBody, Td, Th, THead, Tr } from '@/components/ui/Table'
-import type { RumBreakdown, RumBreakdownSide, RumCoverage, RumError, RumFacets, RumFilters, RumIngestHealth, RumOverview, RumRequestTiming, RumTab, RumTimeseries, RumView } from '@/types/apm'
+import type {
+  RumActionSummary,
+  RumBreakdown,
+  RumError,
+  RumErrorStateCounts,
+  RumFacetValue,
+  RumFacets,
+  RumFilters,
+  RumIngestHealth,
+  RumOverview,
+  RumTab,
+  RumTimeseries,
+  RumVitalAttribution,
+  RumView,
+} from '@/types/apm'
+import { QueryErrorPanel, RumExperienceCard, RumMetricCell, formatDurationMs } from './RumUi'
 import {
-  QueryErrorPanel,
-  RumCoverageNotice,
-  RumEmptyState,
-  RumExperienceCard,
-  RumMetricCell,
-  RumSectionHeader,
-  RumTableCard,
-  RumVitalCard,
-  TracePivot,
-  formatDurationMs,
-  formatRumVital,
-} from './RumUi'
-import { PHASE_COLORS, PhaseBar, PhaseLegend, phaseSegments } from './RumBreakdown'
-import { releaseMarkers } from './RumVitals'
+  attentionCards,
+  bottleneckSentence,
+  busiestStretch,
+  countChange,
+  errorNewness,
+  fmtLimit,
+  isPrivateAddress,
+  pointChange,
+  rankRoutesByWorstVital,
+  sidePhases,
+  stepLabel,
+  trafficBuckets,
+  viewVitals,
+  vitalChange,
+  VITAL_NAME,
+  VITAL_SHORT,
+  type AttentionCard,
+} from './insights'
+import {
+  Col,
+  DASHED,
+  DeltaText,
+  EYEBROW,
+  H2,
+  LINK,
+  MONO,
+  MiniBar,
+  PANEL,
+  Pill,
+  ROW_INTERACTIVE,
+  SUB,
+  ShareBar,
+  StatTile,
+  TABLE,
+  TBODY,
+  TD,
+  TONE_CARD,
+  TONE_TEXT,
+  ThresholdBar,
+  VitalPill,
+  bandTone,
+  formatVital,
+  onRowKey,
+  pct,
+  plural,
+  type Tone,
+} from './RumKit'
+import { normalizeVitalDistribution, VITAL_LIMITS, vitalBand } from './model'
 
-interface OverviewProps {
+const CORE: Array<'lcp' | 'inp' | 'cls'> = ['lcp', 'inp', 'cls']
+
+export interface RumOverviewProps {
   overview: RumOverview
+  compare: boolean
+  rangeLabel: string
   timeseries?: RumTimeseries
+  timeseriesLoading?: boolean
+  timeseriesError?: unknown
+  onRetryTimeseries?: () => void
+  health?: RumIngestHealth
   breakdown?: RumBreakdown
-  breakdownLoading?: boolean
   breakdownError?: unknown
   onRetryBreakdown?: () => void
-  topViews?: RumView[]
-  topErrors?: RumError[]
-  topViewsLoading?: boolean
-  topViewsError?: unknown
-  topErrorsLoading?: boolean
-  topErrorsError?: unknown
-  health?: RumIngestHealth
-  explorerCoverage?: RumCoverage
-  facets?: Partial<RumFacets>
-  trendsLoading?: boolean
-  trendsError?: unknown
-  exploreTo: Record<Extract<RumTab, 'web-vitals' | 'views' | 'sessions' | 'errors' | 'resources' | 'actions' | 'journeys' | 'geo'>, string>
-  onRetryTrends?: () => void
+  /** The busiest routes (by page views), ranked here by their worst vital. */
+  views?: RumView[]
+  viewsLoading?: boolean
+  viewsError?: unknown
   onRetryViews?: () => void
+  errors?: RumError[]
+  errorCounts?: RumErrorStateCounts | null
+  errorsLoading?: boolean
+  errorsError?: unknown
   onRetryErrors?: () => void
-  onOpenView: (view: RumView) => void
-  onOpenError: (error: RumError) => void
-  onShowViews: () => void
-  onShowErrors: () => void
+  actionSummary?: RumActionSummary | null
+  attribution?: Partial<Record<'lcp' | 'inp' | 'cls', RumVitalAttribution[]>>
+  facets?: Partial<RumFacets>
+  onOpenView: (row: RumView) => void
+  onOpenError: (row: RumError) => void
+  onTab: (tab: RumTab) => void
   onFilter: (key: keyof RumFilters, value: string) => void
+  tabHref: (tab: RumTab) => string
 }
 
-const INTERACTIVE_ROW = 'cursor-pointer focus:outline-none focus-visible:bg-surface2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40'
-
-function onRowKey(event: KeyboardEvent<HTMLTableRowElement>, open: () => void) {
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  open()
-}
-
-function healthStatus(overview: RumOverview, health?: RumIngestHealth): string {
-  if (health?.status) return health.status
-  if (typeof overview.ingest_health === 'string') return overview.ingest_health
-  if (overview.ingest_health && typeof overview.ingest_health === 'object') {
-    if (overview.ingest_health.status) return overview.ingest_health.status
-    if ((overview.ingest_health.storage_errors ?? 0) > 0 || (overview.ingest_health.rate_limited ?? 0) > 0) return 'degraded'
-  }
-  return overview.totals.events > 0 ? 'healthy' : 'no_data'
-}
-
-function HealthPanel({ overview, health }: { overview: RumOverview; health?: RumIngestHealth }) {
-  const status = healthStatus(overview, health)
-  const details = health ?? (typeof overview.ingest_health === 'object' ? overview.ingest_health : undefined)
-  const good = status === 'healthy'
-  const warn = status === 'degraded'
-  const Icon = good ? CheckCircle2 : status === 'no_data' ? Clock3 : AlertTriangle
-  const sdkVersions = details?.sdk_versions?.filter(Boolean) ?? (details?.sdk_version ? [details.sdk_version] : [])
+/** In-page link to another RUM section: a real link, switched in place on a plain click. */
+export function TabLink({ tab, onTab, href, className, children }: { tab: RumTab; onTab: (tab: RumTab) => void; href: string; className?: string; children: ReactNode }) {
   return (
-    <Card className="h-full">
-      <CardHeader className="border-b border-border px-3 py-2">
-        <CardTitle className="flex items-center gap-2 text-sm"><ServerCog className="h-3.5 w-3.5 text-primary" /> Collection health</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2.5 p-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${good ? 'bg-success/10 text-success' : warn ? 'bg-warning/10 text-warning' : 'bg-surface2 text-muted'}`}>
-              <Icon className="h-4 w-4" />
-            </span>
-            <div>
-              <div className="text-sm font-medium capitalize text-text">{status.replace('_', ' ')}</div>
-              <div className="text-xs text-muted">Browser SDK ingest pipeline</div>
-            </div>
-          </div>
-          {!!sdkVersions.length && <Badge variant="outline" title={sdkVersions.join(', ')}>SDK {sdkVersions.slice(0, 2).join(', ')}{sdkVersions.length > 2 ? ` +${sdkVersions.length - 2}` : ''}</Badge>}
-        </div>
-        <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface2/50 p-2 text-center">
-          <div><div className="font-mono text-sm font-semibold text-text">{fmtCount(details?.accepted)}</div><div className="text-2xs uppercase tracking-wider text-muted">Accepted</div></div>
-          <div><div className="font-mono text-sm font-semibold text-warning">{fmtCount(details?.rejected)}</div><div className="text-2xs uppercase tracking-wider text-muted">Rejected</div></div>
-          <div><div className="font-mono text-sm font-semibold text-danger">{fmtCount(details?.dropped)}</div><div className="text-2xs uppercase tracking-wider text-muted">Dropped</div></div>
-        </div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-2xs sm:grid-cols-4">
-          <div><div className="font-mono font-semibold text-text2">{fmtCount(details?.accepted_since_process_start)}</div><div className="text-muted">Process accepted</div></div>
-          <div><div className="font-mono font-semibold text-text2">{fmtCount(details?.duplicates)}</div><div className="text-muted">Duplicates</div></div>
-          <div><div className="font-mono font-semibold text-warning">{fmtCount(details?.rate_limited)}</div><div className="text-muted">Rate limited</div></div>
-          <div><div className="font-mono font-semibold text-danger">{fmtCount(details?.storage_errors)}</div><div className="text-muted">Write errors</div></div>
-        </div>
-        <div className="flex items-center justify-between text-xs text-muted">
-          <span>Last event</span><span>{details?.last_event_at ? relativeTime(details.last_event_at) : 'not reported'}</span>
-        </div>
-        {!!details?.issues?.length && (
-          <div className="rounded-md border border-warning/30 bg-warning/10 p-2.5 text-xs text-warning">
-            {details.issues.slice(0, 3).map((issue) => <div key={issue}>• {issue}</div>)}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <Link
+      to={href}
+      className={className ?? cn(LINK, 'text-sm')}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return
+        event.preventDefault()
+        onTab(tab)
+      }}
+    >
+      {children}
+    </Link>
   )
 }
 
-function sideTiming(side?: RumBreakdownSide): RumRequestTiming | null {
-  if (!side || side.samples <= 0) return null
-  return {
-    redirect_ms: side.phases.redirect ?? 0,
-    dns_ms: side.phases.dns ?? 0,
-    connect_ms: side.phases.connect ?? 0,
-    tls_ms: side.phases.tls ?? 0,
-    wait_ms: side.phases.wait ?? 0,
-    download_ms: side.phases.download ?? 0,
-    blocked_ms: side.phases.blocked ?? 0,
-    processing_ms: side.phases.processing ?? 0,
-    server_ms: side.server_p75 ?? 0,
-    db_ms: side.db_p75 ?? 0,
-    has_server_timing: side.server_samples > 0,
-  }
-}
-
-function BreakdownCard({ title, hint, side }: { title: string; hint: string; side?: RumBreakdownSide }) {
-  const timing = sideTiming(side)
-  const segments = timing ? phaseSegments(timing) : []
-  const hasServer = (side?.server_samples ?? 0) > 0
+export function RumOverviewPanel(props: RumOverviewProps) {
+  const d = props.overview
+  const cards = attentionCards({
+    overview: d,
+    errors: props.errors,
+    errorGroups: props.errorCounts?.all ?? d.explorer?.errors,
+    views: props.views,
+    attribution: props.attribution,
+    health: props.health,
+  })
   return (
-    <Card className="h-full">
-      <CardHeader className="border-b border-border px-3 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle className="text-sm">{title}</CardTitle>
-          <span className="text-2xs text-muted">{hint}</span>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-2.5 p-3">
-        {segments.length ? (
-          <>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-lg font-semibold tabular-nums text-text">{formatDurationMs(side?.duration_p75)}</span>
-              <span className="text-2xs text-muted">p75 · {fmtCount(side?.samples)} measured{hasServer ? ` · ${fmtCount(side?.server_samples)} with app/db split` : ''}</span>
-            </div>
-            <PhaseBar segments={segments} height={12} />
-            <PhaseLegend segments={segments} />
-            {hasServer && (
-              <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface2/50 p-2 text-center">
-                <div><div className="font-mono text-sm font-semibold" style={{ color: PHASE_COLORS.network }}>{formatDurationMs(Math.max(0, (side!.phases.wait ?? 0) - Math.min(side!.server_p75 ?? 0, side!.phases.wait ?? 0)))}</div><div className="text-2xs uppercase tracking-wider text-muted">Network</div></div>
-                <div><div className="font-mono text-sm font-semibold" style={{ color: PHASE_COLORS.server }}>{formatDurationMs(Math.max(0, (side!.server_p75 ?? 0) - (side!.db_p75 ?? 0)))}</div><div className="text-2xs uppercase tracking-wider text-muted">App execution</div></div>
-                <div><div className="font-mono text-sm font-semibold" style={{ color: PHASE_COLORS.db }}>{formatDurationMs(side!.db_p75)}</div><div className="text-2xs uppercase tracking-wider text-muted">Database</div></div>
-              </div>
-            )}
-            {!hasServer && <p className="text-2xs text-muted">Add a <span className="font-mono">Server-Timing</span> header (e.g. <span className="font-mono">app;dur=12, db;dur=4</span>) or instrument the backend with APM to split wait time into network vs. execution.</p>}
-          </>
-        ) : (
-          <div className="py-8 text-center text-xs text-muted">No timing-capable samples in this segment yet. Requires browser SDK 2.1+.</div>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
+    <div className="flex flex-col gap-4">
+      <AttentionSection cards={cards} compare={props.compare && !!d.previous} rangeLabel={props.rangeLabel} tabHref={props.tabHref} onTab={props.onTab} />
 
-/** Explain an empty Countries card from what the collector actually knows. */
-function countryEmptyHint(health?: RumIngestHealth): string {
-  const geo = health?.geoip
-  if (!geo) return 'No country data in this segment.'
-  if (!geo.available) return 'GeoIP database not installed — countries come only from a CDN header (CF-IPCountry / X-Country-Code). Run scripts/fetch-geoip.py on the controller to resolve visitor addresses.'
-  if (geo.distinct_client_ips > 0 && geo.events_with_country === 0) return `GeoIP is active, but the ${geo.distinct_client_ips.toLocaleString()} client address${geo.distinct_client_ips === 1 ? '' : 'es'} in this segment are private or reserved (lab traffic) and have no country.`
-  return 'No country data in this segment.'
-}
-
-function FacetCard({ title, items, onSelect, empty = 'No breakdown data' }: { title: string; items?: Array<{ value: string; count: number }>; onSelect: (value: string) => void; empty?: string }) {
-  const visible = (items ?? []).slice(0, 6)
-  const max = Math.max(...visible.map((item) => item.count), 1)
-  return (
-    <Card className="h-full">
-      <CardHeader className="border-b border-border bg-surface2/30 px-3 py-1.5"><CardTitle className="text-xs uppercase tracking-wider text-muted">{title}</CardTitle></CardHeader>
-      <CardContent className="space-y-1 p-2">
-        {visible.map((item) => (
-          <button key={item.value} type="button" onClick={() => onSelect(item.value)} className="block w-full rounded-md px-1.5 py-1 text-left hover:bg-surface2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
-            <div className="flex items-center justify-between gap-2 text-xs"><span className="truncate text-text2">{item.value || 'Unknown'}</span><span className="font-mono tabular-nums text-muted">{fmtCount(item.count)}</span></div>
-            <RankBar value={item.count} max={max} />
-          </button>
-        ))}
-        {!visible.length && <div className="px-2 py-6 text-center text-xs leading-snug text-muted">{empty}</div>}
-      </CardContent>
-    </Card>
-  )
-}
-
-/**
- * Change against the previous window of equal length. `lowerIsBetter` flips the
- * colouring for error rates and latencies; percentage points are used for
- * rates because "+2 pp" reads better than "+18 %" of a small rate.
- */
-function Delta({ current, previous, lowerIsBetter = false, pointsOf, format, label, detail = true }: {
-  current: number | null | undefined
-  previous: number | null | undefined
-  lowerIsBetter?: boolean
-  /** When set, express the change as percentage points of this scale (1 = fraction, 100 = percent). */
-  pointsOf?: number
-  format?: (value: number) => string
-  label: string
-  /** Show "(before → after)" inline; off for tight cards, where it stays in the tooltip. */
-  detail?: boolean
-}) {
-  if (current == null || previous == null || !Number.isFinite(current) || !Number.isFinite(previous)) {
-    return <span className="text-2xs text-muted">no prior data</span>
-  }
-  const diff = current - previous
-  if (Math.abs(diff) < 1e-9) return <span className="text-2xs text-muted">unchanged vs. {label}</span>
-  const better = lowerIsBetter ? diff < 0 : diff > 0
-  const text = pointsOf != null
-    ? `${diff > 0 ? '+' : '−'}${(Math.abs(diff) * pointsOf).toFixed(1)} pp`
-    : previous === 0
-      ? (format ? `${diff > 0 ? '+' : '−'}${format(Math.abs(diff))}` : 'new')
-      : `${diff > 0 ? '+' : '−'}${Math.abs((diff / previous) * 100).toFixed(Math.abs(diff / previous) >= 1 ? 0 : 1)}%`
-  const change = format ? `${format(previous)} → ${format(current)}` : `${previous} → ${current}`
-  return (
-    <span className={cn('whitespace-nowrap text-2xs tabular-nums', better ? 'text-success' : 'text-danger')} title={`${label}: ${change}`}>
-      {diff > 0 ? '▲' : '▼'} {text} vs. {label}{detail && format && <span className="text-muted"> ({change})</span>}
-    </span>
-  )
-}
-
-function previousLabel(d: RumOverview): string {
-  const range = d.range === 'custom' && d.window ? `${Math.max(1, Math.round(d.window.seconds / 3600))} h` : d.range
-  return d.range === 'custom' ? `prior ${range}` : `prior ${range}`
-}
-
-export function RumOverviewPanel(props: OverviewProps) {
-  const { overview: d, exploreTo } = props
-  const errorRate = d.rates.error_session_rate
-  const series = props.timeseries?.series ?? []
-  const prev = d.previous ?? null
-  const prior = previousLabel(d)
-  const kpiDelta = (current: number | null | undefined, previous: number | null | undefined, options: { lowerIsBetter?: boolean; pointsOf?: number; format?: (value: number) => string } = {}) => (
-    prev ? <Delta current={current} previous={previous} label={prior} {...options} /> : undefined
-  )
-  return (
-    <div className="space-y-4">
-      <section aria-labelledby="rum-volume-heading">
-        <RumSectionHeader id="rum-volume-heading" title="Experience volume" description={prev ? `Compared with the ${prior} window. Open a tile to inspect the matching explorer.` : 'Open a tile to inspect the matching explorer.'} />
-        <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
-          <ApmKpi
-            to={exploreTo.sessions}
-            label="Sessions"
-            icon={<Users className="h-4 w-4" />}
-            tone="info"
-            value={fmtCount(d.totals.sessions)}
-            sub={d.totals.sessions > 0 ? `${(d.totals.views / d.totals.sessions).toFixed(1)} views per session` : 'no sampled sessions yet'}
-            foot={kpiDelta(d.totals.sessions, prev?.totals.sessions)}
-          />
-          <ApmKpi
-            to={exploreTo.views}
-            label="Page views"
-            icon={<Layers3 className="h-4 w-4" />}
-            tone="primary"
-            value={fmtCount(d.totals.views)}
-            sub={`${fmtCount(d.totals.events)} collected events`}
-            foot={kpiDelta(d.totals.views, prev?.totals.views)}
-          />
-          <ApmKpi
-            to={exploreTo.errors}
-            label="JS errors"
-            icon={<FileWarning className="h-4 w-4" />}
-            tone={d.totals.errors > 0 ? 'danger' : 'success'}
-            value={fmtCount(d.totals.errors)}
-            sub={(d.totals.unsampled_errors ?? 0) > 0
-              ? `${fmtCount(d.totals.sampled_errors ?? 0)} sampled · ${fmtCount(d.totals.unsampled_errors ?? 0)} retained`
-              : `${fmtCount(d.totals.error_sessions)} affected sessions`}
-            foot={kpiDelta(d.totals.errors, prev?.totals.errors, { lowerIsBetter: true })}
-          />
-          <ApmKpi
-            to={exploreTo.errors}
-            label="Errored sessions"
-            icon={<AlertTriangle className="h-4 w-4" />}
-            tone={errorTone(errorRate ?? 0)}
-            value={fmtPct(errorRate)}
-            sub="sampled sessions with ≥1 error"
-            foot={kpiDelta(errorRate, prev?.rates.error_session_rate, { lowerIsBetter: true, pointsOf: 100 })}
-          />
-          <ApmKpi
-            to={exploreTo.resources}
-            label="Resources"
-            icon={<Network className="h-4 w-4" />}
-            tone={(d.rates.resource_failure_rate ?? 0) >= 0.05 ? 'danger' : 'accent'}
-            value={fmtCount(d.totals.resources)}
-            sub={d.rates.resource_failure_rate == null ? 'fetch, XHR and assets' : `${fmtPct(d.rates.resource_failure_rate)} failed`}
-            foot={kpiDelta(d.rates.resource_failure_rate, prev?.rates.resource_failure_rate, { lowerIsBetter: true, pointsOf: 100 })}
-          />
-          <ApmKpi
-            to={exploreTo.actions}
-            label="User actions"
-            icon={<MousePointerClick className="h-4 w-4" />}
-            tone="warning"
-            value={fmtCount(d.totals.actions)}
-            sub={`${fmtCount(d.totals.long_tasks)} long tasks`}
-            foot={kpiDelta(d.totals.actions, prev?.totals.actions)}
-          />
-        </div>
+      <section aria-label="Core Web Vitals" className="flex flex-wrap gap-3">
+        <RumExperienceCard vitals={d.vitals} className="flex-[1_1_280px]" />
+        {CORE.map((name) => <VitalCard key={name} name={name} overview={d} compare={props.compare} />)}
       </section>
 
-      <section aria-labelledby="rum-vitals-heading">
-        <RumSectionHeader
-          id="rum-vitals-heading"
-          title="Core Web Vitals"
-          description="p75 across finalized view measurements."
-          action={<Button asChild variant="ghost" size="sm" className="h-7 px-2 text-xs"><Link to={exploreTo['web-vitals']}>Open Web Vitals</Link></Button>}
-        />
-        <div className="grid gap-2.5 xl:grid-cols-4">
-          <RumExperienceCard vitals={d.vitals} href={exploreTo['web-vitals']} />
-          <RumVitalCard name="lcp" metric={d.vitals.lcp} delta={prev ? <Delta current={d.vitals.lcp.p75} previous={prev.vitals.lcp.p75} lowerIsBetter label={prior} format={(value) => formatRumVital('lcp', value)} detail={false} /> : undefined} />
-          <RumVitalCard name="inp" metric={d.vitals.inp} delta={prev ? <Delta current={d.vitals.inp.p75} previous={prev.vitals.inp.p75} lowerIsBetter label={prior} format={(value) => formatRumVital('inp', value)} detail={false} /> : undefined} />
-          <RumVitalCard name="cls" metric={d.vitals.cls} delta={prev ? <Delta current={d.vitals.cls.p75} previous={prev.vitals.cls.p75} lowerIsBetter label={prior} format={(value) => formatRumVital('cls', value)} detail={false} /> : undefined} />
-        </div>
-        <div className="mt-2.5 grid grid-cols-3 divide-x divide-border overflow-hidden rounded-lg border border-border bg-surface">
-          {(['fcp', 'ttfb', 'load'] as const).map((name) => (
-            <div key={name} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 py-2">
-              <span className="text-2xs font-semibold uppercase tracking-wider text-muted">{name.toUpperCase()} p75</span>
-              <span className="text-base font-semibold tabular-nums text-text">{formatRumVital(name, d.vitals[name].p75)}</span>
-              <span className="text-2xs text-muted">{d.vitals[name].samples.toLocaleString()} samples</span>
-              {prev && <Delta current={d.vitals[name].p75} previous={prev.vitals[name].p75} lowerIsBetter label={prior} format={(value) => formatRumVital(name, value)} />}
+      <VolumeTiles overview={d} compare={props.compare} errorCounts={props.errorCounts} />
+
+      <section className="flex flex-wrap gap-3">
+        <TrafficCard {...props} />
+        <CollectionHealth health={props.health} />
+      </section>
+
+      <WhereTheTimeGoes breakdown={props.breakdown} error={props.breakdownError} onRetry={props.onRetryBreakdown} actionSummary={props.actionSummary} />
+
+      <section className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,26rem),1fr))]">
+        <ViewsToFix {...props} />
+        <TopErrors {...props} />
+      </section>
+
+      <Audience overview={d} facets={props.facets} health={props.health} onFilter={props.onFilter} tabHref={props.tabHref} onTab={props.onTab} />
+
+      {!!d.releases?.length && <ReleaseHealth overview={d} onFilter={props.onFilter} />}
+    </div>
+  )
+}
+
+/* ── What needs attention ──────────────────────────────────────────────── */
+
+function AttentionSection({ cards, compare, rangeLabel, tabHref, onTab }: { cards: AttentionCard[]; compare: boolean; rangeLabel: string; tabHref: (tab: RumTab) => string; onTab: (tab: RumTab) => void }) {
+  const caption = `Ranked by users affected · last ${rangeLabel}${compare ? ` vs prior ${rangeLabel}` : ''}`
+  return (
+    <section aria-label="What needs attention" className={cn(PANEL, 'flex flex-col gap-3 px-[18px] py-4')}>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className={H2}>What needs attention</h2>
+        <span className={SUB}>{caption}</span>
+      </div>
+      {cards.length === 0 ? (
+        <p className="text-sm text-text2">Nothing stands out in this window: no errored sessions, no Core Web Vital outside the good band and no events dropped by the browser SDK.</p>
+      ) : (
+        <div className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,17.5rem),1fr))]">
+          {cards.map((card) => (
+            <div key={card.key} className={cn('flex flex-col gap-1.5 rounded-lg border p-3.5', TONE_CARD[card.tone])}>
+              <div className="flex justify-between gap-2">
+                <Pill tone={card.tone}>{card.tag}</Pill>
+                <span className={cn(MONO, 'text-sm font-semibold', TONE_TEXT[card.tone])}>{card.figure}</span>
+              </div>
+              <div className="text-base font-semibold text-text">{card.title}</div>
+              <div className="text-sm text-text2">
+                {card.body.map((part, index) => part.code ? <span key={index} className={MONO}>{part.text}</span> : <Fragment key={index}>{part.text}</Fragment>)}
+              </div>
+              {card.link.target === 'collection'
+                ? <a href="#rum-collection" className={cn(LINK, 'text-sm')}>{card.link.label}</a>
+                : <TabLink tab={card.link.target} onTab={onTab} href={tabHref(card.link.target)}>{card.link.label}</TabLink>}
             </div>
           ))}
         </div>
-      </section>
-
-      <section aria-labelledby="rum-breakdown-heading">
-        <RumSectionHeader
-          id="rum-breakdown-heading"
-          title="End-to-end latency"
-          description="p75 split of real-user time across DNS, connection, network, application execution, database and transfer."
-        />
-        {props.breakdownError ? <QueryErrorPanel label="latency breakdown" error={props.breakdownError} onRetry={props.onRetryBreakdown} /> : (
-          <>
-            <div className="grid gap-2.5 xl:grid-cols-2">
-              <BreakdownCard title="Page loads" hint="finalized navigations" side={props.breakdown?.page_loads} />
-              <BreakdownCard title="API requests" hint="fetch and XHR calls" side={props.breakdown?.api_requests} />
-            </div>
-            {!!props.breakdown?.slowest_endpoints?.length && (
-              <div className="mt-2.5">
-                <RumTableCard title="Slowest endpoints" description="fetch/XHR targets by p75 total time; app and DB figures come from Server-Timing headers or correlated APM traces">
-                  <Table>
-                    <THead className={EXPLORER_HEAD}><Tr><Th>Endpoint</Th><Th className="text-right">Requests</Th><Th className="text-right">Total p75</Th><Th className="text-right">Wait p75</Th><Th className="text-right">App p75</Th><Th className="text-right">DB p75</Th><Th className="text-right">Failures</Th></Tr></THead>
-                    <TBody className={EXPLORER_ROWS}>
-                      {props.breakdown.slowest_endpoints.map((endpoint) => (
-                        <Tr key={`${endpoint.method}:${endpoint.url}`}>
-                          <Td><div className="max-w-[340px] truncate font-mono text-xs text-text" title={endpoint.url}>{endpoint.method ? `${endpoint.method} ` : ''}{endpoint.url}</div></Td>
-                          <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(endpoint.count)}</Td>
-                          <Td className="text-right font-mono text-xs tabular-nums">{formatDurationMs(endpoint.duration_p75)}</Td>
-                          <Td className="text-right font-mono text-xs tabular-nums">{formatDurationMs(endpoint.wait_p75)}</Td>
-                          <Td className="text-right font-mono text-xs tabular-nums" title={endpoint.server_source === 'trace' ? `Average over ${endpoint.server_samples} correlated APM traces` : endpoint.server_source ? 'From the Server-Timing header' : undefined}>{endpoint.server_p75 != null ? formatDurationMs(endpoint.server_p75) : '—'}{endpoint.server_source === 'trace' && <span className="ml-1 text-2xs text-muted">trace</span>}</Td>
-                          <Td className="text-right font-mono text-xs tabular-nums">{endpoint.server_p75 != null ? formatDurationMs(endpoint.db_p75) : '—'}</Td>
-                          <Td className="text-right"><span className={endpoint.failures ? 'font-mono text-xs text-danger' : 'font-mono text-xs text-muted'}>{fmtCount(endpoint.failures)}</span></Td>
-                        </Tr>
-                      ))}
-                    </TBody>
-                  </Table>
-                </RumTableCard>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      <div className="grid gap-2.5 xl:grid-cols-[minmax(0,2fr),minmax(280px,1fr)]">
-        {props.trendsError ? <QueryErrorPanel label="experience trends" error={props.trendsError} onRetry={props.onRetryTrends} /> : (
-          <ChartPanel title="Real-user experience over time" hint="Sampled views and sessions, plus all retained JavaScript errors. Dashed markers: first traffic of a release.">
-            <ApmTimeChart
-              data={series}
-              loading={props.trendsLoading}
-              empty="No experience samples match this segment."
-              height={250}
-              markers={releaseMarkers(d.releases, d.window)}
-              series={[
-                { key: 'views', name: 'Views', color: APM_SERIES.throughput, type: 'bar', fmt: fmtCount },
-                { key: 'sessions', name: 'Sessions', color: APM_SERIES.users, fmt: fmtCount },
-                { key: 'errors', name: 'JS errors', color: APM_SERIES.errors, yAxisIndex: 1, fmt: fmtCount },
-              ]}
-            />
-          </ChartPanel>
-        )}
-        <HealthPanel overview={d} health={props.health} />
-      </div>
-
-      {props.explorerCoverage?.partial && <div className="overflow-hidden rounded-lg border border-border"><RumCoverageNotice coverage={props.explorerCoverage} /></div>}
-
-      <div className="grid gap-2.5 xl:grid-cols-2">
-        <RumTableCard
-          title="Slowest views"
-          description="Highest p75 LCP in the selected segment"
-          actions={<Button variant="ghost" size="sm" onClick={props.onShowViews}>View all</Button>}
-        >
-          <Table>
-            <THead className={EXPLORER_HEAD}><Tr><Th>View</Th><Th className="text-right">LCP p75</Th><Th className="text-right">INP p75</Th><Th className="text-right">Views</Th></Tr></THead>
-            <TBody className={EXPLORER_ROWS}>
-              {props.topViewsLoading ? <Tr><Td colSpan={4} className="py-10 text-center text-xs text-muted">Loading measured views…</Td></Tr> : props.topViewsError ? <Tr><Td colSpan={4} className="py-8 text-center text-xs text-danger">Could not load view performance. <button className="font-medium underline" onClick={props.onRetryViews}>Retry</button></Td></Tr> : (props.topViews ?? []).map((view) => (
-                <Tr key={`${view.application_id}:${view.env}:${view.view_name}`} className={INTERACTIVE_ROW} tabIndex={0} onClick={() => props.onOpenView(view)} onKeyDown={(event) => onRowKey(event, () => props.onOpenView(view))}>
-                  <Td><div className="max-w-[260px] truncate font-mono text-xs text-text" title={view.view_name}>{view.view_name}</div><div className="text-2xs text-muted">{view.application_id} · {view.env}</div></Td>
-                  <Td><RumMetricCell name="lcp" value={view.lcp_p75} samples={view.lcp_samples} /></Td>
-                  <Td><RumMetricCell name="inp" value={view.inp_p75} samples={view.inp_samples} /></Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(view.views)}</Td>
-                </Tr>
-              ))}
-              {!props.topViewsLoading && !props.topViewsError && !props.topViews?.length && <Tr><Td colSpan={4}><RumEmptyState icon={Gauge} title="No measured views" description="View-level performance will appear after finalized Web Vital samples arrive." /></Td></Tr>}
-            </TBody>
-          </Table>
-        </RumTableCard>
-
-        <RumTableCard
-          title="Top JavaScript errors"
-          description="Most frequent browser failures"
-          actions={<Button variant="ghost" size="sm" onClick={props.onShowErrors}>View all</Button>}
-        >
-          <Table>
-            <THead className={EXPLORER_HEAD}><Tr><Th>Error</Th><Th className="text-right">Sessions</Th><Th className="text-right">Events</Th><Th>Trace</Th></Tr></THead>
-            <TBody className={EXPLORER_ROWS}>
-              {props.topErrorsLoading ? <Tr><Td colSpan={4} className="py-10 text-center text-xs text-muted">Loading browser errors…</Td></Tr> : props.topErrorsError ? <Tr><Td colSpan={4} className="py-8 text-center text-xs text-danger">Could not load error groups. <button className="font-medium underline" onClick={props.onRetryErrors}>Retry</button></Td></Tr> : (props.topErrors ?? []).map((error) => (
-                <Tr key={error.fingerprint} className={INTERACTIVE_ROW} tabIndex={0} onClick={() => props.onOpenError(error)} onKeyDown={(event) => onRowKey(event, () => props.onOpenError(error))}>
-                  <Td><div className="max-w-[280px] truncate text-xs font-medium text-text" title={error.message}>{error.message}</div><div className="text-2xs text-muted">{error.view_name || 'Unknown view'}</div></Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(error.sessions)}</Td>
-                  <Td className="text-right font-mono text-xs tabular-nums text-danger">{fmtCount(error.count)}</Td>
-                  <Td><TracePivot traceId={error.backend_trace_id} compact /></Td>
-                </Tr>
-              ))}
-              {!props.topErrorsLoading && !props.topErrorsError && !props.topErrors?.length && <Tr><Td colSpan={4}><RumEmptyState icon={CheckCircle2} title="No JavaScript errors" description="No browser errors match the current range and filters." /></Td></Tr>}
-            </TBody>
-          </Table>
-        </RumTableCard>
-      </div>
-
-      {!!d.releases?.length && (
-        <RumTableCard title="Release health" description="Compare real-user reliability and Core Web Vitals by deployed version. Select a release to segment the dashboard.">
-          <Table>
-            <THead className={EXPLORER_HEAD}><Tr><Th>Release</Th><Th className="text-right">Sessions</Th><Th className="text-right">Views</Th><Th className="text-right">Error sessions</Th><Th className="text-right">LCP p75</Th><Th className="text-right">INP p75</Th><Th className="text-right">CLS p75</Th><Th className="text-right">Last seen</Th></Tr></THead>
-            <TBody className={EXPLORER_ROWS}>
-              {d.releases.slice(0, 10).map((release) => (
-                <Tr
-                  key={release.service_version}
-                  className={INTERACTIVE_ROW}
-                  tabIndex={0}
-                  aria-label={`Filter by release ${release.service_version}`}
-                  onClick={() => props.onFilter('service_version', release.service_version)}
-                  onKeyDown={(event) => onRowKey(event, () => props.onFilter('service_version', release.service_version))}
-                >
-                  <Td><div className="max-w-[240px] truncate font-mono text-xs font-medium text-text" title={release.service_version}>{release.service_version || 'Unknown'}</div></Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(release.sessions)}</Td>
-                  <Td className="text-right font-mono text-xs tabular-nums">{fmtCount(release.views)}</Td>
-                  <Td className="text-right"><span className={(release.error_session_rate ?? 0) >= 0.05 ? 'font-mono text-xs text-danger' : 'font-mono text-xs'}>{fmtPct(release.error_session_rate)}</span><div className="text-2xs text-muted">{fmtCount(release.errors)} errors</div></Td>
-                  <Td><RumMetricCell name="lcp" value={release.lcp_p75} samples={release.lcp_samples} /></Td>
-                  <Td><RumMetricCell name="inp" value={release.inp_p75} samples={release.inp_samples} /></Td>
-                  <Td><RumMetricCell name="cls" value={release.cls_p75} samples={release.cls_samples} /></Td>
-                  <Td className="whitespace-nowrap text-right text-xs text-muted">{relativeTime(release.last_seen)}</Td>
-                </Tr>
-              ))}
-            </TBody>
-          </Table>
-        </RumTableCard>
       )}
+    </section>
+  )
+}
 
-      <section aria-labelledby="rum-audience-heading">
-        <RumSectionHeader id="rum-audience-heading" title="Audience and release context" description="Select a segment to apply it to every RUM view." />
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
-          <FacetCard title="Browsers" items={props.facets?.browser} onSelect={(value) => props.onFilter('browser', value)} />
-          <FacetCard title="Devices" items={props.facets?.device_type} onSelect={(value) => props.onFilter('device_type', value)} />
-          <FacetCard title="Countries" items={props.facets?.country} onSelect={(value) => props.onFilter('country', value)} empty={countryEmptyHint(props.health)} />
-          <FacetCard title="Client IPs" items={props.facets?.client_ip} onSelect={(value) => props.onFilter('client_ip', value)} />
-          <FacetCard title="Releases" items={props.facets?.service_version} onSelect={(value) => props.onFilter('service_version', value)} />
-        </div>
-      </section>
+/* ── Core Web Vitals ───────────────────────────────────────────────────── */
+
+function VitalCard({ name, overview, compare }: { name: 'lcp' | 'inp' | 'cls'; overview: RumOverview; compare: boolean }) {
+  const metric = overview.vitals[name]
+  const band = vitalBand(name, metric.p75)
+  const shares = normalizeVitalDistribution(metric)
+  const change = compare ? vitalChange(name, metric.p75, overview.previous?.vitals[name]?.p75) : null
+  const share = (value: number | null) => (value == null ? '—' : `${Math.round(value)}%`)
+  return (
+    <div className={cn(PANEL, 'flex flex-[1_1_280px] flex-col p-[18px]')}>
+      <div className="flex justify-between gap-2">
+        <span className={EYEBROW}>{VITAL_SHORT[name]} p75</span>
+        {change && <DeltaText text={change.text} tone={change.tone} />}
+      </div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-2">
+        <span className={cn(MONO, 'text-3xl font-semibold', TONE_TEXT[bandTone(band)])}>{formatVital(name, metric.p75)}</span>
+        <span className={SUB}>{VITAL_NAME[name]}</span>
+      </div>
+      <ThresholdBar name={name} value={metric.p75} className="mt-4" />
+      <div className="mt-1.5 flex text-2xs text-muted">
+        <span className="w-1/2">Good up to {fmtLimit(name, VITAL_LIMITS[name].good)}</span>
+        <span className="w-1/2 text-right">Poor over {fmtLimit(name, VITAL_LIMITS[name].poor)}</span>
+      </div>
+      <div className="mt-2.5 flex justify-between gap-2 border-t border-border/60 pt-2.5 text-xs text-text2">
+        <span>
+          <b className="text-success-fg">{share(shares.good)}</b> good · <b className="text-warning-fg">{share(shares.needsImprovement)}</b> fair · <b className="text-danger-fg">{share(shares.poor)}</b> poor
+        </span>
+        <span className={MONO}>n = {fmtCount(metric.samples)}</span>
+      </div>
     </div>
+  )
+}
+
+/* ── Volume tiles ──────────────────────────────────────────────────────── */
+
+function VolumeTiles({ overview: d, compare, errorCounts }: { overview: RumOverview; compare: boolean; errorCounts?: RumErrorStateCounts | null }) {
+  const prev = compare ? d.previous : null
+  const t = d.totals
+  const errorRate = d.rates.error_session_rate
+  const failureRate = d.rates.resource_failure_rate
+  const viewsPerSession = t.sessions > 0 ? (t.views / t.sessions).toFixed(1) : null
+  const groups = errorCounts?.all ?? d.explorer?.errors
+  const seenBefore = errorCounts ? errorCounts.all - errorCounts.new : null
+  const delta = (change: ReturnType<typeof countChange>) => change && <DeltaText text={change.text} tone={change.tone} />
+  const tiles: Array<{ label: string; value: string; tone: Tone; delta: ReactNode; caption: string }> = [
+    {
+      label: 'Sessions', value: fmtCount(t.sessions), tone: 'neutral',
+      delta: delta(prev ? countChange(t.sessions, prev.totals.sessions, { neutral: true }) : null),
+      caption: viewsPerSession ? `${viewsPerSession} views per session` : 'No sessions in this window',
+    },
+    {
+      label: 'Page views', value: fmtCount(t.views), tone: 'neutral',
+      delta: delta(prev ? countChange(t.views, prev.totals.views, { neutral: true }) : null),
+      caption: `${fmtCount(t.events)} collected events`,
+    },
+    {
+      label: 'Errored sessions', value: errorRate == null ? '—' : pct(errorRate * 100, 1), tone: (errorRate ?? 0) > 0 ? 'bad' : 'good',
+      delta: delta(prev ? pointChange(errorRate, prev.rates.error_session_rate) : null),
+      caption: `${plural(t.error_sessions, 'session')} with an error`,
+    },
+    {
+      label: 'JS errors', value: fmtCount(t.errors), tone: t.errors > 0 ? 'bad' : 'good',
+      delta: delta(prev ? countChange(t.errors, prev.totals.errors, { lowerIsBetter: true }) : null),
+      caption: groups == null
+        ? 'error events'
+        : `${plural(groups, 'group')}${seenBefore == null || groups === 0 ? '' : seenBefore === 0 ? ', none seen before' : `, ${fmtCount(seenBefore)} seen before`}`,
+    },
+    {
+      label: 'Failed resources', value: failureRate == null ? '—' : pct(failureRate * 100, 2), tone: failureRate == null ? 'neutral' : failureRate > 0.05 ? 'bad' : failureRate > 0 ? 'warn' : 'good',
+      delta: delta(prev ? pointChange(failureRate, prev.rates.resource_failure_rate) : null),
+      caption: `of ${plural(t.resources, 'request')}`,
+    },
+    {
+      label: 'Long tasks', value: fmtCount(t.long_tasks), tone: t.long_tasks > 0 ? 'warn' : 'good',
+      delta: delta(prev ? countChange(t.long_tasks, prev.totals.long_tasks, { neutral: true }) : null),
+      caption: `${plural(t.actions, 'user interaction')} recorded`,
+    },
+  ]
+  return (
+    <section aria-label="Volume" className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,12.5rem),1fr))]">
+      {tiles.map((tile) => <StatTile key={tile.label} label={tile.label} value={tile.value} tone={tile.tone} delta={tile.delta} caption={tile.caption} />)}
+    </section>
+  )
+}
+
+/* ── Traffic and errors ────────────────────────────────────────────────── */
+
+function clock(at: number) {
+  return regionalDate(new Date(at), 'time', undefined, { hour: '2-digit', minute: '2-digit' })
+}
+function dayClock(at: number) {
+  return regionalDate(new Date(at), 'datetime', undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
+function TrafficCard(props: RumOverviewProps) {
+  const range = props.overview.window
+  const { step, buckets } = trafficBuckets(props.timeseries, range?.from, range?.to)
+  const max = Math.max(1, ...buckets.map((bucket) => bucket.views + bucket.errors))
+  const top = Math.max(2, Math.ceil(max / 2) * 2)
+  const stretch = busiestStretch(buckets)
+  const stepMs = step * 1000
+  const groups = props.errorCounts?.all ?? 0
+  const errorsInStretch = stretch && props.errors && props.errorCounts && props.errors.length >= groups
+    ? props.errors.filter((row) => {
+      const first = Date.parse(row.issue?.first_seen_ever || row.first_seen)
+      return first >= stretch.from && first < stretch.to + stepMs
+    }).length
+    : null
+  const ticks = buckets.length > 1 ? [0, 0.25, 0.5, 0.75, 1].map((f) => Math.round(f * (buckets.length - 1))) : [0]
+  const unit = step ? stepLabel(step) : 'hour'
+  const totalViews = buckets.reduce((sum, bucket) => sum + bucket.views, 0)
+  const totalErrors = buckets.reduce((sum, bucket) => sum + bucket.errors, 0)
+  return (
+    <div className={cn(PANEL, 'flex min-w-0 flex-[2_1_560px] flex-col gap-3 p-[18px]')}>
+      <div className="flex flex-wrap justify-between gap-3">
+        <div>
+          <h2 className={H2}>Traffic and errors by {unit}</h2>
+          <div className={SUB}>Page views per {unit} with JavaScript errors stacked on top · {regionalZoneLabel()}</div>
+        </div>
+        <div className="flex items-center gap-3.5 text-xs text-text2">
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-primary" aria-hidden />Page views</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-danger" aria-hidden />JS errors</span>
+        </div>
+      </div>
+      {props.timeseriesError ? (
+        <QueryErrorPanel label="RUM traffic" error={props.timeseriesError} onRetry={props.onRetryTimeseries} />
+      ) : props.timeseriesLoading || !buckets.length ? (
+        <div className="h-[190px] animate-pulse rounded-lg bg-surface2/60" aria-label="Loading traffic" />
+      ) : (
+        <div className="flex gap-2">
+          <div className={cn(MONO, 'flex h-[190px] flex-col justify-between text-right text-2xs text-muted')} aria-hidden>
+            <span>{top}</span><span>{top / 2}</span><span>0</span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div
+              role="img"
+              aria-label={`${fmtCount(totalViews)} page views and ${fmtCount(totalErrors)} JavaScript errors, one bar per ${unit}`}
+              className="relative flex h-[190px] items-end gap-1 border-b border-border-strong"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-border/60" aria-hidden />
+              {buckets.map((bucket) => (
+                <div key={bucket.start} className="relative flex h-full min-w-0 flex-1 flex-col items-stretch justify-end" title={`${dayClock(bucket.start)} · ${bucket.views} page views · ${bucket.errors} JS errors`}>
+                  {bucket.errors > 0 && <span className={cn(MONO, 'text-center text-2xs font-semibold text-danger-fg')}>{bucket.errors}</span>}
+                  {bucket.errors > 0 && <div className="rounded-t-[3px] bg-danger" style={{ height: `${(bucket.errors / top) * 170}px` }} />}
+                  <div className={cn('bg-primary', bucket.errors === 0 && 'rounded-t-[3px]')} style={{ height: `${(bucket.views / top) * 170}px` }} />
+                </div>
+              ))}
+            </div>
+            <div className={cn(MONO, 'mt-1.5 flex justify-between text-2xs text-muted')} aria-hidden>
+              {ticks.map((index, i) => <span key={i}>{i === 0 || i === ticks.length - 1 ? dayClock(buckets[index].start) : clock(buckets[index].start)}</span>)}
+            </div>
+          </div>
+        </div>
+      )}
+      {stretch && (
+        <div className="text-xs text-text2">
+          Activity is concentrated between {clock(stretch.from)} and {clock(stretch.to + stepMs)}
+          {stretch.share < 0.95 ? ` (${Math.round(stretch.share * 100)}% of page views)` : ''}.
+          {errorsInStretch != null && groups > 0 && errorsInStretch > 0 && (
+            errorsInStretch === groups
+              ? ` ${groups === 1 ? 'The error group' : groups === 2 ? 'Both error groups' : `All ${groups} error groups`} first appeared in that window.`
+              : ` ${errorsInStretch} of ${groups} error groups first appeared in that window.`
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ── Collection health ─────────────────────────────────────────────────── */
+
+function CollectionHealth({ health }: { health?: RumIngestHealth }) {
+  const accepted = health?.accepted ?? 0
+  const rejected = health?.rejected ?? 0
+  const dropped = health?.dropped ?? 0
+  const total = accepted + rejected + dropped
+  const droppedShare = total > 0 ? dropped / total : 0
+  const pill: { tone: Tone; text: string } = !health
+    ? { tone: 'neutral', text: 'Checking' }
+    : dropped > 0
+      ? { tone: 'warn', text: `${Math.round(droppedShare * 100)}% dropped` }
+      : health.status === 'healthy'
+        ? { tone: 'good', text: 'Healthy' }
+        : health.status === 'no_data'
+          ? { tone: 'neutral', text: 'No data' }
+          : { tone: 'warn', text: 'Degraded' }
+  const rows: Array<[string, ReactNode]> = [
+    ['Browser SDK', health?.sdk_versions?.length ? health.sdk_versions.join(', ') : (health?.sdk_version || 'not reported')],
+    ['Last event', health?.last_event_at ? relativeTime(health.last_event_at) : 'none yet'],
+    ['Rate limited', fmtCount(health?.rate_limited ?? 0)],
+    ['Write errors', fmtCount(health?.storage_errors ?? 0)],
+    ['Duplicates', fmtCount(health?.duplicates ?? 0)],
+  ]
+  return (
+    <div id="rum-collection" className={cn(PANEL, 'flex flex-[1_1_320px] scroll-mt-4 flex-col gap-3 p-[18px]')}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className={H2}>Collection health</h2>
+        <Pill tone={pill.tone}>{pill.text}</Pill>
+      </div>
+      <ShareBar
+        label={`${fmtCount(accepted)} accepted, ${fmtCount(rejected)} rejected, ${fmtCount(dropped)} dropped`}
+        segments={[
+          { value: accepted, className: 'bg-success' },
+          { value: rejected, className: 'bg-warning-fg' },
+          { value: dropped, className: 'bg-warning' },
+        ]}
+      />
+      <div className="grid grid-cols-3 gap-2">
+        <div><div className={cn(MONO, 'text-xl font-semibold text-success-fg')}>{fmtCount(accepted)}</div><div className={EYEBROW}>Accepted</div></div>
+        <div><div className={cn(MONO, 'text-xl font-semibold text-text')}>{fmtCount(rejected)}</div><div className={EYEBROW}>Rejected</div></div>
+        <div><div className={cn(MONO, 'text-xl font-semibold', dropped > 0 ? 'text-warning-fg' : 'text-text')}>{fmtCount(dropped)}</div><div className={EYEBROW}>Dropped</div></div>
+      </div>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 border-t border-border/60 pt-3 text-xs text-text2">
+        {rows.map(([label, value]) => (
+          <Fragment key={label}>
+            <dt>{label}</dt>
+            <dd className={cn(MONO, 'text-right text-text')}>{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      <div className="rounded-lg bg-surface2/60 px-3 py-2.5 text-xs text-text2">
+        {dropped > 0
+          ? 'Dropped events were discarded by the browser SDK before they were sent (a full queue, an oversized batch or a refused send). Accepted and dropped cover this window; rejected, rate-limited, write-error and duplicate counts are since the collector last started.'
+          : 'Accepted events cover this window; rejected, rate-limited, write-error and duplicate counts are since the collector last started.'}
+      </div>
+      {!!health?.issues?.length && (
+        <ul className="list-disc pl-5 text-xs text-warning-fg">
+          {health.issues.map((issue) => <li key={issue}>{issue}</li>)}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/* ── Where the time goes ───────────────────────────────────────────────── */
+
+const PHASE_BG: Record<string, string> = {
+  blocked: 'bg-muted2', redirect: 'bg-series-7', dns: 'bg-series-5', tcp: 'bg-series-3', tls: 'bg-series-6',
+  wait: 'bg-warning', network: 'bg-warning', server: 'bg-success', db: 'bg-series-4', download: 'bg-info', processing: 'bg-accent',
+}
+const PHASE_FG: Record<string, string> = {
+  blocked: 'text-muted2', redirect: 'text-series-7', dns: 'text-series-5', tcp: 'text-series-3', tls: 'text-series-6',
+  wait: 'text-warning-fg', network: 'text-warning-fg', server: 'text-success-fg', db: 'text-series-4', download: 'text-info-fg', processing: 'text-accent',
+}
+
+function PhaseColumn({ title, count, total, side, footer }: { title: string; count: string; total: number | null; side: ReturnType<typeof sidePhases>; footer: ReactNode }) {
+  const sum = side.reduce((acc, segment) => acc + segment.ms, 0)
+  const top = [...side].sort((a, b) => b.ms - a.ms)[0]
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-semibold text-text">{title} <span className="font-normal text-muted">· {count}</span></span>
+        <span className={cn(MONO, 'text-lg font-semibold text-text')}>{total == null ? '—' : formatDurationMs(total)}</span>
+      </div>
+      {sum > 0 ? (
+        <>
+          <div className="flex h-[22px] overflow-hidden rounded-[5px]" role="img" aria-label={top ? `${top.label} is ${Math.round((top.ms / sum) * 100)} percent of ${title.toLowerCase()} time` : title}>
+            {side.map((segment) => <div key={segment.key} className={PHASE_BG[segment.key] ?? 'bg-muted2'} style={{ width: `${(segment.ms / sum) * 100}%` }} title={`${segment.label} ${formatDurationMs(segment.ms)}`} />)}
+          </div>
+          <div className={cn(MONO, 'flex flex-wrap gap-x-4 gap-y-1 text-xs text-text2')}>
+            {side.map((segment) => <span key={segment.key}><span className={PHASE_FG[segment.key] ?? 'text-muted2'} aria-hidden>■</span> {segment.label} {formatDurationMs(segment.ms)}</span>)}
+          </div>
+        </>
+      ) : (
+        <div className={cn(DASHED, 'px-3 py-2.5 text-xs text-text2')}>No timed samples in this window.</div>
+      )}
+      <div className="text-xs text-text2">{footer}</div>
+    </div>
+  )
+}
+
+function WhereTheTimeGoes({ breakdown, error, onRetry, actionSummary }: { breakdown?: RumBreakdown; error?: unknown; onRetry?: () => void; actionSummary?: RumActionSummary | null }) {
+  if (error) return <QueryErrorPanel label="Where the time goes" error={error} onRetry={onRetry} />
+  const pages = sidePhases(breakdown?.page_loads)
+  const api = sidePhases(breakdown?.api_requests)
+  const pageSentence = bottleneckSentence(pages)
+  const busiestTasks = actionSummary?.long_tasks_by_view?.[0]
+  const slowest = breakdown?.slowest_endpoints?.[0]
+  const anyServerSplit = (breakdown?.page_loads.server_samples ?? 0) + (breakdown?.api_requests.server_samples ?? 0) > 0
+  const loads = breakdown?.page_loads
+  const calls = breakdown?.api_requests
+  return (
+    <section aria-label="Where the time goes" className={cn(PANEL, 'flex flex-col gap-3.5 p-[18px]')}>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className={H2}>Where the time goes</h2>
+        <span className={SUB}>p75 of real-user time, split by phase</span>
+      </div>
+      {!breakdown ? (
+        <div className="h-28 animate-pulse rounded-lg bg-surface2/60" aria-label="Loading phase breakdown" />
+      ) : (
+        <div className="grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,23.75rem),1fr))]">
+          <PhaseColumn
+            title="Page loads"
+            count={plural(loads?.samples ?? 0, 'navigation')}
+            total={loads?.duration_p75 ?? null}
+            side={pages}
+            footer={<>
+              {pageSentence}
+              {busiestTasks && busiestTasks.count > 0 && <> <span className={MONO}>{busiestTasks.view_name || '/'}</span> also records {plural(busiestTasks.count, 'long task')}.</>}
+            </>}
+          />
+          <PhaseColumn
+            title="API requests"
+            count={plural(calls?.samples ?? 0, 'fetch and XHR call', 'fetch and XHR calls')}
+            total={calls?.duration_p75 ?? null}
+            side={api}
+            footer={slowest ? (
+              <>Slowest endpoint: <span className={MONO}>{slowest.method ? `${slowest.method} ` : ''}{slowest.url}</span> · {plural(slowest.count, 'request')} · {slowest.duration_p75 == null ? 'no timing' : formatDurationMs(slowest.duration_p75)} · {plural(slowest.failures, 'failure')}.</>
+            ) : (calls?.samples ?? 0) > 0 ? bottleneckSentence(api) : 'No fetch or XHR calls were timed in this window.'}
+          />
+        </div>
+      )}
+      {breakdown && !anyServerSplit && (
+        <div className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2.5 text-xs text-text2">
+          Wait cannot yet be split into network, application and database. Send a <span className={MONO}>Server-Timing</span> header such as <span className={MONO}>app;dur=12, db;dur=4</span> or instrument the backend with APM.{' '}
+          <a href={kbUrl('rum')} target="_blank" rel="noreferrer" className={LINK}>How to set it up</a>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/* ── Views to fix first / Top JavaScript errors ────────────────────────── */
+
+function ViewsToFix(props: RumOverviewProps) {
+  const ranked = rankRoutesByWorstVital(props.views ?? [], viewVitals).slice(0, 5)
+  const total = props.overview.explorer?.views
+  return (
+    <div className={cn(PANEL, 'min-w-0 overflow-x-auto')}>
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+        <div>
+          <h2 className={H2}>Views to fix first</h2>
+          <div className={SUB}>Worst vital per route · p75</div>
+        </div>
+        <TabLink tab="views" onTab={props.onTab} href={props.tabHref('views')}>{total != null ? `All ${plural(total, 'view')}` : 'All views'}</TabLink>
+      </div>
+      {props.viewsError ? <div className="p-3"><QueryErrorPanel label="Views" error={props.viewsError} onRetry={props.onRetryViews} /></div> : (
+        <table className={TABLE}>
+          <thead><tr><Col style={{ width: '40%' }}>View</Col><Col right style={{ width: '15%' }}>LCP</Col><Col right style={{ width: '15%' }}>INP</Col><Col right style={{ width: '15%' }}>CLS</Col><Col right style={{ width: '15%' }}>Views</Col></tr></thead>
+          <tbody className={TBODY}>
+            {props.viewsLoading && <tr><td colSpan={5} className="px-4 py-8 text-center text-xs text-muted">Loading views…</td></tr>}
+            {!props.viewsLoading && ranked.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-xs text-muted">No page views in this window.</td></tr>}
+            {ranked.map((row) => (
+              <tr key={`${row.application_id}|${row.env}|${row.view_name}`} tabIndex={0} className={ROW_INTERACTIVE} aria-label={`Open view ${row.view_name}`} onClick={() => props.onOpenView(row)} onKeyDown={(event) => onRowKey(event, () => props.onOpenView(row))}>
+                <th scope="row" className={TD}><span className={cn(MONO, 'break-all')}>{row.view_name || '/'}</span></th>
+                <td className={cn(TD, 'text-right')}><VitalPill name="lcp" value={row.lcp_p75} samples={row.lcp_samples} /></td>
+                <td className={cn(TD, 'text-right')}><VitalPill name="inp" value={row.inp_p75} samples={row.inp_samples} /></td>
+                <td className={cn(TD, 'text-right')}><VitalPill name="cls" value={row.cls_p75} samples={row.cls_samples} /></td>
+                <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.views)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+function TopErrors(props: RumOverviewProps) {
+  const rows = (props.errors ?? []).slice(0, 5)
+  const groups = props.errorCounts?.all ?? props.overview.explorer?.errors
+  const caption = errorNewness(props.errorCounts) ?? 'Most frequent error groups'
+  return (
+    <div className={cn(PANEL, 'min-w-0 overflow-x-auto')}>
+      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+        <div>
+          <h2 className={H2}>Top JavaScript errors</h2>
+          <div className={SUB}>{caption}</div>
+        </div>
+        <TabLink tab="errors" onTab={props.onTab} href={props.tabHref('errors')}>{groups != null ? `All ${plural(groups, 'group')}` : 'All errors'}</TabLink>
+      </div>
+      {props.errorsError ? <div className="p-3"><QueryErrorPanel label="Errors" error={props.errorsError} onRetry={props.onRetryErrors} /></div> : (
+        <table className={TABLE}>
+          <thead><tr><Col style={{ width: '58%' }}>Error</Col><Col right style={{ width: '14%' }}>Sessions</Col><Col right style={{ width: '14%' }}>Events</Col><Col right style={{ width: '14%' }}>Last seen</Col></tr></thead>
+          <tbody className={TBODY}>
+            {props.errorsLoading && <tr><td colSpan={4} className="px-4 py-8 text-center text-xs text-muted">Loading errors…</td></tr>}
+            {!props.errorsLoading && rows.length === 0 && <tr><td colSpan={4} className="px-4 py-8 text-center text-xs text-muted">No JavaScript errors in this window.</td></tr>}
+            {rows.map((row) => (
+              <tr key={`${row.application_id}|${row.env}|${row.fingerprint}`} tabIndex={0} className={ROW_INTERACTIVE} aria-label={`Open error ${row.message}`} onClick={() => props.onOpenError(row)} onKeyDown={(event) => onRowKey(event, () => props.onOpenError(row))}>
+                <th scope="row" className={TD}>
+                  <div className="break-words font-semibold text-text">{row.error_type ? `${row.error_type}: ` : ''}{row.message || 'Unknown error'}</div>
+                  <div className={cn(MONO, 'text-xs text-muted')}>{row.view_name || '/'}</div>
+                </th>
+                <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.sessions)}</td>
+                <td className={cn(TD, MONO, 'text-right')}>{fmtCount(row.count)}</td>
+                <td className={cn(TD, 'whitespace-nowrap text-right text-text2')}>{relativeTime(row.last_seen)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/* ── Audience ──────────────────────────────────────────────────────────── */
+
+const SHARE_SHADES = ['bg-primary', 'bg-primary/45', 'bg-series-3', 'bg-series-5', 'bg-series-7', 'bg-muted2']
+
+function shareOf(items: RumFacetValue[] | undefined, total: number) {
+  return (items ?? []).filter((item) => item.value).map((item) => ({ ...item, share: total > 0 ? (item.count / total) * 100 : 0 }))
+}
+
+function capitalise(value: string) {
+  return value ? value[0].toUpperCase() + value.slice(1) : value
+}
+
+function Audience({ overview, facets, health, onFilter, tabHref, onTab }: { overview: RumOverview; facets?: Partial<RumFacets>; health?: RumIngestHealth; onFilter: (key: keyof RumFilters, value: string) => void; tabHref: (tab: RumTab) => string; onTab: (tab: RumTab) => void }) {
+  const events = overview.totals.events
+  const browsers = shareOf(facets?.browser, events).slice(0, 5)
+  const devices = shareOf(facets?.device_type, events)
+  const systems = shareOf(facets?.os, events)
+  const allClients = (facets?.client_ip ?? []).filter((item) => item.value)
+  const clients = allClients.slice(0, 6)
+  const maxClient = Math.max(1, ...clients.map((item) => item.count))
+  const countries = (facets?.country ?? []).filter((item) => item.value)
+  const privateClients = allClients.filter((item) => isPrivateAddress(item.value)).length
+  const releases = (facets?.service_version ?? []).filter((item) => item.value)
+  const deviceOs = devices.length === 1 && systems.length === 1 ? `${capitalise(devices[0].value)} on ${systems[0].value}` : null
+  return (
+    <section aria-label="Audience" className={cn(PANEL, 'flex flex-col gap-3.5 p-[18px]')}>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className={H2}>Audience</h2>
+        <span className={SUB}>Share of {fmtCount(events)} collected events · select a value to filter every RUM tab</span>
+      </div>
+      <div className="grid gap-6 [grid-template-columns:repeat(auto-fit,minmax(min(100%,16.25rem),1fr))]">
+        <div className="flex flex-col gap-2">
+          <span className={EYEBROW}>Browser</span>
+          {browsers.length ? (
+            <>
+              <ShareBar height="h-2.5" label={browsers.map((item) => `${item.value} ${Math.round(item.share)}%`).join(', ')} segments={browsers.map((item, index) => ({ value: item.count, className: SHARE_SHADES[index] }))} />
+              <div className="flex flex-wrap justify-between gap-x-4 gap-y-1">
+                {browsers.map((item) => (
+                  <button key={item.value} type="button" className="text-left text-sm text-text hover:underline" onClick={() => onFilter('browser', item.value)}>
+                    {item.value} <span className={cn(MONO, 'text-muted')}>{fmtCount(item.count)} · {Math.round(item.share)}%</span>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : <span className="text-sm text-muted">No browser reported.</span>}
+          <span className={cn(EYEBROW, 'mt-2')}>Device and OS</span>
+          {deviceOs ? (
+            <div className="text-sm text-text2">{deviceOs} <span className={MONO}>{fmtCount(devices[0].count)} · {Math.round(devices[0].share)}%</span></div>
+          ) : (
+            <div className="flex flex-col gap-0.5 text-sm text-text2">
+              {devices.slice(0, 3).map((item) => <button key={`d-${item.value}`} type="button" className="text-left hover:underline" onClick={() => onFilter('device_type', item.value)}>{capitalise(item.value)} <span className={MONO}>{Math.round(item.share)}%</span></button>)}
+              {systems.slice(0, 3).map((item) => <button key={`o-${item.value}`} type="button" className="text-left hover:underline" onClick={() => onFilter('os', item.value)}>{item.value} <span className={MONO}>{Math.round(item.share)}%</span></button>)}
+              {!devices.length && !systems.length && <span className="text-muted">Not reported.</span>}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <span className={EYEBROW}>Top clients</span>
+          {clients.length ? clients.map((item) => (
+            <button key={item.value} type="button" onClick={() => onFilter('client_ip', item.value)} className="grid min-h-[1.75rem] grid-cols-[7rem_1fr_2.5rem] items-center gap-2.5 rounded text-left hover:bg-surface2/60" aria-label={`Filter by client ${item.value}, ${item.count} events`}>
+              <span className={cn(MONO, 'truncate text-xs')}>{item.value}</span>
+              <MiniBar width={(item.count / maxClient) * 100} />
+              <span className={cn(MONO, 'text-right text-xs text-text2')}>{fmtCount(item.count)}</span>
+            </button>
+          )) : <span className="text-sm text-muted">No client addresses in this window.</span>}
+        </div>
+        <div className="flex flex-col gap-2.5">
+          <span className={EYEBROW}>{countries.length && releases.length ? 'Countries and releases' : 'Missing context'}</span>
+          {countries.length ? (
+            <div className="flex flex-col gap-1 text-sm">
+              {countries.slice(0, 4).map((item) => <button key={item.value} type="button" className="text-left text-text hover:underline" onClick={() => onFilter('country', item.value)}>{item.value} <span className={cn(MONO, 'text-muted')}>{fmtCount(item.count)}</span></button>)}
+            </div>
+          ) : (
+            <div className={cn(DASHED, 'px-3 py-2.5')}>
+              <div className="font-semibold text-text">No countries</div>
+              <div className="text-xs text-text2">
+                {allClients.length > 0 && privateClients === allClients.length
+                  ? `${allClients.length === 1 ? 'The only client address is' : `All ${allClients.length} client addresses are`} private, so they have no country. `
+                  : health?.geoip && !health.geoip.available
+                    ? 'The GeoIP database is not installed on this appliance. '
+                    : 'No event in this window resolved to a country. '}
+                <TabLink tab="geo" onTab={onTab} href={tabHref('geo')} className={LINK}>Open Geography</TabLink>
+              </div>
+            </div>
+          )}
+          {releases.length ? (
+            <div className="flex flex-col gap-1 text-sm">
+              {releases.slice(0, 4).map((item) => <button key={item.value} type="button" className="text-left text-text hover:underline" onClick={() => onFilter('service_version', item.value)}>Release <span className={MONO}>{item.value}</span> <span className={cn(MONO, 'text-muted')}>{fmtCount(item.count)}</span></button>)}
+            </div>
+          ) : (
+            <div className={cn(DASHED, 'px-3 py-2.5')}>
+              <div className="font-semibold text-text">No releases</div>
+              <div className="text-xs text-text2">Add <span className={MONO}>data-version</span> to the SDK script tag to mark deploys and compare releases.</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* ── Release health ────────────────────────────────────────────────────── */
+
+function ReleaseHealth({ overview, onFilter }: { overview: RumOverview; onFilter: (key: keyof RumFilters, value: string) => void }) {
+  return (
+    <section className={cn(PANEL, 'min-w-0 overflow-x-auto')} aria-labelledby="rum-release-health">
+      <div className="px-4 py-3.5">
+        <h2 id="rum-release-health" className={H2}>Release health</h2>
+        <div className={SUB}>Reliability and Core Web Vitals by deployed version · select a release to filter every RUM tab</div>
+      </div>
+      <table className={TABLE}>
+        <thead><tr><Col>Release</Col><Col right>Sessions</Col><Col right>Views</Col><Col right>Error sessions</Col><Col right>LCP p75</Col><Col right>INP p75</Col><Col right>CLS p75</Col><Col right>Last seen</Col></tr></thead>
+        <tbody className={TBODY}>
+          {(overview.releases ?? []).slice(0, 10).map((release) => (
+            <tr key={release.service_version} tabIndex={0} className={ROW_INTERACTIVE} aria-label={`Filter by release ${release.service_version}`} onClick={() => onFilter('service_version', release.service_version)} onKeyDown={(event) => onRowKey(event, () => onFilter('service_version', release.service_version))}>
+              <th scope="row" className={TD}><span className={MONO}>{release.service_version || 'Unknown'}</span></th>
+              <td className={cn(TD, MONO, 'text-right')}>{fmtCount(release.sessions)}</td>
+              <td className={cn(TD, MONO, 'text-right')}>{fmtCount(release.views)}</td>
+              <td className={cn(TD, 'text-right')}><Pill tone={(release.error_session_rate ?? 0) > 0 ? 'bad' : 'neutral'} mono>{release.error_session_rate == null ? '—' : pct(release.error_session_rate * 100, 1)}</Pill></td>
+              <td className={cn(TD, 'text-right')}><RumMetricCell name="lcp" value={release.lcp_p75} samples={release.lcp_samples} /></td>
+              <td className={cn(TD, 'text-right')}><RumMetricCell name="inp" value={release.inp_p75} samples={release.inp_samples} /></td>
+              <td className={cn(TD, 'text-right')}><RumMetricCell name="cls" value={release.cls_p75} samples={release.cls_samples} /></td>
+              <td className={cn(TD, 'whitespace-nowrap text-right text-text2')}>{relativeTime(release.last_seen)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   )
 }

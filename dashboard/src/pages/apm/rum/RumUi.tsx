@@ -1,20 +1,16 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { ScoreRing } from './RumKit'
 import { Link, useLocation } from 'react-router-dom'
 import type { LucideIcon } from 'lucide-react'
 import {
   Activity,
   AlertTriangle,
   BarChart3,
-  CalendarRange,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
   Clock3,
-  Download,
   ExternalLink,
   FileWarning,
-  Filter,
   Gauge,
   Globe2,
   Layers3,
@@ -22,27 +18,16 @@ import {
   MousePointerClick,
   Network,
   RefreshCw,
-  RotateCcw,
   Route,
-  Search,
-  SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react'
 import { apiErrorMessage, cn } from '@/lib/utils'
 import { fmtCount } from '@/components/apm/viz'
-import {
-  ApmExplorerFrame,
-  ApmFacetSidebar,
-  ApmUnderlineNav,
-  VolumeHistogram,
-  type FacetGroup,
-  type HistogramBucket,
-} from '@/components/apm/explorer'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/Select'
 import { Skeleton } from '@/components/ui/Skeleton'
 import { Th } from '@/components/ui/Table'
 import type {
@@ -58,10 +43,8 @@ import type {
 import type { RumSortOrder } from './useRumUrlState'
 import {
   MIN_CONFIDENT_SAMPLES,
-  RUM_FILTER_LABEL,
   confidenceTitle,
   coreWebVitalsAssessment,
-  formatDurationMs,
   formatRumVital,
   formatWindowLabel,
   isLowConfidence,
@@ -100,6 +83,8 @@ const RANGES: Array<{ value: Exclude<RumRange, 'custom'>; label: string; short: 
   { value: '30d', label: 'Last 30 days', short: '30d' },
   { value: '90d', label: 'Last 90 days', short: '90d' },
 ]
+/** Presets the header always shows; 15m and 90d appear only while selected (from a link). */
+const SHOWN_RANGES = new Set(['1h', '6h', '24h', '7d', '30d'])
 
 export const RUM_TABS: Array<{ value: RumTab; label: string; hint: string; icon: LucideIcon }> = [
   { value: 'overview', label: 'Overview', hint: 'Experience at a glance', icon: BarChart3 },
@@ -113,21 +98,23 @@ export const RUM_TABS: Array<{ value: RumTab; label: string; hint: string; icon:
   { value: 'geo', label: 'Geography', hint: 'Experience by country', icon: Globe2 },
 ]
 
-const PRIMARY_FILTERS: Array<{ key: keyof RumFilters; placeholder: string }> = [
-  { key: 'application_id', placeholder: 'All applications' },
-  { key: 'env', placeholder: 'All environments' },
-  { key: 'view_name', placeholder: 'All views' },
+/** Filters shown as buttons in the filter row ("Application: …"). */
+const PRIMARY_FILTERS: Array<{ key: keyof RumFilters; label: string; any: string }> = [
+  { key: 'application_id', label: 'Application', any: 'All applications' },
+  { key: 'env', label: 'Environment', any: 'All' },
+  { key: 'view_name', label: 'View', any: 'All views' },
+  { key: 'browser', label: 'Browser', any: 'Any' },
 ]
 
-const ADVANCED_FILTERS: Array<{ key: keyof RumFilters; placeholder: string }> = [
-  { key: 'browser', placeholder: 'All browsers' },
-  { key: 'browser_version', placeholder: 'All versions' },
-  { key: 'os', placeholder: 'All operating systems' },
-  { key: 'device_type', placeholder: 'All devices' },
-  { key: 'country', placeholder: 'All countries' },
-  { key: 'client_ip', placeholder: 'All client IPs' },
-  { key: 'user_id', placeholder: 'All users' },
-  { key: 'service_version', placeholder: 'All releases' },
+/** Filters behind "Add filter". */
+const ADVANCED_FILTERS: Array<{ key: keyof RumFilters; label: string; any: string }> = [
+  { key: 'browser_version', label: 'Browser version', any: 'Any' },
+  { key: 'os', label: 'Operating system', any: 'Any' },
+  { key: 'device_type', label: 'Device', any: 'Any' },
+  { key: 'country', label: 'Country', any: 'Any' },
+  { key: 'client_ip', label: 'Client', any: 'Any' },
+  { key: 'user_id', label: 'User', any: 'Any' },
+  { key: 'service_version', label: 'Release', any: 'Any' },
 ]
 
 /** Free-text search box: commits on Enter or after a short pause, clears with the × button. */
@@ -140,25 +127,27 @@ function SearchBox({ value, onChange }: { value: string; onChange: (value: strin
     return () => window.clearTimeout(handle)
   }, [draft, onChange, value])
   return (
-    <label className="relative min-w-[180px] flex-1">
-      <span className="sr-only">Search sessions, users, views, URLs and errors</span>
-      <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted" aria-hidden />
+    <div className="relative min-w-[16rem] flex-1">
       <input
         type="search"
         value={draft}
+        aria-label="Search sessions, users, URLs and errors"
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter') onChange(draft.trim()) }}
-        placeholder="Search session, user, URL, error…"
-        className="h-7 w-full rounded-md border border-border bg-surface pl-6 pr-6 text-xs text-text outline-none placeholder:text-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
+        placeholder="Search session, user, URL or error"
+        className="min-h-[44px] w-full rounded-lg border border-border-strong bg-surface px-3 pr-9 text-sm text-text outline-none placeholder:text-muted focus:border-primary focus:ring-2 focus:ring-primary/20"
       />
       {draft && (
-        <button type="button" aria-label="Clear search" onClick={() => { setDraft(''); onChange('') }} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted hover:text-text">
-          <X className="h-3 w-3" />
+        <button type="button" aria-label="Clear search" onClick={() => { setDraft(''); onChange('') }} className="absolute right-1 top-1/2 inline-flex h-9 w-9 -translate-y-1/2 items-center justify-center text-muted hover:text-text">
+          <X className="h-4 w-4" />
         </button>
       )}
-    </label>
+    </div>
   )
 }
+
+const PILL_BUTTON = 'inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-surface px-3 text-sm font-medium text-text2 transition-colors hover:bg-surface2 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40'
+const PILL_BUTTON_ON = 'border-primary bg-primary text-on-primary hover:bg-primary-hover hover:text-on-primary'
 
 export function RumRangePicker({ value, bounds, onChange, onCustom }: {
   value: RumRange
@@ -176,7 +165,7 @@ export function RumRangePicker({ value, bounds, onChange, onCustom }: {
     setFrom(isoToLocalInput(start.toISOString()))
     setTo(isoToLocalInput(end.toISOString()))
     setError(null)
-    setOpen(true)
+    setOpen((current) => !current)
   }
   const apply = () => {
     const startIso = localInputToIso(from)
@@ -192,27 +181,17 @@ export function RumRangePicker({ value, bounds, onChange, onCustom }: {
   const custom = value === 'custom'
   return (
     <div className="relative">
-      <div
-        role="tablist"
-        aria-label="Time range"
-        className="inline-flex items-center gap-0.5 rounded-md border border-border bg-surface2/40 p-0.5"
-      >
-        <Clock3 className="ml-1 mr-0.5 h-3 w-3 text-muted" aria-hidden />
-        {RANGES.map((range) => {
+      <div role="group" aria-label="Time range" className="flex gap-0.5">
+        {RANGES.filter((range) => SHOWN_RANGES.has(range.value) || range.value === value).map((range) => {
           const active = value === range.value
           return (
             <button
               key={range.value}
               type="button"
-              role="tab"
               title={range.label}
-              aria-label={range.label}
-              aria-selected={active}
+              aria-pressed={active}
               onClick={() => onChange(range.value)}
-              className={cn(
-                'rounded px-2 py-1 text-xs font-semibold transition-colors',
-                active ? 'bg-primary text-black' : 'text-muted hover:text-text',
-              )}
+              className={cn(PILL_BUTTON, active && PILL_BUTTON_ON)}
             >
               {range.short}
             </button>
@@ -220,36 +199,31 @@ export function RumRangePicker({ value, bounds, onChange, onCustom }: {
         })}
         <button
           type="button"
-          role="tab"
-          aria-selected={custom}
+          aria-pressed={custom}
           aria-expanded={open}
           title={custom ? formatWindowLabel(bounds) : 'Pick an absolute start and end'}
           onClick={openEditor}
-          className={cn(
-            'inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold transition-colors',
-            custom ? 'bg-primary text-black' : 'text-muted hover:text-text',
-          )}
+          className={cn(PILL_BUTTON, custom && PILL_BUTTON_ON)}
         >
-          <CalendarRange className="h-3 w-3" aria-hidden />
           {custom ? formatWindowLabel(bounds) : 'Custom'}
         </button>
       </div>
       {open && (
-        <div className="absolute right-0 z-30 mt-1 w-[300px] rounded-md border border-border bg-surface p-3 shadow-lg" role="dialog" aria-label="Custom time range">
+        <div className="absolute right-0 z-30 mt-1 w-[300px] rounded-lg border border-border bg-surface p-3 shadow-lg" role="dialog" aria-label="Custom time range">
           <div className="grid gap-2">
             <label className="text-2xs font-semibold uppercase tracking-wider text-muted">
               From
-              <input type="datetime-local" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1 h-8 w-full rounded-md border border-border bg-surface2 px-2 text-xs font-normal normal-case tracking-normal text-text" />
+              <input type="datetime-local" value={from} onChange={(event) => setFrom(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-surface2 px-2 text-sm font-normal normal-case tracking-normal text-text" />
             </label>
             <label className="text-2xs font-semibold uppercase tracking-wider text-muted">
               To
-              <input type="datetime-local" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1 h-8 w-full rounded-md border border-border bg-surface2 px-2 text-xs font-normal normal-case tracking-normal text-text" />
+              <input type="datetime-local" value={to} onChange={(event) => setTo(event.target.value)} className="mt-1 h-9 w-full rounded-md border border-border bg-surface2 px-2 text-sm font-normal normal-case tracking-normal text-text" />
             </label>
-            {error && <p className="text-xs text-danger">{error}</p>}
+            {error && <p className="text-xs text-danger-fg">{error}</p>}
             <p className="text-2xs text-muted">Times are in your local zone. Windows longer than 14 days read the 5-minute rollup.</p>
             <div className="flex justify-end gap-1.5">
-              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setOpen(false)}>Cancel</Button>
-              <Button size="sm" className="h-7 px-2.5 text-xs" onClick={apply}>Apply</Button>
+              <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button size="sm" onClick={apply}>Apply</Button>
             </div>
           </div>
         </div>
@@ -258,6 +232,7 @@ export function RumRangePicker({ value, bounds, onChange, onCustom }: {
   )
 }
 
+/** RUM sections as links (they keep the range and filters), with explorer row counts. */
 export function RumTabBar({
   value,
   onChange,
@@ -267,18 +242,46 @@ export function RumTabBar({
   onChange: (value: RumTab) => void
   counts?: Partial<Record<RumTab, number>>
 }) {
+  const location = useLocation()
+  const hrefFor = (tab: RumTab) => {
+    const next = new URLSearchParams(location.search)
+    if (tab === 'overview') next.delete('tab')
+    else next.set('tab', tab)
+    ;['page', 'sort', 'order', 'detail', 'detail_kind', 'quick', 'kind', 'failed', 'issue'].forEach((key) => next.delete(key))
+    const search = next.toString()
+    return `${location.pathname}${search ? `?${search}` : ''}`
+  }
   return (
-    <ApmUnderlineNav
-      items={RUM_TABS.map((tab) => ({
-        key: tab.value,
-        label: tab.label,
-        icon: tab.icon,
-        title: tab.hint,
-        count: counts?.[tab.value],
-        current: value === tab.value,
-        onSelect: () => onChange(tab.value),
-      }))}
-    />
+    <nav aria-label="RUM sections" className="flex flex-wrap rounded-[10px] border border-border bg-surface px-2">
+      {RUM_TABS.map((tab) => {
+        const current = value === tab.value
+        const count = counts?.[tab.value]
+        return (
+          <Link
+            key={tab.value}
+            to={hrefFor(tab.value)}
+            title={tab.hint}
+            aria-current={current ? 'page' : undefined}
+            onClick={(event) => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+              event.preventDefault()
+              onChange(tab.value)
+            }}
+            className={cn(
+              'inline-flex min-h-[44px] items-center gap-1.5 border-b-2 px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40',
+              current ? 'border-primary font-semibold text-primary' : 'border-transparent text-text2 hover:text-text',
+            )}
+          >
+            {tab.label}
+            {count != null && (
+              <span className={cn('rounded-full px-1.5 font-mono text-2xs font-semibold not-italic tabular-nums', current ? 'bg-primary/10 text-primary' : 'bg-surface2 text-text2')}>
+                {fmtCount(count)}
+              </span>
+            )}
+          </Link>
+        )
+      })}
+    </nav>
   )
 }
 
@@ -288,37 +291,41 @@ function facetOptions(items: RumFacetValue[] | undefined, selected: string): Rum
   return [{ value: selected, count: 0 }, ...list]
 }
 
+/** "Application: <b>portal</b>" button opening the values of one facet. */
 function FilterSelect({
   filterKey,
-  placeholder,
+  label,
+  any,
   filters,
   facets,
   onChange,
 }: {
   filterKey: keyof RumFilters
-  placeholder: string
+  label: string
+  any: string
   filters: RumFilters
   facets?: Partial<RumFacets>
   onChange: (key: keyof RumFilters, value: string) => void
 }) {
   const values = facetOptions(facets?.[filterKey], filters[filterKey])
+  const current = filters[filterKey]
   return (
-    <label className="min-w-[132px] flex-1">
-      <span className="sr-only">{RUM_FILTER_LABEL[filterKey]}</span>
-      <Select value={filters[filterKey] || ALL} onValueChange={(value) => onChange(filterKey, value === ALL ? '' : value)}>
-        <SelectTrigger className="h-7 min-w-0 bg-surface text-xs" aria-label={`Filter by ${RUM_FILTER_LABEL[filterKey].toLowerCase()}`}>
-          <SelectValue placeholder={placeholder} />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={ALL}>{placeholder}</SelectItem>
-          {values.map((item) => (
-            <SelectItem key={item.value} value={item.value}>
-              {item.value || 'Unknown'}{item.count > 0 ? ` (${fmtCount(item.count)})` : ''}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    </label>
+    <Select value={current || ALL} onValueChange={(value) => onChange(filterKey, value === ALL ? '' : value)}>
+      <SelectTrigger
+        aria-label={`${label}: ${current || any}`}
+        className={cn(PILL_BUTTON, 'h-auto w-auto max-w-[20rem] py-0 [&>svg]:hidden', current && 'border-primary/50 bg-primary/5')}
+      >
+        <span className="truncate">{label}: <b className="font-semibold text-text">{current || any}</b></span>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL}>{any}</SelectItem>
+        {values.filter((item) => item.value).map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.value}{item.count > 0 ? ` (${fmtCount(item.count)} events)` : ''}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   )
 }
 
@@ -331,7 +338,6 @@ export function RumFilterBar({
   onChange,
   onClear,
   onRetry,
-  compact,
 }: {
   filters: RumFilters
   facets?: Partial<RumFacets>
@@ -341,69 +347,45 @@ export function RumFilterBar({
   onChange: (key: keyof RumFilters, value: string) => void
   onClear: () => void
   onRetry?: () => void
-  compact?: boolean
 }) {
   const advancedActive = ADVANCED_FILTERS.filter(({ key }) => filters[key]).length
-  const [advancedOpen, setAdvancedOpen] = useState(advancedActive > 0)
-  // The three primary filters and the search box already read back from their
-  // own controls, so only the secondary ones (set from "More" or the facet
-  // sidebar) need a chip.
-  const chips = ADVANCED_FILTERS.map(({ key }) => key).filter((key) => filters[key])
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  // Filters behind "Add filter" read back as removable chips.
+  const chips = ADVANCED_FILTERS.filter(({ key }) => filters[key])
   return (
-    <div className="rounded-md border border-border bg-surface2/35">
-      <div className="flex flex-wrap items-center gap-1.5 px-2 py-1.5">
-        <span className="inline-flex shrink-0 items-center gap-1 pl-0.5 pr-0.5 text-2xs font-semibold uppercase tracking-wider text-muted">
-          <Filter className="h-3 w-3 text-primary" aria-hidden />
-          Segment
-        </span>
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {PRIMARY_FILTERS.map((filter) => (
-          <FilterSelect key={filter.key} filterKey={filter.key} placeholder={filter.placeholder} filters={filters} facets={facets} onChange={onChange} />
+          <FilterSelect key={filter.key} filterKey={filter.key} label={filter.label} any={filter.any} filters={filters} facets={facets} onChange={onChange} />
         ))}
-        <SearchBox value={filters.q} onChange={(value) => onChange('q', value)} />
-        {chips.map((key) => (
+        {chips.map(({ key, label }) => (
           <button
             key={key}
             type="button"
             onClick={() => onChange(key, '')}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-primary/25 bg-primary/10 px-1.5 text-xs font-medium text-primary hover:bg-primary/15"
-            aria-label={`Remove ${RUM_FILTER_LABEL[key]} filter`}
-            title={`${RUM_FILTER_LABEL[key]}: ${filters[key]}`}
+            className={cn(PILL_BUTTON, 'border-primary/50 bg-primary/5')}
+            aria-label={`Remove ${label} filter (${filters[key]})`}
           >
-            <span className="max-w-[140px] truncate">{filters[key]}</span>
-            <X className="h-3 w-3 shrink-0" />
+            <span className="max-w-[14rem] truncate">{label}: <b className="font-semibold text-text">{filters[key]}</b></span>
+            <X className="h-3.5 w-3.5 shrink-0" aria-hidden />
           </button>
         ))}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          {loading && <Loader2 className="h-3 w-3 animate-spin text-muted" aria-label="Loading filter values" />}
-          {error && (
-            <button type="button" className="px-1 text-2xs text-warning hover:underline" onClick={onRetry}>
-              Filter values unavailable · retry
-            </button>
-          )}
-          {!compact && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 gap-1 px-1.5 text-xs text-muted"
-              onClick={() => setAdvancedOpen((open) => !open)}
-              aria-expanded={advancedOpen}
-            >
-              <SlidersHorizontal className="h-3 w-3" />
-              More{advancedActive > 0 ? ` (${advancedActive})` : ''}
-              {advancedOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-            </Button>
-          )}
-          {activeCount > 0 && (
-            <Button variant="ghost" size="sm" className="h-7 gap-1 px-1.5 text-xs text-muted" onClick={onClear}>
-              <RotateCcw className="h-3 w-3" /> Clear
-            </Button>
-          )}
-        </div>
+        <button type="button" className={PILL_BUTTON} aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((open) => !open)}>
+          Add filter{advancedActive > 0 ? ` (${advancedActive})` : ''}
+        </button>
+        {activeCount > 0 && <button type="button" className={PILL_BUTTON} onClick={onClear}>Clear filters</button>}
+        <SearchBox value={filters.q} onChange={(value) => onChange('q', value)} />
+        {loading && <Loader2 className="h-4 w-4 animate-spin text-muted" aria-label="Loading filter values" />}
+        {error && (
+          <button type="button" className="text-xs text-warning-fg hover:underline" onClick={onRetry}>
+            Filter values unavailable · retry
+          </button>
+        )}
       </div>
-      {!compact && advancedOpen && (
-        <div className="grid grid-cols-2 gap-1.5 border-t border-border/60 px-2 py-1.5 md:grid-cols-4 xl:grid-cols-7">
+      {advancedOpen && (
+        <div className="flex flex-wrap gap-2 rounded-[10px] border border-border bg-surface2/40 p-2" role="group" aria-label="More filters">
           {ADVANCED_FILTERS.map((filter) => (
-            <FilterSelect key={filter.key} filterKey={filter.key} placeholder={filter.placeholder} filters={filters} facets={facets} onChange={onChange} />
+            <FilterSelect key={filter.key} filterKey={filter.key} label={filter.label} any={filter.any} filters={filters} facets={facets} onChange={onChange} />
           ))}
         </div>
       )}
@@ -412,9 +394,9 @@ export function RumFilterBar({
 }
 
 const BAND_STYLE = {
-  good: { label: 'Good', text: 'text-success', bar: 'bg-success', fill: 'stroke-success', border: 'border-success/30', badge: 'success' as const },
-  'needs-improvement': { label: 'Needs improvement', text: 'text-warning', bar: 'bg-warning', fill: 'stroke-warning', border: 'border-warning/30', badge: 'warning' as const },
-  poor: { label: 'Poor', text: 'text-danger', bar: 'bg-danger', fill: 'stroke-danger', border: 'border-danger/30', badge: 'danger' as const },
+  good: { label: 'Good', text: 'text-success-fg', bar: 'bg-success', fill: 'stroke-success', border: 'border-success/30', badge: 'success' as const },
+  'needs-improvement': { label: 'Needs improvement', text: 'text-warning-fg', bar: 'bg-warning', fill: 'stroke-warning', border: 'border-warning/30', badge: 'warning' as const },
+  poor: { label: 'Poor', text: 'text-danger-fg', bar: 'bg-danger', fill: 'stroke-danger', border: 'border-danger/30', badge: 'danger' as const },
   'no-data': { label: 'No data', text: 'text-muted', bar: 'bg-muted/40', fill: 'stroke-muted', border: 'border-border', badge: 'outline' as const },
 } as const
 
@@ -470,65 +452,40 @@ export function RumVitalCard({ name, metric, compact = false, delta }: { name: R
   )
 }
 
+/**
+ * Field-experience score: the ring, the band and how many Core Web Vitals
+ * pass at p75. A thin sample keeps the "Low sample · indicative" marker.
+ */
 export function RumExperienceCard({
   vitals,
-  href,
+  className,
 }: {
   vitals: { lcp: RumVitalMetric; inp: RumVitalMetric; cls: RumVitalMetric }
-  href?: string
+  className?: string
 }) {
   const assessment = coreWebVitalsAssessment(vitals)
   const style = BAND_STYLE[assessment.band]
-  const radius = 34
-  const circumference = 2 * Math.PI * radius
-  const progress = assessment.score == null ? 0 : Math.max(0, Math.min(100, assessment.score))
-  const offset = circumference - (progress / 100) * circumference
-  const inner = (
-    <Card className={cn('relative h-full overflow-hidden', style.border, href && 'transition hover:border-primary/40')}>
-      <div className={cn('absolute inset-x-0 top-0 h-0.5', style.bar)} />
-      <CardContent className="flex h-full items-center gap-3 p-3">
-        <div className="relative h-[76px] w-[76px] shrink-0">
-          <svg viewBox="0 0 88 88" className="-rotate-90" aria-hidden>
-            <circle cx="44" cy="44" r={radius} fill="none" strokeWidth="8" className="stroke-surface2" />
-            <circle
-              cx="44"
-              cy="44"
-              r={radius}
-              fill="none"
-              strokeWidth="8"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={offset}
-              className={style.fill}
-            />
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className={cn('text-xl font-bold tabular-nums leading-none', style.text)}>
-              {assessment.score == null ? '—' : assessment.score}
-            </span>
-            <span className="mt-0.5 text-2xs font-semibold uppercase tracking-wider text-muted">score</span>
-          </div>
-        </div>
-        <div className="min-w-0">
-          <div className="text-2xs font-semibold uppercase tracking-wider text-muted">Field experience</div>
-          <div className="text-sm font-semibold text-text">{style.label}</div>
-          <p className="mt-0.5 text-2xs leading-snug text-muted">
-            {assessment.rated === 0
-              ? 'Waiting for finalized Core Web Vital samples.'
-              : `${assessment.goodCount} of ${assessment.rated} Core Web Vitals are in the good range at p75.`}
-          </p>
-          <div className="mt-1.5 flex flex-wrap gap-1">
-            {assessment.parts.map((part) => (
-              <Badge key={part.name} variant={BAND_STYLE[part.band].badge} className="uppercase">
-                {part.name} {part.band === 'no-data' ? 'n/a' : BAND_STYLE[part.band].label}
-              </Badge>
-            ))}
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+  const measured = assessment.parts.filter((part) => part.samples > 0)
+  const lowSample = measured.some((part) => isLowConfidence(part.samples))
+  return (
+    <div className={cn('flex items-center gap-4 rounded-[10px] border border-border bg-surface p-[18px]', className)}>
+      <ScoreRing score={assessment.score} band={assessment.band} label={assessment.score == null ? 'Experience score not available yet' : `Experience score ${assessment.score} of 100`} />
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="text-2xs font-semibold uppercase tracking-wider text-muted">Field experience</span>
+        <span className={cn('text-xl font-bold', style.text)}>{assessment.rated === 0 ? 'No data' : style.label}</span>
+        <span className="text-sm text-text2">
+          {assessment.rated === 0
+            ? 'Waiting for finalized Core Web Vital samples.'
+            : `${assessment.goodCount} of ${assessment.rated} Core Web Vitals pass at p75.`}
+        </span>
+        {lowSample && (
+          <span className="self-start whitespace-nowrap rounded-md bg-surface2 px-2 py-0.5 text-xs font-semibold text-text2" title={`At least one Core Web Vital has fewer than ${MIN_CONFIDENT_SAMPLES} samples.`}>
+            Low sample · indicative
+          </span>
+        )}
+      </div>
+    </div>
   )
-  return href ? <Link to={href} className="block h-full">{inner}</Link> : inner
 }
 
 export function RumMetricCell({ name, value, samples }: { name: RumVitalName; value: number | null | undefined; samples?: number }) {
@@ -642,87 +599,11 @@ export function RumSectionHeader({
   )
 }
 
-export function rumClientFacetGroups(
-  filters: RumFilters,
-  facets: Partial<RumFacets> | undefined,
-  onChange: (key: keyof RumFilters, value: string) => void,
-): FacetGroup[] {
-  return ADVANCED_FILTERS.map(({ key }) => ({
-    title: RUM_FILTER_LABEL[key],
-    items: (facets?.[key] ?? []).map((item) => ({
-      value: item.value,
-      count: item.count,
-      active: filters[key] === item.value,
-      onSelect: () => onChange(key, filters[key] === item.value ? '' : item.value),
-    })),
-  }))
-}
-
-export function RumExplorerShell({
-  noun,
-  total,
-  rangeLabel,
-  volume,
-  filters,
-  facets,
-  onFilter,
-  buckets,
-  okLabel = 'Healthy',
-  errLabel = 'Significant',
-  onExport,
-  exporting,
-  toolbar,
-  children,
-}: {
-  noun: string
-  total?: number
-  rangeLabel?: string
-  /** Event-level volume behind the grouped rows, e.g. "176 page views". */
-  volume?: string
-  filters: RumFilters
-  facets?: Partial<RumFacets>
-  onFilter: (key: keyof RumFilters, value: string) => void
-  /** Volume over time for the whole range, from the RUM timeseries. */
-  buckets: HistogramBucket[]
-  okLabel?: string
-  errLabel?: string
-  /** Download the whole explorer (current filters and sort) as CSV. */
-  onExport?: () => void
-  exporting?: boolean
-  /** Extra controls (filters specific to this explorer) shown next to the export button. */
-  toolbar?: ReactNode
-  children: ReactNode
-}) {
+/** "6 routes" / "1 route": explorer counts singularize a count of one. */
+export function rumCountLabel(total: number | undefined, noun: string): string {
   const shown = total ?? 0
   const label = shown === 1 && noun.endsWith('s') ? noun.slice(0, -1) : noun
-  return (
-    <ApmExplorerFrame
-      summary={(
-        <span className="flex flex-wrap items-center justify-between gap-2">
-          <span>Displaying {fmtCount(shown)} {label}{volume ? ` · ${volume}` : ''}{rangeLabel ? ` · ${rangeLabel}` : ''}</span>
-          <span className="flex items-center gap-1.5">
-          {toolbar}
-          {onExport && (
-            <button
-              type="button"
-              onClick={onExport}
-              disabled={exporting || shown === 0}
-              className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-2xs font-medium text-text2 hover:border-primary/40 hover:text-text disabled:cursor-not-allowed disabled:opacity-50"
-              title={`Download up to 5,000 ${noun} matching the current filters as CSV`}
-            >
-              {exporting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
-              Export CSV
-            </button>
-          )}
-          </span>
-        </span>
-      )}
-      histogram={<VolumeHistogram buckets={buckets} okLabel={okLabel} errLabel={errLabel} />}
-      sidebar={<ApmFacetSidebar title="Client analytics" groups={rumClientFacetGroups(filters, facets, onFilter)} />}
-    >
-      {children}
-    </ApmExplorerFrame>
-  )
+  return `${fmtCount(shown)} ${label}`
 }
 
 export function RumTableCard({ title, description, actions, notice, children, footer, embedded }: {

@@ -1670,10 +1670,10 @@ VITAL_HISTOGRAM_EDGES: dict[str, list[float]] = {
 _PERCENTILES = (0.5, 0.75, 0.9, 0.95)
 VitalDimension = Literal[
     "view_name", "device_type", "browser", "browser_version", "os", "country",
-    "connection_type", "service_version",
+    "connection_type", "service_version", "client_ip",
 ]
 VitalName = Literal["lcp", "inp", "cls", "fcp", "ttfb", "load"]
-# Rollup rows carry every dimension except the client's connection type.
+# Rollup rows carry every dimension except the client's connection type and address.
 _ROLLUP_DIMENSIONS = {"view_name", "device_type", "browser", "browser_version", "os", "country", "service_version"}
 _ATTRIBUTION = {
     "lcp": ("lcp.element", "lcp.url"),
@@ -1855,9 +1855,27 @@ async def rum_vitals(
                 }
                 for r in rows
             ]
-        return dist_row, breakdown_rows, release_rows, attribution
+        # How many finalized samples of each vital carry an attributed element,
+        # so the UI can say how much of a vital the lists above explain.
+        coverage_selects = ", ".join(
+            f"countIf(has_{name} = 1) AS samples_{name}, "
+            f"countIf(has_{name} = 1 AND vital_attribution['{primary}'] != '') AS attributed_{name}"
+            for name, (primary, _secondary) in _ATTRIBUTION.items()
+        )
+        coverage_row = ch.query(f"""
+            SELECT {coverage_selects}
+            FROM zenplus.apm_rum_events
+            WHERE {raw_scope} AND sampled = 1 AND event_type = 'view' AND is_final = 1
+        """, parameters=raw_params).result_rows
+        attribution_coverage = {}
+        values = list(coverage_row[0]) if coverage_row else []
+        for index, name in enumerate(_ATTRIBUTION):
+            samples = int(values[index * 2] or 0) if len(values) > index * 2 else 0
+            attributed = int(values[index * 2 + 1] or 0) if len(values) > index * 2 + 1 else 0
+            attribution_coverage[name] = {"samples": samples, "attributed": attributed}
+        return dist_row, breakdown_rows, release_rows, attribution, attribution_coverage
 
-    dist_row, breakdown_rows, release_rows, attribution = await asyncio.to_thread(query)
+    dist_row, breakdown_rows, release_rows, attribution, attribution_coverage = await asyncio.to_thread(query)
 
     distribution: dict[str, object] = {}
     if window.rollup:
@@ -1908,6 +1926,7 @@ async def rum_vitals(
             ],
         },
         "attribution": attribution,
+        "attribution_coverage": attribution_coverage,
         "releases": [
             {"service_version": r[0], "first_seen": r[1], "views": int(r[2] or 0)}
             for r in release_rows
@@ -2130,6 +2149,14 @@ _SESSION_SORTS = {
     "duration_ms": "duration_ms", "views": "views", "actions": "actions",
     "resources": "resources", "long_tasks": "long_tasks", "errors": "errors",
 }
+SessionFilter = Literal["errors", "trace", "long"]
+# Quick filters of the sessions explorer, applied to each session's aggregate.
+# "long" is a session that lasted at least a minute from first to last event.
+_SESSION_FILTERS = {
+    "errors": "countIf(event_type = 'error') > 0",
+    "trace": "countIf(backend_trace_id != '') > 0",
+    "long": "dateDiff('millisecond', min(timestamp), max(timestamp)) >= 60000",
+}
 
 
 @router.get("/api/v1/apm/rum/sessions")
@@ -2153,11 +2180,16 @@ async def rum_sessions(
     page_size: int = Query(default=25, ge=1, le=100),
     sort: str = "last_seen",
     order: OrderName = "desc",
+    session_filter: SessionFilter | None = None,
     _user=Depends(get_current_user),
 ):
     sort_sql = _SESSION_SORTS.get(sort)
     if sort_sql is None:
         raise HTTPException(400, f"Unsupported sessions sort '{sort}'")
+    session_filter = _str_param(session_filter)
+    if session_filter is not None and session_filter not in _SESSION_FILTERS:
+        raise HTTPException(400, f"Unsupported session filter '{session_filter}'")
+    having_sql = f"HAVING {_SESSION_FILTERS[session_filter]}" if session_filter else ""
     window = _resolve_window(range_, frm, to)
     params, scope_sql = _scope(
         window, application_id, env, view_name, browser, device_type, country,
@@ -2166,10 +2198,19 @@ async def rum_sessions(
     params.update(limit=page_size, offset=(page - 1) * page_size)
 
     def query():
-        total = _ch().query(f"""
-            SELECT uniqExact((application_id, env, session_id))
-            FROM zenplus.apm_rum_events WHERE {scope_sql} AND sampled = 1
-        """, parameters=params).result_rows[0][0]
+        if session_filter:
+            total = _ch().query(f"""
+                SELECT count() FROM (
+                    SELECT session_id FROM zenplus.apm_rum_events
+                    WHERE {scope_sql} AND sampled = 1
+                    GROUP BY session_id, application_id, env {having_sql}
+                )
+            """, parameters=params).result_rows[0][0]
+        else:
+            total = _ch().query(f"""
+                SELECT uniqExact((application_id, env, session_id))
+                FROM zenplus.apm_rum_events WHERE {scope_sql} AND sampled = 1
+            """, parameters=params).result_rows[0][0]
         rows = _ch().query(f"""
             SELECT session_id, application_id, env,
                    min(timestamp) AS started_at, max(timestamp) AS last_seen,
@@ -2188,6 +2229,7 @@ async def rum_sessions(
                    anyIf(client_ip, client_ip != '') AS session_client_ip
             FROM zenplus.apm_rum_events WHERE {scope_sql} AND sampled = 1
             GROUP BY session_id, application_id, env
+            {having_sql}
             ORDER BY {sort_sql} {order.upper()}, session_id ASC
             LIMIT {{limit:UInt32}} OFFSET {{offset:UInt64}}
         """, parameters=params).result_rows
@@ -2431,6 +2473,7 @@ async def rum_errors(
     sort: str = "count",
     order: OrderName = "desc",
     status: IssueStatusFilter | None = Query(default=None),
+    counts: bool = False,
     db: AsyncSession = Depends(get_db),
     _user=Depends(get_current_user),
 ):
@@ -2445,6 +2488,8 @@ async def rum_errors(
     params.update(limit=page_size, offset=(page - 1) * page_size)
     fingerprint = _ERROR_FINGERPRINT_SQL
     status = _str_param(status)
+    counts = counts is True
+    base_scope_sql = scope_sql
     # Lifecycle state lives in Postgres; translate a status filter into a
     # fingerprint allow/deny list for the ClickHouse query.
     issue_rows = await _issue_rows(db, application_id, env)
@@ -2507,9 +2552,13 @@ async def rum_errors(
                 GROUP BY application_id, env, fp
             """, parameters={"fps": fps}).result_rows:
                 earliest[(app_, env_, fp_)] = first
-        return int(total), rows, earliest
+        state_counts = (
+            _error_state_counts(base_scope_sql, params, issue_rows, status_of, window)
+            if counts else None
+        )
+        return int(total), rows, earliest, state_counts
 
-    total, rows, earliest = await asyncio.to_thread(query)
+    total, rows, earliest, state_counts = await asyncio.to_thread(query)
     items = []
     for r in rows:
         issue = _issue_payload(status_of.get((r[10], r[11], r[0])), r[8], earliest.get((r[10], r[11], r[0])), window)
@@ -2520,6 +2569,7 @@ async def rum_errors(
         total = len(items)
     return {
         "total": total, "page": page, "page_size": page_size, "coverage": _raw_coverage(window),
+        "status_counts": state_counts,
         "sampling": {
             "includes_retained_unsampled_errors": True,
             "aggregate_error_session_rates_use_sampled_sessions_only": True,
@@ -2539,6 +2589,66 @@ async def rum_errors(
             for item in items for r in [item["_row"]]
         ],
     }
+
+
+# Above this many error groups the per-state counts are not computed (the
+# buttons then show no figure rather than a partial one).
+ERROR_STATE_COUNT_LIMIT = 20_000
+
+
+def _error_state_counts(
+    scope_sql: str, params: dict, issue_rows: list[dict], status_of: dict, window: RumWindow,
+) -> dict[str, int] | None:
+    """How many error groups each state filter of the errors explorer returns.
+
+    Mirrors the filters of rum_errors exactly, so a button's figure is the row
+    count the explorer shows after selecting it: ``new`` = first occurrence
+    within raw retention inside the window, ``resolved`` / ``ignored`` = stored
+    state, ``open`` = neither, ``regressed`` = resolved and seen again since.
+    Runs in the caller's worker thread (never on the event loop).
+    """
+    fingerprint = _ERROR_FINGERPRINT_SQL
+    groups = _ch().query(f"""
+        SELECT application_id, env, {fingerprint} AS fp, max(timestamp) AS last_seen
+        FROM zenplus.apm_rum_events
+        WHERE {scope_sql} AND event_type = 'error'
+        GROUP BY application_id, env, fp
+        LIMIT {ERROR_STATE_COUNT_LIMIT + 1}
+    """, parameters=params).result_rows
+    if len(groups) > ERROR_STATE_COUNT_LIMIT:
+        return None
+    first_seen: dict[str, datetime] = {}
+    if groups:
+        for fp_, first in _ch().query(f"""
+            SELECT {fingerprint} AS fp, min(timestamp)
+            FROM zenplus.apm_rum_events
+            WHERE timestamp >= {{retention_from:DateTime64(3)}} AND event_type = 'error'
+              AND fp IN {{fps:Array(String)}}
+            GROUP BY fp
+        """, parameters={
+            "fps": sorted({g[2] for g in groups}),
+            "retention_from": datetime.now(timezone.utc) - timedelta(seconds=RAW_RETENTION_SECONDS),
+        }).result_rows:
+            first_seen[fp_] = first
+    resolved = {r["fingerprint"] for r in issue_rows if r["status"] == "resolved"}
+    ignored = {r["fingerprint"] for r in issue_rows if r["status"] == "ignored"}
+    result = {"all": len(groups), "new": 0, "open": 0, "regressed": 0, "resolved": 0, "ignored": 0}
+    for app_, env_, fp_, last_seen in groups:
+        first = first_seen.get(fp_)
+        if first is not None:
+            first = first if first.tzinfo else first.replace(tzinfo=timezone.utc)
+            if first >= window.frm:
+                result["new"] += 1
+        if fp_ in resolved:
+            result["resolved"] += 1
+            issue = _issue_payload(status_of.get((app_, env_, fp_)), last_seen, first, window)
+            if issue["status"] == "regressed":
+                result["regressed"] += 1
+        elif fp_ in ignored:
+            result["ignored"] += 1
+        else:
+            result["open"] += 1
+    return result
 
 
 _RESOURCE_SORTS = {
@@ -3031,6 +3141,9 @@ async def rum_journeys(
     }
 
 
+GEO_CLIENTS_LIMIT = 200
+
+
 @router.get("/api/v1/apm/rum/geo")
 async def rum_geo(
     range_: RangeName = Query(default="24h", alias="range"),
@@ -3093,7 +3206,33 @@ async def rum_geo(
             rows.append((code, t[1], t[2], t[3], t[4], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]))
         return rows
 
-    rows = await asyncio.to_thread(query)
+    def clients_query():
+        # Client addresses live on raw events only (never in the rollup), so
+        # this list always covers raw retention, whatever the window.
+        ch = _ch()
+        totals = ch.query(f"""
+            SELECT count(), countIf(client_ip != ''), uniqExactIf(client_ip, client_ip != '')
+            FROM zenplus.apm_rum_events WHERE {scope_sql}
+        """, parameters=params).result_rows[0]
+        traffic = ch.query(f"""
+            SELECT client_ip, count() AS events,
+                   uniqExactIf((application_id, env, session_id), sampled = 1) AS sessions,
+                   countIf(event_type = 'error') AS errors,
+                   countIf(country != '') AS located
+            FROM zenplus.apm_rum_events WHERE {scope_sql} AND client_ip != ''
+            GROUP BY client_ip ORDER BY events DESC, client_ip ASC LIMIT {GEO_CLIENTS_LIMIT}
+        """, parameters=params).result_rows
+        lcp = {r[0]: r for r in ch.query(f"""
+            SELECT dim_value, quantileTDigestIf(0.75)(lcp_value, lcp_present = 1), countIf(lcp_present = 1)
+            FROM ({_per_view_vitals_sql(scope_sql, extra_select="anyIf(raw.client_ip, raw.client_ip != '') AS dim_value")})
+            GROUP BY dim_value
+        """, parameters=params).result_rows}
+        return totals, traffic, lcp
+
+    def run():
+        return query(), clients_query()
+
+    rows, (client_totals, client_rows, client_lcp) = await asyncio.to_thread(run)
     countries = []
     for r in rows:
         sessions = int(r[1] or 0)
@@ -3114,6 +3253,22 @@ async def rum_geo(
         "countries": known,
         "unresolved": unknown,
         "geoip_available": geoip.available(),
+        "coverage": _raw_coverage(window),
+        "clients": [
+            {
+                "client_ip": r[0], "events": int(r[1] or 0), "sessions": int(r[2] or 0),
+                "errors": int(r[3] or 0), "located_events": int(r[4] or 0),
+                "lcp_p75": _nullable(client_lcp.get(r[0], (r[0], None, 0))[1], client_lcp.get(r[0], (r[0], None, 0))[2]),
+                "lcp_samples": int(client_lcp.get(r[0], (r[0], None, 0))[2] or 0),
+            }
+            for r in client_rows
+        ],
+        "client_totals": {
+            "events": int(client_totals[0] or 0),
+            "events_with_ip": int(client_totals[1] or 0),
+            "distinct_ips": int(client_totals[2] or 0),
+            "limit": GEO_CLIENTS_LIMIT,
+        },
     }
 
 
@@ -3334,6 +3489,44 @@ async def rum_set_retention(body: RetentionBody, _user=Depends(require_permissio
     return {"raw_days": body.raw_days, "rollup_days": body.rollup_days}
 
 
+ResourceKind = Literal["api", "css", "script", "image", "font", "other"]
+# Resource Timing's initiatorType says who asked for a file (an image pulled in
+# by a stylesheet is "css"), not what it is, so the kind also reads the URL's
+# file extension. _resource_kind mirrors this expression for the row payload.
+_RESOURCE_KIND_SQL = r"""multiIf(
+    resource_type IN ('fetch', 'xhr'), 'api',
+    match(lower(path(resource_url)), '\\.css$'), 'css',
+    resource_type = 'script' OR match(lower(path(resource_url)), '\\.m?js$'), 'script',
+    resource_type IN ('img', 'image')
+        OR match(lower(path(resource_url)), '\\.(png|jpe?g|gif|svg|webp|avif|ico|bmp)$'), 'image',
+    match(lower(path(resource_url)), '\\.(woff2?|ttf|otf|eot)$'), 'font',
+    'other')"""
+_RESOURCE_EXT = (
+    ("css", re.compile(r"\.css$")),
+    ("script", re.compile(r"\.m?js$")),
+    ("image", re.compile(r"\.(png|jpe?g|gif|svg|webp|avif|ico|bmp)$")),
+    ("font", re.compile(r"\.(woff2?|ttf|otf|eot)$")),
+)
+
+
+def _resource_kind(resource_type: str, url: str) -> str:
+    if resource_type in ("fetch", "xhr"):
+        return "api"
+    try:
+        path = urlsplit(url or "").path.lower()
+    except ValueError:
+        path = ""
+    if _RESOURCE_EXT[0][1].search(path):
+        return "css"
+    if resource_type == "script" or _RESOURCE_EXT[1][1].search(path):
+        return "script"
+    if resource_type in ("img", "image") or _RESOURCE_EXT[2][1].search(path):
+        return "image"
+    if _RESOURCE_EXT[3][1].search(path):
+        return "font"
+    return "other"
+
+
 @router.get("/api/v1/apm/rum/resources")
 async def rum_resources(
     range_: RangeName = Query(default="24h", alias="range"),
@@ -3355,18 +3548,48 @@ async def rum_resources(
     page_size: int = Query(default=25, ge=1, le=100),
     sort: str = "duration_p75",
     order: OrderName = "desc",
+    resource_kind: ResourceKind | None = None,
+    failed_only: bool = False,
+    summary: bool = False,
     _user=Depends(get_current_user),
 ):
     sort_sql = _RESOURCE_SORTS.get(sort)
     if sort_sql is None:
         raise HTTPException(400, f"Unsupported resources sort '{sort}'")
+    resource_kind = _str_param(resource_kind)
+    failed_only, summary = failed_only is True, summary is True
     window = _resolve_window(range_, frm, to)
-    params, scope_sql = _scope(
+    params, base_scope_sql = _scope(
         window, application_id, env, view_name, browser, device_type, country,
         service_version, browser_version, os, client_ip, q=q, user_id=user_id,
     )
+    scope_sql = base_scope_sql
+    if resource_kind:
+        params["resource_kind"] = resource_kind
+        scope_sql += f" AND {_RESOURCE_KIND_SQL} = {{resource_kind:String}}"
+    if failed_only:
+        scope_sql += " AND (status_code >= 400 OR attributes['failed'] = 'true')"
     params.update(limit=page_size, offset=(page - 1) * page_size)
     group = "application_id, env, view_name, resource_url, resource_type, method, status_code"
+
+    def summary_query():
+        # Whole scope, before the type / failed filters, for the summary tiles.
+        row = _ch().query(f"""
+            SELECT count(), countIf(duration_ms > 0), countIf(transfer_size > 0),
+                   countIf(
+                       has_timing = 1 AND wait_ms = 0 AND dns_ms = 0 AND connect_ms = 0
+                       AND redirect_ms = 0 AND download_ms = 0
+                   ),
+                   countIf(status_code >= 400 OR attributes['failed'] = 'true'),
+                   uniqExact(({group}))
+            FROM zenplus.apm_rum_events
+            WHERE {base_scope_sql} AND event_type = 'resource' AND sampled = 1
+        """, parameters=params).result_rows[0]
+        return {
+            "requests": int(row[0] or 0), "with_duration": int(row[1] or 0),
+            "with_size": int(row[2] or 0), "opaque": int(row[3] or 0),
+            "failed": int(row[4] or 0), "resources": int(row[5] or 0),
+        }
 
     def query():
         total = _ch().query(f"""
@@ -3409,16 +3632,17 @@ async def rum_resources(
         # Resources without Server-Timing still get an app/db split when their
         # requests carried a trace header into an APM-instrumented backend.
         timings = _trace_timings([t for r in rows for t in (r[17] or [])])
-        return int(total), rows, timings
+        return int(total), rows, timings, (summary_query() if summary else None)
 
-    total, rows, timings = await asyncio.to_thread(query)
+    total, rows, timings, summary_payload = await asyncio.to_thread(query)
     return {
         "total": total, "page": page, "page_size": page_size, "coverage": _raw_coverage(window),
+        "summary": summary_payload,
         "items": [
             {
                 "application_id": r[0], "env": r[1], "view_name": r[2],
                 "name": r[3].rsplit("/", 1)[-1] or r[3], "url": r[3],
-                "resource_type": r[4], "method": r[5],
+                "resource_type": r[4], "kind": _resource_kind(r[4], r[3]), "method": r[5],
                 "status_code": int(r[6]) if r[6] else None,
                 "count": int(r[7]), "failed_count": int(r[8]),
                 "duration_p75": _nullable(r[9], r[10]), "duration_samples": int(r[10]),
@@ -3444,6 +3668,71 @@ _ACTION_SORTS = {
     "count": "event_count", "error_count": "error_count",
     "duration_p75": "duration_p75", "last_seen": "last_seen",
 }
+ActionKind = Literal["interactions", "long_tasks"]
+# An error in the same view at most this long after an action counts as
+# following it (a correlation in time, not proof that the action caused it).
+ACTION_ERROR_FOLLOW_MS = 5000
+LONG_TASK_VIEWS_LIMIT = 6
+
+
+def _action_summary(scope_sql: str, params: dict) -> dict[str, object]:
+    """Whole-scope figures for the Actions tab tiles and the long-task panel.
+    Runs in the caller's worker thread (never on the event loop)."""
+    ch = _ch()
+    row = ch.query(f"""
+        SELECT countIf(event_type = 'action'),
+               uniqExactIf((application_id, env, view_name, action_name, action_type, target), event_type = 'action'),
+               countIf(event_type = 'action' AND attributes['error'] = 'true'),
+               countIf(event_type = 'action' AND action_type = 'custom'),
+               countIf(event_type = 'action' AND duration_ms > 0),
+               countIf(event_type = 'long_task'),
+               quantileTDigestIf(0.75)(duration_ms, event_type = 'long_task' AND duration_ms > 0),
+               countIf(event_type = 'long_task' AND duration_ms > 0),
+               countIf(event_type = 'long_task' AND target != '')
+        FROM zenplus.apm_rum_events
+        WHERE {scope_sql} AND sampled = 1 AND event_type IN ('action', 'long_task')
+    """, parameters=params).result_rows[0]
+    followed = ch.query(f"""
+        SELECT count() AS followed_by_error FROM (
+            SELECT groupArrayIf(timestamp, event_type = 'action') AS actions,
+                   groupArrayIf(timestamp, event_type = 'error') AS errors
+            FROM zenplus.apm_rum_events
+            WHERE {scope_sql} AND sampled = 1 AND event_type IN ('action', 'error') AND view_id != ''
+            GROUP BY application_id, env, session_id, view_id
+            HAVING length(actions) > 0 AND length(errors) > 0
+        ) ARRAY JOIN actions AS acted
+        WHERE arrayExists(
+            e -> e >= acted AND dateDiff('millisecond', acted, e) <= {ACTION_ERROR_FOLLOW_MS}, errors
+        )
+    """, parameters=params).result_rows[0][0]
+    by_view = ch.query(f"""
+        SELECT view_name, count() AS tasks,
+               quantileTDigestIf(0.75)(duration_ms, duration_ms > 0), countIf(duration_ms > 0)
+        FROM zenplus.apm_rum_events
+        WHERE {scope_sql} AND sampled = 1 AND event_type = 'long_task'
+        GROUP BY view_name ORDER BY tasks DESC, view_name ASC LIMIT {LONG_TASK_VIEWS_LIMIT + 1}
+    """, parameters=params).result_rows
+    long_tasks = int(row[5] or 0)
+    shown = by_view[:LONG_TASK_VIEWS_LIMIT]
+    return {
+        "interactions": int(row[0] or 0),
+        "interaction_targets": int(row[1] or 0),
+        "actions_with_error_flag": int(row[2] or 0),
+        "custom_actions": int(row[3] or 0),
+        "timed_interactions": int(row[4] or 0),
+        "actions_followed_by_error": int(followed or 0),
+        "error_follow_ms": ACTION_ERROR_FOLLOW_MS,
+        "long_tasks": long_tasks,
+        "long_task_p75": _nullable(row[6], row[7]),
+        "long_task_samples": int(row[7] or 0),
+        "long_tasks_with_target": int(row[8] or 0),
+        "long_tasks_by_view": [
+            {"view_name": r[0], "count": int(r[1]), "p75": _nullable(r[2], r[3]), "samples": int(r[3] or 0)}
+            for r in shown
+        ],
+        # Tasks on views beyond the listed ones (only their count is known).
+        "long_tasks_other_views": max(long_tasks - sum(int(r[1]) for r in shown), 0),
+    }
 
 
 @router.get("/api/v1/apm/rum/actions")
@@ -3467,11 +3756,15 @@ async def rum_actions(
     page_size: int = Query(default=25, ge=1, le=100),
     sort: str = "count",
     order: OrderName = "desc",
+    action_kind: ActionKind | None = None,
+    summary: bool = False,
     _user=Depends(get_current_user),
 ):
     sort_sql = _ACTION_SORTS.get(sort)
     if sort_sql is None:
         raise HTTPException(400, f"Unsupported actions sort '{sort}'")
+    action_kind = _str_param(action_kind)
+    summary = summary is True
     window = _resolve_window(range_, frm, to)
     params, scope_sql = _scope(
         window, application_id, env, view_name, browser, device_type, country,
@@ -3481,11 +3774,14 @@ async def rum_actions(
     name_expr = _ACTION_NAME_SQL
     type_expr = _ACTION_TYPE_SQL
     group = f"application_id, env, view_name, {name_expr}, {type_expr}, target"
+    event_types = {
+        "interactions": "('action')", "long_tasks": "('long_task')",
+    }.get(action_kind or "", "('action', 'long_task')")
 
     def query():
         total = _ch().query(f"""
             SELECT count() FROM (SELECT 1 FROM zenplus.apm_rum_events
-            WHERE {scope_sql} AND event_type IN ('action', 'long_task') AND sampled = 1 GROUP BY {group})
+            WHERE {scope_sql} AND event_type IN {event_types} AND sampled = 1 GROUP BY {group})
         """, parameters=params).result_rows[0][0]
         rows = _ch().query(f"""
             SELECT application_id, env, view_name, {name_expr} AS name,
@@ -3497,16 +3793,17 @@ async def rum_actions(
                    anyIf(backend_trace_id, backend_trace_id != '') AS primary_trace_id,
                    groupUniqArrayIf(50)(backend_trace_id, backend_trace_id != '') AS backend_trace_ids
             FROM zenplus.apm_rum_events
-            WHERE {scope_sql} AND event_type IN ('action', 'long_task') AND sampled = 1
+            WHERE {scope_sql} AND event_type IN {event_types} AND sampled = 1
             GROUP BY {group}
             ORDER BY {sort_sql} {order.upper()}, name ASC
             LIMIT {{limit:UInt32}} OFFSET {{offset:UInt64}}
         """, parameters=params).result_rows
-        return int(total), rows
+        return int(total), rows, (_action_summary(scope_sql, params) if summary else None)
 
-    total, rows = await asyncio.to_thread(query)
+    total, rows, summary_payload = await asyncio.to_thread(query)
     return {
         "total": total, "page": page, "page_size": page_size, "coverage": _raw_coverage(window),
+        "summary": summary_payload,
         "items": [
             {
                 "application_id": r[0], "env": r[1], "view_name": r[2],
@@ -3639,6 +3936,11 @@ async def rum_export(
     sort: str | None = None,
     order: OrderName = "desc",
     limit: int = Query(default=EXPORT_MAX_ROWS, ge=1, le=EXPORT_MAX_ROWS),
+    status: IssueStatusFilter | None = None,
+    session_filter: SessionFilter | None = None,
+    resource_kind: ResourceKind | None = None,
+    failed_only: bool = False,
+    action_kind: ActionKind | None = None,
     _user=Depends(get_current_user),
 ):
     """CSV of one explorer at the current window and filters (up to 5 000 rows).
@@ -3658,6 +3960,19 @@ async def rum_export(
         "service_version": service_version, "browser_version": browser_version,
         "os": os, "client_ip": client_ip, "_user": _user,
     }
+    # The explorer's own narrowing (state, quick filter, resource type, …)
+    # travels with the export so the file matches the table on screen.
+    if tab == "errors" and _str_param(status):
+        common["status"] = status
+    if tab == "sessions" and _str_param(session_filter):
+        common["session_filter"] = session_filter
+    if tab == "resources":
+        if _str_param(resource_kind):
+            common["resource_kind"] = resource_kind
+        if failed_only is True:
+            common["failed_only"] = True
+    if tab == "actions" and _str_param(action_kind):
+        common["action_kind"] = action_kind
     rows: list[dict] = []
     page = 1
     while len(rows) < limit:

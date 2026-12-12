@@ -82,6 +82,12 @@ export function useRumUrlState() {
   const detailKind = oneOf(params.get('detail_kind'), ['view', 'session', 'error', 'resource', 'action'] as const, 'view')
   const issueStatus = oneOf(params.get('issue'), ['', 'open', 'new', 'regressed', 'resolved', 'ignored'] as const, '')
   const detailId = params.get('detail') || ''
+  // Comparison with the prior window of equal length is on unless turned off.
+  const compare = params.get('compare') !== '0'
+  // Explorer narrowing that travels with the link (and the CSV export).
+  const sessionFilter = oneOf(params.get('quick'), ['', 'errors', 'trace', 'long'] as const, '')
+  const resourceKind = oneOf(params.get('kind'), ['', 'api', 'css', 'script', 'image', 'font', 'other'] as const, '')
+  const failedOnly = params.get('failed') === '1'
 
   const update = useCallback((mutate: (next: URLSearchParams) => void, replace = true) => {
     const next = new URLSearchParams(params)
@@ -97,7 +103,11 @@ export function useRumUrlState() {
     next.delete('order')
     next.delete('detail')
     next.delete('detail_kind')
-  }), [update])
+    next.delete('quick')
+    next.delete('kind')
+    next.delete('failed')
+    next.delete('issue')
+  }, false), [update])
 
   const setRange = useCallback((value: RumRange) => update((next) => {
     if (value === 'custom') return
@@ -154,6 +164,29 @@ export function useRumUrlState() {
     next.delete('page')
   }), [order, sort, update])
 
+  /** Set or clear one explorer parameter (quick filter, resource type, …); goes back to page 1. */
+  const setParam = useCallback((key: 'quick' | 'kind' | 'failed' | 'compare', value: string) => update((next) => {
+    if (value) next.set(key, value)
+    else next.delete(key)
+    next.delete('page')
+  }), [update])
+
+  /** Choose a sort column from the sort menu (largest first). */
+  const setSortKey = useCallback((value: string) => update((next) => {
+    next.set('sort', value)
+    next.set('order', 'desc')
+    next.delete('page')
+  }), [update])
+
+  /** Switch section and select one row there (overview rows open in their explorer). */
+  const openOnTab = useCallback((nextTab: RumTab, kind: RumDetailKind, id: string) => update((next) => {
+    if (nextTab === 'overview') next.delete('tab')
+    else next.set('tab', nextTab)
+    ;['page', 'sort', 'order', 'quick', 'kind', 'failed', 'issue'].forEach((key) => next.delete(key))
+    next.set('detail_kind', kind)
+    next.set('detail', id)
+  }, false), [update])
+
   const openDetail = useCallback((kind: RumDetailKind, id: string) => update((next) => {
     next.set('detail_kind', kind)
     next.set('detail', id)
@@ -191,6 +224,13 @@ export function useRumUrlState() {
     detailId,
     issueStatus,
     setIssueStatus,
+    compare,
+    sessionFilter,
+    resourceKind,
+    failedOnly,
+    setParam,
+    setSortKey,
+    openOnTab,
     activeFilterCount: RUM_FILTER_KEYS.filter((key) => filters[key]).length,
     query: (extra?: Record<string, string | number | undefined>) => buildRumQuery(range, filters, extra, bounds),
     setTab,

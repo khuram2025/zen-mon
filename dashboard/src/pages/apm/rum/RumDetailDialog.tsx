@@ -118,7 +118,7 @@ function CrumbIcon({ type }: { type: RumTimelineEvent['event_type'] }) {
   return <span className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-border', meta.tone)}><Icon className="h-2.5 w-2.5" /></span>
 }
 
-function StackFrames({ detail }: { detail: RumErrorDetail }) {
+export function StackFrames({ detail }: { detail: RumErrorDetail }) {
   const [showRaw, setShowRaw] = useState(false)
   const parsed = detail.frames.filter((frame) => frame.line != null)
   if (!detail.latest.stack) return <div className="rounded-lg border border-border bg-surface2/40 p-3 text-xs text-muted">No stack trace was captured with this error.</div>
