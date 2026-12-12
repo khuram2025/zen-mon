@@ -50,11 +50,12 @@ STATE_LABELS = {
 PROBLEM_STATES = frozenset({"error", "late"})
 
 MODULES = ("heartbeat", "enrolment", "version", "policy", "metrics", "processes", "events",
-           "services", "inventory", "executions", "clock", "prerequisites", "data_loss")
+           "services", "inventory", "patches", "executions", "clock", "prerequisites", "data_loss")
 MODULE_LABELS = {
     "heartbeat": "Heartbeat", "enrolment": "Enrolment", "version": "Agent version", "policy": "Policy applied",
     "metrics": "Performance metrics", "processes": "Processes", "events": "Windows events",
-    "services": "Services", "inventory": "Software inventory", "executions": "Process executions",
+    "services": "Services", "inventory": "Software inventory", "patches": "Updates and tasks",
+    "executions": "Process executions",
     "clock": "Clock offset",
     "prerequisites": "Event prerequisites", "data_loss": "Data loss",
 }
@@ -404,6 +405,46 @@ def executions_cell(row: dict, status: Optional[dict], now: Optional[datetime] =
     return cell("ok", at, ", ".join(labels[s["source"]] for s in answering))
 
 
+def patches_cell(row: dict, now: Optional[datetime] = None) -> dict:
+    """Installed updates and scheduled tasks (docs/patch-inventory.md): off
+    unless the policy turns either on; Unknown before a first list, Late when
+    a list turned on is older than 24 h, Attention when one was cut at
+    2,000 entries."""
+    from app.services import patch_inventory as pi
+
+    now = now or datetime.now(timezone.utc)
+    if row.get("platform") not in (None, "windows"):
+        return cell("na")
+    policy = pi.policy_of(_json_obj(row.get("cardinality_limits")))
+    if not any(policy.values()):
+        return cell("off", None, "not turned on in the agent policy")
+    if pi.CAPABILITY not in _caps(row.get("capabilities")):
+        return cell("unsupported", None, "Windows agent 1.18.0 or later reports updates and scheduled tasks")
+    parts = [("updates", "updates", "updates_reported_at", "updates_complete", "update_count"),
+             ("scheduled_tasks", "scheduled tasks", "tasks_reported_at", "tasks_complete", "task_count")]
+    notes, late, unknown, cut, seen = [], [], [], [], []
+    for key, label, at_col, complete_col, count_col in parts:
+        if not policy[key]:
+            continue
+        at = _aware(row.get(at_col))
+        if at is None:
+            unknown.append(label)
+        elif now - at > pi.STALE_AFTER:
+            late.append(f"{label}: last list {_ago((now - at).total_seconds())} ago")
+        else:
+            seen.append((at, f"{row.get(count_col) or 0} {label}"))
+            if row.get(complete_col) is False:
+                cut.append(f"{label}: list cut at 2,000 entries")
+    newest = max((a for a, _ in seen), default=None)
+    if late:
+        return cell("late", newest, "; ".join(late + [f"{u}: not reported yet" for u in unknown]))
+    if unknown:
+        return cell("unknown", newest, "; ".join(f"{u}: not reported yet" for u in unknown))
+    if cut:
+        return cell("warning", newest, "; ".join(cut))
+    return cell("ok", newest, ", ".join(n for _, n in seen))
+
+
 def clock_cell(row: dict, status: Optional[dict]) -> dict:
     measured = _aware(row.get("clock_skew_at"))
     ts = (status or {}).get("time_source") or {}
@@ -509,6 +550,8 @@ SELECT DISTINCT ON (s.id)
        a.capabilities, a.config_apply_error, a.config_fetched_at, a.config_fetched_policy_id,
        a.config_fetched_policy_at, a.clock_skew_s, a.clock_skew_at, a.collection_status,
        a.collection_status_at, a.process_execution_status, a.process_execution_status_at,
+       us.updates_reported_at, us.updates_complete, us.update_count,
+       us.tasks_reported_at, us.tasks_complete, us.task_count,
        COALESCE(p.id, fb.id) AS policy_id_effective, COALESCE(p.name, fb.name) AS policy_name,
        COALESCE(p.updated_at, fb.updated_at) AS policy_updated_at,
        COALESCE(p.metric_interval_s, fb.metric_interval_s) AS metric_interval_s,
@@ -518,6 +561,7 @@ SELECT DISTINCT ON (s.id)
        CASE WHEN p.id IS NULL THEN fb.event_log_filters ELSE p.event_log_filters END AS event_log_filters
 FROM agents a
 JOIN servers s ON s.id = a.server_id
+LEFT JOIN server_update_status us ON us.server_id = s.id
 LEFT JOIN agent_policies p ON p.id = a.policy_id
 LEFT JOIN agent_policies fb ON p.id IS NULL
      AND fb.name = CASE WHEN a.platform = 'windows' THEN 'Windows Baseline' ELSE 'Linux Baseline' END
@@ -539,6 +583,7 @@ def build_row(row: dict, states: dict, latest: dict, recent: Optional[dict], now
     cells = {"heartbeat": heartbeat_cell(row, now), "enrolment": enrolment_cell(row, now),
              "version": version_cell(row, latest), "policy": policy_cell(row, now)}
     cells.update(collector_cells(row, assessed, status))
+    cells["patches"] = patches_cell(row, now)
     cells["executions"] = executions_cell(row, status, now)
     cells["clock"] = clock_cell(row, status)
     cells["prerequisites"] = prerequisites_cell(row, status, now, needed_prerequisites(row))

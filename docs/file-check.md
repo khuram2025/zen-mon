@@ -7,9 +7,9 @@ appliance 1.25.55, migrations 228 (command allowlist) and 229 (`file_checks`,
 
 ## What it answers
 
-An administrator asks up to 500 Windows servers whether up to 10 **exact local
-paths** exist (drive-letter paths only; wildcard search is Phase 3). It never
-returns file content. For each server and path:
+An administrator asks up to 500 Windows servers whether up to 10 **local
+paths** exist (drive-letter paths only). It never returns file content. For
+each server and path:
 
 | State | Meaning |
 |---|---|
@@ -22,6 +22,26 @@ Every answered path carries the time it was checked. SHA-1 and MD5 are computed
 only when asked for (the request's "also compute" boxes, or an indicator hash
 of that length) and only to match indicators: when indicator hashes are given,
 each hashed file is marked as matching or not.
+
+## Wildcards and registry keys (agent 1.18.0, `file_check_v2`, migrate-230)
+
+- A path may end in a wildcard name: `*` and `?` in the **last part only**
+  (`C:\inetpub\wwwroot\*.aspx`; no wildcard folders, classes or streams).
+  The agent opens the folder through the guarded walk and lists it through that
+  handle (`FILE_ID_BOTH_DIR_INFO`, never by name), skips reparse points, and
+  checks each match like an exact path, at most 100 per pattern (then a
+  "limit" entry). The pattern's own answer is Found when any name matched (the
+  matches are listed, one CSV line each), Not found when the folder does not
+  exist or no name matches.
+- Up to 10 **registry keys** under HKLM or HKU, each optionally with one value
+  name: exists (Found / Not found), last write time, sub-key and value counts,
+  and the named value's type and size. Never value data. The agent's own
+  `file_check.registry_allow` / `registry_deny` apply, which a controller
+  configuration can never change.
+- An agent without `file_check_v2` is sent the exact paths only; its wildcard
+  paths and registry keys are Unavailable ("older than 1.18.0"), and a server
+  asked nothing it can answer is Unavailable as a whole. Fleet search starts a
+  check like this for its live answers (`docs/fleet-search.md`).
 
 ## Choosing servers
 

@@ -456,6 +456,9 @@ class AgentConfigResponse(BaseModel):
     # The process execution record's policy, only for agents announcing
     # process_exec_v1 while the record is on (process_executions.config_for_agent).
     process_execution: Optional[Dict[str, Any]] = None
+    # Sent only to Windows agents announcing patch_inventory_v1 while the
+    # policy turns updates and/or scheduled tasks on (patch_inventory).
+    patch_inventory: Optional[Dict[str, Any]] = None
     signature: Optional[str] = None
     signed_at: datetime
 
@@ -608,7 +611,9 @@ class NetworkCaptureUpload(BaseModel):
 
 # ── Software baselines (compliance) ──────────────────────────────────
 
-BaselineRuleType = Literal["required", "prohibited"]
+# required_kb (migrate-230): package_match names one or more KB numbers, any
+# of which satisfies the rule (patch_inventory.parse_kbs).
+BaselineRuleType = Literal["required", "prohibited", "required_kb"]
 BaselineMatchType = Literal["exact", "contains", "regex"]
 AlertSeverity = Literal["info", "warning", "critical"]
 

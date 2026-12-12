@@ -31,6 +31,7 @@ const dateTitle = (value: string | null) => value ? regionalDate(new Date(value)
 const when = (value: string | null) => value ? relativeTime(value) : 'Not evaluated'
 
 function expectation(rule: Pick<BaselineRule, 'rule_type' | 'package_match' | 'match_type' | 'min_version'>) {
+  if (rule.rule_type === 'required_kb') return `Update installed: ${rule.package_match.split(/\s*,\s*/).join(' or ')}`
   return `${rule.rule_type === 'prohibited' ? 'Must not be installed' : 'Must be installed'}: ${rule.package_match}${rule.rule_type === 'required' && rule.min_version ? ` · version ${rule.min_version} or later` : ''}`
 }
 

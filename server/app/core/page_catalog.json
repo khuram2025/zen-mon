@@ -692,6 +692,19 @@
       ]
     },
     {
+      "key": "/fleet-search",
+      "label": "Fleet Search",
+      "group": "servers",
+      "group_label": "Servers",
+      "gates": [
+        {
+          "any": [
+            "servers.view"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/agent-policies",
       "label": "Agent Policies",
       "group": "servers",
@@ -1064,6 +1077,19 @@
     {
       "key": "/inventory/software",
       "label": "Software",
+      "group": "inventory",
+      "group_label": "Inventory & Compliance",
+      "gates": [
+        {
+          "any": [
+            "inventory.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/inventory/patches",
+      "label": "Patches",
       "group": "inventory",
       "group_label": "Inventory & Compliance",
       "gates": [

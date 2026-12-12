@@ -369,7 +369,7 @@ export interface ServerCommand {
 
 // ── Baselines ────────────────────────────────────────────────────────
 
-export type BaselineRuleType = 'required' | 'prohibited'
+export type BaselineRuleType = 'required' | 'prohibited' | 'required_kb'
 export type BaselineMatchType = 'exact' | 'contains' | 'regex'
 export type ComplianceStatus = 'compliant' | 'missing' | 'outdated' | 'prohibited'
 

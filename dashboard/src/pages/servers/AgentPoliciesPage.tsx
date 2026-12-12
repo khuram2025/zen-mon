@@ -264,6 +264,17 @@ type PolicyFormState = {
   event_interval_s: number
   /** The process execution record (Windows agent 1.17.0+): off by default. */
   process_execution: ProcessExecutionPolicy
+  /** Installed updates and scheduled tasks (Windows agent 1.18.0+): off by default. */
+  patch_inventory: PatchInventoryPolicy
+}
+
+/** cardinality_limits.patch_inventory (docs/patch-inventory.md). A policy
+ *  without it (every policy saved before 1.25.56) collects neither list. */
+type PatchInventoryPolicy = { updates: boolean; scheduled_tasks: boolean }
+
+function patchInventoryOf(limits: Record<string, unknown> | null | undefined): PatchInventoryPolicy {
+  const raw = limits?.patch_inventory as Partial<PatchInventoryPolicy> | undefined
+  return { updates: raw?.updates === true, scheduled_tasks: raw?.scheduled_tasks === true }
 }
 
 /** cardinality_limits.process_execution (docs/process-execution-record.md). */
@@ -306,6 +317,7 @@ const EMPTY_FORM: PolicyFormState = {
   other_flags: {},
   event_profile: 0, event_filter_mode: 'add', event_max_events: 200, event_max_bytes: 262144,
   event_message_bytes: 2048, event_interval_s: 60, process_execution: { ...DEFAULT_PROCESS_EXECUTION },
+  patch_inventory: { updates: false, scheduled_tasks: false },
 }
 
 const splitLines = (v: string) => v.split('\n').map((x) => x.trim()).filter(Boolean)
@@ -457,6 +469,7 @@ function PolicyFormDialog({
         event_message_bytes: Number(policy.cardinality_limits?.event_message_bytes ?? 2048),
         event_interval_s: Number(policy.cardinality_limits?.event_interval_s ?? 60),
         process_execution: processExecutionOf(policy.cardinality_limits),
+        patch_inventory: patchInventoryOf(policy.cardinality_limits),
       })
     } else {
       setS(EMPTY_FORM)
@@ -478,7 +491,7 @@ function PolicyFormDialog({
         cardinality_limits: { ...(policy?.cardinality_limits || {}), event_profile: s.event_profile,
           event_filter_mode: s.event_filter_mode, event_max_events: s.event_max_events, event_max_bytes: s.event_max_bytes,
           event_message_bytes: s.event_message_bytes, event_interval_s: s.event_interval_s,
-          process_execution: s.process_execution },
+          process_execution: s.process_execution, patch_inventory: s.patch_inventory },
         name: s.name.trim(),
         description: s.description.trim() || null,
         platform: s.platform,
@@ -658,6 +671,18 @@ function PolicyFormDialog({
           {s.platform !== 'linux' && (
             <ProcessExecutionFields value={s.process_execution} admin={isAdmin}
               onChange={(process_execution) => setS({ ...s, process_execution })} />
+          )}
+          {s.platform !== 'linux' && (
+            <div className="space-y-2 rounded-lg border border-border p-3">
+              <div className="text-sm font-medium">Updates and scheduled tasks</div>
+              <p className="text-xs text-muted">Off by default. Windows agent 1.18.0 or later adds them to its inventory; nothing is collected until a list is turned on here.</p>
+              <label className="flex items-center gap-2 text-sm"><Switch checked={s.patch_inventory.updates}
+                onCheckedChange={(updates) => setS({ ...s, patch_inventory: { ...s.patch_inventory, updates } })}
+                aria-label="Installed updates" /> Installed updates and restart state (checked for new updates once a minute)</label>
+              <label className="flex items-center gap-2 text-sm"><Switch checked={s.patch_inventory.scheduled_tasks}
+                onCheckedChange={(scheduled_tasks) => setS({ ...s, patch_inventory: { ...s.patch_inventory, scheduled_tasks } })}
+                aria-label="Scheduled tasks" /> Scheduled tasks (programs only, never arguments)</label>
+            </div>
           )}
           <FormField label="Disk ignore" hint="Comma-separated mount points to skip">
             <Input

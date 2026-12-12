@@ -17,7 +17,7 @@ import secrets
 import shlex
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Literal, Optional, Union
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -2543,6 +2543,16 @@ async def _guard_process_execution(db: AsyncSession, user: User, before: Any, af
     from app.core.security import get_role_permissions
     from app.services import process_executions as px
 
+    from app.services import patch_inventory as pi
+
+    pold, pnew = pi.policy_of(before), pi.policy_of(after)
+    if pold != pnew:
+        try:
+            await write_audit_log(db, actor=user, action="agent_policy.patch_inventory", resource_type="agent_policy",
+                                  resource_id=policy_id, metadata={"policy": policy_name, "before": pold,
+                                                                   "after": pnew}, required=True)
+        except Exception as exc:
+            raise HTTPException(503, "The change could not be audit-logged; nothing was saved") from exc
     old, new = px.policy_of(before), px.policy_of(after)
     if old == new:
         return
@@ -2904,7 +2914,9 @@ class FileCheckRequest(BaseModel):
     server_ids: list[UUID] = Field(default_factory=list, max_length=500)
     tags: list[str] = Field(default_factory=list, max_length=20)
     group_ids: list[UUID] = Field(default_factory=list, max_length=20)
-    paths: list[str] = Field(..., min_length=1, max_length=10)
+    paths: list[str] = Field(default_factory=list, max_length=10)
+    # Registry keys (agent 1.18.0): "HKLM\\..." or {"key": ..., "value": ...}.
+    registry: list[Union[str, dict]] = Field(default_factory=list, max_length=10)
     extra_hashes: list[str] = Field(default_factory=list, max_length=2)
     match_hashes: list[str] = Field(default_factory=list, max_length=50)
     reason: Optional[str] = Field(None, max_length=500)
@@ -2923,19 +2935,21 @@ async def start_file_check(
     audit-logged (refused when the entry cannot be stored)."""
     from app.services import file_checks
     try:
-        paths = file_checks.validated_paths(body.paths)
+        paths = file_checks.validated_paths(body.paths, allow_empty=bool(body.registry))
+        registry = file_checks.validated_registry(body.registry)
         algos, match = file_checks.validated_hashes(body.extra_hashes, body.match_hashes)
         check_id, servers = await file_checks.start(
             db, user=user, server_ids=[str(s) for s in body.server_ids], tags=body.tags,
             group_ids=[str(g) for g in body.group_ids], paths=paths, hash_algorithms=algos, match_hashes=match,
-            reason=body.reason, visible=await scoping.visible_tags(db, user))
+            reason=body.reason, visible=await scoping.visible_tags(db, user), registry=registry)
     except file_checks.FileCheckError as exc:
         await db.rollback()
         raise HTTPException(422, str(exc)) from exc
     try:
         await write_audit_log(db, actor=user, action="file_check.started", resource_type="file_check",
                               resource_id=check_id, metadata={
-                                  "paths": paths, "servers": servers, "tags": body.tags,
+                                  "paths": paths, "registry": [file_checks.registry_label(r) for r in registry],
+                                  "servers": servers, "tags": body.tags,
                                   "group_ids": [str(g) for g in body.group_ids], "hashes": algos,
                                   "indicators": len(match), "reason": body.reason}, required=True)
     except Exception as exc:
@@ -2951,6 +2965,7 @@ async def list_file_checks(db: AsyncSession = Depends(get_db), user: User = Depe
     return {"items": await file_checks.recent(db), "limits": {
         "paths": file_checks.MAX_PATHS, "servers": file_checks.MAX_SERVERS, "running": file_checks.MAX_RUNNING,
         "match_hashes": file_checks.MAX_MATCH_HASHES, "selectors": file_checks.MAX_SELECTORS,
+        "registry": file_checks.MAX_REGISTRY, "matches": file_checks.MAX_MATCHES,
         "expires_minutes": int(file_checks.EXPIRES_AFTER.total_seconds() // 60),
         "retention_days": await file_checks.retention_days(db)}}
 
@@ -2962,6 +2977,113 @@ async def get_file_check(check_id: UUID, db: AsyncSession = Depends(get_db), use
     if not found:
         raise HTTPException(404, "File check not found")
     return found
+
+
+class FleetSearchRequest(BaseModel):
+    indicators: list[dict] = Field(..., min_length=1, max_length=10)
+    server_ids: list[UUID] = Field(default_factory=list, max_length=2000)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    group_ids: list[UUID] = Field(default_factory=list, max_length=20)
+    hours: int = Field(168, ge=1, le=2160)
+    name: Optional[str] = Field(None, max_length=120)
+    reason: Optional[str] = Field(None, max_length=500)
+    # Also check file paths, registry keys and hashes on the servers now
+    # (an administrator's file check; at most 500 servers).
+    live: bool = False
+
+
+@fleet_router.post("/searches")
+async def start_fleet_search(
+    body: FleetSearchRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """Fleet search (docs/fleet-search.md): up to 10 indicators across the
+    servers in the caller's scope (all, or by server, tag or group), each
+    server, indicator and source answering found / not_found / unavailable
+    with the reason. Never command-line text. A live check is an
+    administrator's file check. Audit-logged (refused when the entry cannot
+    be stored)."""
+    from app.core.security import user_is_full_admin
+    from app.services import file_checks, fleet_search
+
+    visible = await scoping.visible_tags(db, user)
+    try:
+        indicators = fleet_search.validated_indicators(body.indicators)
+        servers = await fleet_search.resolve_servers(
+            db, server_ids=[str(x) for x in body.server_ids], tags=body.tags,
+            group_ids=[str(g) for g in body.group_ids], visible=visible)
+        if body.hours > await fleet_search.max_hours(db):
+            raise fleet_search.SearchError(
+                f"The window is limited to the {await file_checks.retention_days(db)} days the record is kept")
+        file_check_id = None
+        if body.live:
+            if not await user_is_full_admin(db, user):
+                raise HTTPException(403, "Only an administrator can run a live check")
+            plan = fleet_search.live_plan(indicators)
+            if not plan["paths"] and not plan["registry"]:
+                raise fleet_search.SearchError("A live check needs a full file path or a registry key")
+            if len(servers) > file_checks.MAX_SERVERS:
+                raise fleet_search.SearchError(f"A live check covers at most {file_checks.MAX_SERVERS} servers")
+            algos, match = file_checks.validated_hashes([], plan["match_hashes"])
+            file_check_id, _ = await file_checks.start(
+                db, user=user, server_ids=[s["server_id"] for s in servers], tags=[], group_ids=[],
+                paths=plan["paths"], hash_algorithms=algos, match_hashes=match,
+                reason=body.reason or "fleet search", visible=visible, registry=plan["registry"])
+        rows = await fleet_search.run(db, servers=servers, indicators=indicators, hours=body.hours)
+        selection = {"servers": len(body.server_ids), "tags": body.tags,
+                     "group_ids": [str(g) for g in body.group_ids], "all": not (body.server_ids or body.tags or body.group_ids)}
+        search_id = await fleet_search.store(
+            db, user=user, name=body.name, indicators=indicators, selection=selection, hours=body.hours,
+            reason=body.reason, servers=servers, rows=rows, file_check_id=file_check_id)
+    except (fleet_search.SearchError, file_checks.FileCheckError) as exc:
+        await db.rollback()
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        await write_audit_log(db, actor=user, action="fleet_search.run", resource_type="fleet_search",
+                              resource_id=search_id, metadata={
+                                  "indicators": [{"type": i["type"], "value": i["value"][:200]} for i in indicators],
+                                  "servers": len(servers), "hours": body.hours, "live_file_check": file_check_id,
+                                  "selection": selection, "reason": body.reason}, required=True)
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(503, "The search could not be audit-logged; nothing was searched or sent") from exc
+    await db.commit()
+    return {"id": search_id, "servers": len(servers), "file_check_id": file_check_id}
+
+
+@fleet_router.get("/searches")
+async def list_fleet_searches(db: AsyncSession = Depends(get_db),
+                              user: User = Depends(require_permission("servers.view"))):
+    from app.services import file_checks, fleet_search
+    return {"items": await fleet_search.recent(db), "types": fleet_search.TYPES, "sources": fleet_search.SOURCES,
+            "type_sources": fleet_search.TYPE_SOURCES, "limits": {
+                "indicators": fleet_search.MAX_INDICATORS, "servers": fleet_search.MAX_SERVERS,
+                "live_servers": file_checks.MAX_SERVERS, "max_hours": await fleet_search.max_hours(db),
+                "retention_days": await file_checks.retention_days(db)}}
+
+
+@fleet_router.get("/searches/{search_id}")
+async def get_fleet_search(search_id: UUID, db: AsyncSession = Depends(get_db),
+                           user: User = Depends(require_permission("servers.view"))):
+    """One search; servers outside the caller's scope are left out."""
+    from app.services import fleet_search
+    found = await fleet_search.load(db, str(search_id), visible=await scoping.visible_tags(db, user))
+    if not found:
+        raise HTTPException(404, "Search not found")
+    return found
+
+
+@router.get("/{server_id}/patches")
+async def server_patches(server_id: UUID, db: AsyncSession = Depends(get_db),
+                         user: User = Depends(require_permission("servers.view"))):
+    """Installed updates, restart state and scheduled tasks
+    (docs/patch-inventory.md); status null when never reported."""
+    from app.services import patch_inventory
+    head = (await db.execute(text("SELECT tags FROM servers WHERE id = :id"), {"id": server_id})).mappings().first()
+    if not head or not scoping.entity_visible(head["tags"], await scoping.visible_tags(db, user)):
+        raise HTTPException(404, "Server not found")
+    return await patch_inventory.server_detail(db, str(server_id))
 
 
 @fleet_router.get("/coverage")
@@ -4237,7 +4359,16 @@ async def list_baselines(
 
 
 async def _insert_rules(db: AsyncSession, baseline_id: str, rules) -> None:
+    from app.services import patch_inventory
     for r in rules:
+        if r.rule_type == "required_kb":
+            # One or more KB numbers (any satisfies the rule), stored as written
+            # by parse_kbs; versions and match types do not apply.
+            try:
+                kbs = patch_inventory.parse_kbs(r.package_match)
+            except patch_inventory.PatchError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            r = r.model_copy(update={"package_match": ", ".join(kbs), "match_type": "exact", "min_version": None})
         await db.execute(
             text("""INSERT INTO software_baseline_rules
                         (baseline_id, rule_type, package_match, match_type, min_version, severity, notes)
