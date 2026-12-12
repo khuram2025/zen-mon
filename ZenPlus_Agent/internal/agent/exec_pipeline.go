@@ -41,51 +41,69 @@ func runExecCollection(ctx context.Context, cfg config.Config, store *spool.Stor
 	timeout := config.Duration(cfg.CollectorTimeoutSeconds, 20*time.Second)
 	collectCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result := collectors.CollectProcessExec(collectCtx, cfg.Collectors.ProcessExec, cursors)
+	result := collectors.CollectProcessExecWithin(collectCtx, cfg.Collectors.ProcessExec, cursors, cfg.Limits.MaxPayloadBytes)
 	now := time.Now().UTC()
 	health := execHealthKey(result.Inventory)
 	if len(result.Metrics) == 0 && sameCursors(cursors, result.EventCursors) && !execHealth.due(health, now) {
 		return false
 	}
-	seq := uint64(now.UnixNano())
-	seqEnd := seq
-	if len(result.Metrics) > 0 {
-		seqEnd = seq + uint64(len(result.Metrics)) - 1
-	}
-	batch := model.Batch{
-		AgentID:       enrollment.Identity.AgentID,
-		ServerID:      enrollment.Identity.ServerID,
-		BatchID:       randomUUID(),
-		SequenceStart: seq,
-		SequenceEnd:   seqEnd,
-		ConfigHash:    config.Hash(cfg),
-		AgentVersion:  model.AgentVersion,
-		CollectedAt:   now,
-		Metrics:       result.Metrics,
-		Inventory:     result.Inventory,
-		Events:        []model.EventSummary{},
-		Health:        model.Health{Status: "ok", CollectorErrors: result.Errors},
-	}
-	if len(result.Errors) > 0 {
-		batch.Health.Status = "degraded"
-	}
-	payload, err := json.Marshal(batch)
+	payload, batchID, err := execPayload(cfg, enrollment, &result, now)
 	if err != nil {
-		logf("execution record marshal failed: %v", err)
-		return false
-	}
-	if cfg.Limits.MaxPayloadBytes > 0 && len(payload) > cfg.Limits.MaxPayloadBytes {
-		logf("execution record payload too large: %d bytes", len(payload))
+		logf("execution record batch not built: %v", err)
 		noteLoss(lossPayloadTooLarge, now)
 		return false
 	}
-	if _, err := store.EnqueueWithEventCursors(batch.BatchID, payload, execSpoolMaxBytes, result.EventCursors); err != nil {
+	if _, err := store.EnqueueWithEventCursors(batchID, payload, execSpoolMaxBytes, result.EventCursors); err != nil {
 		logf("execution record queue full: %v", err)
 		noteLoss(lossSpoolFull, now)
 		return false
 	}
 	execHealth.sent(health, now)
 	return true
+}
+
+// execPayload marshals the batch within the smaller of the policy's
+// max_bytes and the agent's payload limit. The collector already budgets the
+// envelope; should the batch still be over, it is cut back to a record
+// boundary (bookmarks move back with it, so the cut records are read again
+// next time) instead of being refused and retried unchanged.
+func execPayload(cfg config.Config, enrollment enroll.Result, result *collectors.Result, now time.Time) ([]byte, string, error) {
+	limit := collectors.ExecPayloadLimit(cfg.Collectors.ProcessExec, cfg.Limits.MaxPayloadBytes)
+	for {
+		seq := uint64(now.UnixNano())
+		seqEnd := seq
+		if len(result.Metrics) > 0 {
+			seqEnd = seq + uint64(len(result.Metrics)) - 1
+		}
+		batch := model.Batch{
+			AgentID:       enrollment.Identity.AgentID,
+			ServerID:      enrollment.Identity.ServerID,
+			BatchID:       randomUUID(),
+			SequenceStart: seq,
+			SequenceEnd:   seqEnd,
+			ConfigHash:    config.Hash(cfg),
+			AgentVersion:  model.AgentVersion,
+			CollectedAt:   now,
+			Metrics:       result.Metrics,
+			Inventory:     result.Inventory,
+			Events:        []model.EventSummary{},
+			Health:        model.Health{Status: "ok", CollectorErrors: result.Errors},
+		}
+		if len(result.Errors) > 0 {
+			batch.Health.Status = "degraded"
+		}
+		payload, err := json.Marshal(batch)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(payload) <= limit {
+			return payload, batch.BatchID, nil
+		}
+		if len(result.Metrics) == 0 {
+			return nil, "", fmt.Errorf("status block alone is %d bytes, over %d", len(payload), limit)
+		}
+		result.TrimProcessExec(len(result.Metrics) * limit / len(payload))
+	}
 }
 
 // Source health (which sources answer, read errors, a wrapped log) reaches

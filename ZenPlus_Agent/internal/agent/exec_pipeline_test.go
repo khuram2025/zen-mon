@@ -1,8 +1,14 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"zenplus-agent/internal/collectors"
+	"zenplus-agent/internal/config"
+	"zenplus-agent/internal/enroll"
+	"zenplus-agent/internal/model"
 )
 
 func TestExecHealthIsSentOnChangeAndPeriodically(t *testing.T) {
@@ -30,5 +36,22 @@ func TestExecHealthIsSentOnChangeAndPeriodically(t *testing.T) {
 	// and at once when a source changes state.
 	if !m.due(execHealthKey(inv("absent", 0)), t0.Add(time.Minute)) {
 		t.Fatal("a source that stops answering must be reported at once")
+	}
+}
+
+func TestExecPayloadIsCutToARecordBoundary(t *testing.T) {
+	cfg := config.Default()
+	cfg.Collectors.ProcessExec = config.ProcessExecConfig{Enabled: true, MaxBytes: 2 << 20}
+	cfg.Limits.MaxPayloadBytes = 64 * 1024 // tighter than the collector budgeted for
+	r := collectors.Result{Metrics: []model.Metric{}, Inventory: map[string]any{}, Errors: map[string]string{}}
+	for i := 0; i < 400; i++ {
+		r.Metrics = append(r.Metrics, model.Metric{Kind: "process_exec", Timestamp: time.Now(), Data: map[string]any{"pad": strings.Repeat("x", 500)}})
+	}
+	payload, id, err := execPayload(cfg, enroll.Result{}, &r, time.Now())
+	if err != nil || id == "" {
+		t.Fatal(err)
+	}
+	if len(payload) > cfg.Limits.MaxPayloadBytes || len(r.Metrics) == 0 || len(r.Metrics) == 400 {
+		t.Fatalf("payload %d bytes with %d records", len(payload), len(r.Metrics))
 	}
 }

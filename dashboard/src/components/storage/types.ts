@@ -39,6 +39,8 @@ export interface RetentionCategory {
   description: string
   default_days: number
   min_days: number
+  /** Upper bound where a category has one (process executions: 90). */
+  max_days?: number
   configured_days: number | null
   size_bytes: number
   size_human: string

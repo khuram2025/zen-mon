@@ -1,0 +1,110 @@
+[
+  {
+    "image": "C:\\Windows\\System32\\cmd.exe",
+    "command_line": "cmd.exe /c \"C:\\secret dir\\run.bat\" --password=hunter2 https://user:pw@host/x?token=t 42",
+    "mode": "shape",
+    "output": "cmd.exe [OPTION] [ARG] --password=[REDACTED] [ARG] [ARG]"
+  },
+  {
+    "image": "C:\\Windows\\System32\\cmd.exe",
+    "command_line": "cmd.exe /c \"C:\\secret dir\\run.bat\" --password=hunter2 https://user:pw@host/x?token=t 42",
+    "mode": "masked",
+    "output": "cmd.exe /c [ARG] --password=[REDACTED] [ARG] [ARG]"
+  },
+  {
+    "image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "command_line": "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand SQBFAFgA",
+    "mode": "shape",
+    "output": "powershell.exe [OPTION] [OPTION] [ARG] [OPTION] [ARG] [OPTION] [ARG]"
+  },
+  {
+    "image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "command_line": "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand SQBFAFgA",
+    "mode": "masked",
+    "output": "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand [REDACTED]"
+  },
+  {
+    "image": "C:\\Program Files\\My App\\My App.exe",
+    "command_line": "\"C:\\Program Files\\My App\\My App.exe\" --config=C:\\cfg.yml --port 8080 -v --token abc",
+    "mode": "shape",
+    "output": "My App.exe --config=[VALUE] --port [ARG] -v --token=[REDACTED] [ARG]"
+  },
+  {
+    "image": "C:\\Program Files\\My App\\My App.exe",
+    "command_line": "\"C:\\Program Files\\My App\\My App.exe\" --config=C:\\cfg.yml --port 8080 -v --token abc",
+    "mode": "masked",
+    "output": "My App.exe --config=[VALUE] --port [ARG] -v --token [REDACTED]"
+  },
+  {
+    "image": "C:\\Windows\\System32\\schtasks.exe",
+    "command_line": "schtasks.exe /create /tn \"Nightly\" /tr C:\\x.exe /sc daily /ru SYSTEM /rp Passw0rd /f",
+    "mode": "shape",
+    "output": "schtasks.exe [OPTION] [OPTION] [ARG] [OPTION] [ARG] [OPTION] [ARG] [OPTION] [ARG] [OPTION] [ARG] [OPTION]"
+  },
+  {
+    "image": "C:\\Windows\\System32\\schtasks.exe",
+    "command_line": "schtasks.exe /create /tn \"Nightly\" /tr C:\\x.exe /sc daily /ru SYSTEM /rp Passw0rd /f",
+    "mode": "masked",
+    "output": "schtasks.exe /create /tn [ARG] /tr [ARG] /sc daily /ru SYSTEM /rp [REDACTED] /f"
+  },
+  {
+    "image": "C:\\Windows\\System32\\msiexec.exe",
+    "command_line": "msiexec.exe /i C:\\pkg.msi /qn /norestart /log C:\\l.txt PASSWORD=x",
+    "mode": "shape",
+    "output": "msiexec.exe [OPTION] [ARG] [OPTION] [OPTION] [OPTION] [ARG] [ARG]"
+  },
+  {
+    "image": "C:\\Windows\\System32\\msiexec.exe",
+    "command_line": "msiexec.exe /i C:\\pkg.msi /qn /norestart /log C:\\l.txt PASSWORD=x",
+    "mode": "masked",
+    "output": "msiexec.exe /i [ARG] /qn /norestart /log [ARG] [ARG]"
+  },
+  {
+    "image": "C:\\tools\\tool.exe",
+    "command_line": "tool.exe -pSECRET --zpmark=ZPMARK-1 /ZPMARK2 ZPMARK3 -x",
+    "mode": "shape",
+    "output": "tool.exe [OPTION] [OPTION] [OPTION] [ARG] [OPTION]"
+  },
+  {
+    "image": "C:\\tools\\tool.exe",
+    "command_line": "tool.exe -pSECRET --zpmark=ZPMARK-1 /ZPMARK2 ZPMARK3 -x",
+    "mode": "masked",
+    "output": "tool.exe [OPTION] [OPTION] [OPTION] [ARG] -x"
+  },
+  {
+    "image": "C:\\tools\\tool.exe",
+    "command_line": "tool.exe \"unterminated",
+    "mode": "shape",
+    "output": "tool.exe [UNPARSEABLE]"
+  },
+  {
+    "image": "C:\\tools\\tool.exe",
+    "command_line": "tool.exe \"unterminated",
+    "mode": "masked",
+    "output": "tool.exe [UNPARSEABLE]"
+  },
+  {
+    "image": "C:\\tools\\tool.exe",
+    "command_line": "tool.exe",
+    "mode": "shape",
+    "output": "tool.exe"
+  },
+  {
+    "image": "C:\\tools\\tool.exe",
+    "command_line": "tool.exe",
+    "mode": "masked",
+    "output": "tool.exe"
+  },
+  {
+    "image": "",
+    "command_line": "x.exe --debug",
+    "mode": "shape",
+    "output": "[IMAGE] --debug"
+  },
+  {
+    "image": "",
+    "command_line": "x.exe --debug",
+    "mode": "masked",
+    "output": "[IMAGE] --debug"
+  }
+]

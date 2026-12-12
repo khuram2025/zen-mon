@@ -220,7 +220,7 @@ def _ch_inventory_sync() -> list[dict]:
         cols = time_cols.get(name) or []
         # Prefer the canonical event-time column over ingest-time columns.
         time_col = next(
-            (c for c in ("timestamp", "observed_at", "seen_at") if c in cols),
+            (c for c in ("timestamp", "event_time", "observed_at", "seen_at") if c in cols),
             cols[0] if cols else None,
         )
         if not time_col:
@@ -274,6 +274,7 @@ async def apply_retention(db: AsyncSession, settings: dict, actor: str) -> list[
         min_days = CATEGORIES[t["category"]]["min_days"]
         if days < min_days:
             days = min_days
+        days = min(days, CATEGORIES[t["category"]].get("max_days", 3650))
         if t["current_ttl_days"] == days:
             continue
         try:

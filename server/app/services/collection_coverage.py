@@ -50,11 +50,12 @@ STATE_LABELS = {
 PROBLEM_STATES = frozenset({"error", "late"})
 
 MODULES = ("heartbeat", "enrolment", "version", "policy", "metrics", "processes", "events",
-           "services", "inventory", "clock", "prerequisites", "data_loss")
+           "services", "inventory", "executions", "clock", "prerequisites", "data_loss")
 MODULE_LABELS = {
     "heartbeat": "Heartbeat", "enrolment": "Enrolment", "version": "Agent version", "policy": "Policy applied",
     "metrics": "Performance metrics", "processes": "Processes", "events": "Windows events",
-    "services": "Services", "inventory": "Software inventory", "clock": "Clock offset",
+    "services": "Services", "inventory": "Software inventory", "executions": "Process executions",
+    "clock": "Clock offset",
     "prerequisites": "Event prerequisites", "data_loss": "Data loss",
 }
 
@@ -361,6 +362,48 @@ def collector_cells(row: dict, assessed: list[dict], status: Optional[dict]) -> 
     return out
 
 
+def executions_cell(row: dict, status: Optional[dict], now: Optional[datetime] = None) -> dict:
+    """The process execution record (docs/process-execution-record.md): off
+    unless the policy turns it on. From the record's own status block
+    (agents.process_execution_status, sent at least every 5 minutes while
+    on, idle or not): an error when no configured source answers or the
+    agent reports a read error, attention when one source of two is missing
+    or the log wrapped before it was read; Unknown before a first report,
+    Late when reports stopped."""
+    from app.services import process_executions as px
+
+    now = now or datetime.now(timezone.utc)
+    if row.get("platform") not in (None, "windows"):
+        return cell("na")
+    policy = px.policy_of(_json_obj(row.get("cardinality_limits")))
+    if not policy["enabled"]:
+        return cell("off", None, "not turned on in the agent policy")
+    if px.CAPABILITY not in _caps(row.get("capabilities")):
+        return cell("unsupported", None, "Windows agent 1.17.0 or later records executions")
+    run = ((status or {}).get("collectors") or {}).get("process_exec")
+    if run and run.get("last_error"):
+        return cell("error", run.get("error_since") or run.get("last_run"), run["last_error"])
+    block = _json_obj(row.get("process_execution_status"))
+    at = _aware(row.get("process_execution_status_at"))
+    if not block or at is None:
+        return cell("unknown", None, "no source status reported yet")
+    if (now - at).total_seconds() > px.STATUS_STALE_S:
+        return cell("late", at, f"no source status for {_ago((now - at).total_seconds())}")
+    sources = [s for s in block.get("sources") or [] if s.get("source") in policy["sources"]]
+    labels = {"security_4688": "Security 4688", "sysmon_1": "Sysmon"}
+    errors = [f"{labels[s['source']]}: {s.get('error') or 'read error'}" for s in sources if s["state"] == "error"]
+    answering = [s for s in sources if s["state"] == "ok"]
+    if errors:
+        return cell("error", at, "; ".join(errors))
+    if not answering:
+        return cell("error", at, "no configured source is present (process creation auditing off, Sysmon not installed)")
+    notes = [f"{labels[s['source']]} not present" for s in sources if s["state"] == "absent"]
+    notes += [f"{labels[s['source']]}: the log wrapped before it was read" for s in sources if s.get("gap")]
+    if notes:
+        return cell("warning", at, "; ".join(notes))
+    return cell("ok", at, ", ".join(labels[s["source"]] for s in answering))
+
+
 def clock_cell(row: dict, status: Optional[dict]) -> dict:
     measured = _aware(row.get("clock_skew_at"))
     ts = (status or {}).get("time_source") or {}
@@ -465,7 +508,7 @@ SELECT DISTINCT ON (s.id)
        a.api_key_hash IS NOT NULL AS api_key_hash, a.enrolling_since, a.last_heartbeat_at,
        a.capabilities, a.config_apply_error, a.config_fetched_at, a.config_fetched_policy_id,
        a.config_fetched_policy_at, a.clock_skew_s, a.clock_skew_at, a.collection_status,
-       a.collection_status_at,
+       a.collection_status_at, a.process_execution_status, a.process_execution_status_at,
        COALESCE(p.id, fb.id) AS policy_id_effective, COALESCE(p.name, fb.name) AS policy_name,
        COALESCE(p.updated_at, fb.updated_at) AS policy_updated_at,
        COALESCE(p.metric_interval_s, fb.metric_interval_s) AS metric_interval_s,
@@ -496,6 +539,7 @@ def build_row(row: dict, states: dict, latest: dict, recent: Optional[dict], now
     cells = {"heartbeat": heartbeat_cell(row, now), "enrolment": enrolment_cell(row, now),
              "version": version_cell(row, latest), "policy": policy_cell(row, now)}
     cells.update(collector_cells(row, assessed, status))
+    cells["executions"] = executions_cell(row, status, now)
     cells["clock"] = clock_cell(row, status)
     cells["prerequisites"] = prerequisites_cell(row, status, now, needed_prerequisites(row))
     cells["data_loss"] = data_loss_cell(row, status, recent)

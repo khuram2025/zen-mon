@@ -60,7 +60,7 @@ from app.schemas.agent import (
     NetworkCaptureUpload,
 )
 from app.services import license_capacity, package_digest
-from app.services import collection_coverage, event_log_policy, storage_backpressure
+from app.services import collection_coverage, event_log_policy, process_executions, storage_backpressure
 from app.services.agent_package_names import (
     FLAVOR_FULL,
     FLAVOR_PATTERN,
@@ -363,6 +363,9 @@ async def _config_etag_for_agent(agent_row: dict, db: AsyncSession) -> tuple[str
     if event_log_policy.CONDITIONS_CAPABILITY in _capability_list(agent_row.get("capabilities")):
         # An upgraded agent must fetch again to receive the filters with conditions.
         parts.append(event_log_policy.CONDITIONS_CAPABILITY)
+    if process_executions.CAPABILITY in _capability_list(agent_row.get("capabilities")):
+        # ...and the process execution record's policy.
+        parts.append(process_executions.CAPABILITY)
     etag = _sha256("|".join(parts))
     return etag, dict(policy)
 
@@ -1145,6 +1148,8 @@ async def get_config(
         # 1.16.0 drop the whole response and keep its old configuration.
         cardinality_limits=agent_int_limits(limits),
         feature_flags=agent_bool_flags(flags),
+        process_execution=process_executions.config_for_agent(
+            limits, _capability_list(agent.get("capabilities")), agent.get("platform")),
         update_ring=agent.get("update_ring") or "stable",
         signed_at=datetime.now(timezone.utc),
     )

@@ -420,8 +420,9 @@ async def update_retention(
     for cat, days in body.categories.items():
         if cat not in svc.CATEGORIES:
             raise HTTPException(400, f"Unknown category: {cat}")
-        if days is not None and not (1 <= days <= 3650):
-            raise HTTPException(400, f"Retention for {cat} must be 1..3650 days")
+        top = svc.CATEGORIES[cat].get("max_days", 3650)
+        if days is not None and not (1 <= days <= top):
+            raise HTTPException(400, f"Retention for {cat} must be 1..{top} days")
     for table, days in body.table_overrides.items():
         if not re.fullmatch(r"[A-Za-z0-9_]+", table):
             raise HTTPException(400, f"Invalid table name: {table}")

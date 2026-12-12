@@ -1106,6 +1106,76 @@ async def server_events(
             "hours": hours, "truncated": len(items) >= limit}
 
 
+_EXEC_AGENT_SQL = """
+SELECT a.platform, a.capabilities, COALESCE(p.cardinality_limits, fb.cardinality_limits) AS cardinality_limits
+FROM agents a
+LEFT JOIN agent_policies p ON p.id = a.policy_id
+LEFT JOIN agent_policies fb ON p.id IS NULL
+     AND fb.name = CASE WHEN a.platform = 'windows' THEN 'Windows Baseline' ELSE 'Linux Baseline' END
+WHERE a.server_id = :id AND a.revoked_at IS NULL
+ORDER BY (a.status = 'disabled'), a.last_heartbeat_at DESC NULLS LAST
+LIMIT 1
+"""
+
+
+@router.get("/{server_id}/process-executions")
+async def server_process_executions(
+    server_id: UUID,
+    hours: int = Query(24, ge=1, le=720),
+    action: Optional[str] = Query(None, pattern="^(start|exit)$"),
+    image: Optional[str] = Query(None, max_length=256),
+    account: Optional[str] = Query(None, max_length=256),
+    sha256: Optional[str] = Query(None, pattern="^[0-9a-fA-F]{64}$"),
+    limit: int = Query(500, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission("servers.view")),
+):
+    """The server's process execution record (docs/process-execution-record.md).
+    Filters match the image name, account or SHA-256, never command-line
+    text. A masked command line is returned only to administrators."""
+    from app.core.database import get_ch_client
+    from app.core.security import user_is_full_admin
+    from app.services import process_executions as px
+
+    head = (await db.execute(text("SELECT tags FROM servers WHERE id = :id"), {"id": server_id})).mappings().first()
+    if not head or not scoping.entity_visible(head["tags"], await scoping.visible_tags(db, user)):
+        raise HTTPException(404, "Server not found")
+    agent = (await db.execute(text(_EXEC_AGENT_SQL), {"id": server_id})).mappings().first()
+    caps = agent["capabilities"] if agent else []
+    if isinstance(caps, str):
+        caps = json.loads(caps or "[]")
+    limits = agent["cardinality_limits"] if agent else {}
+    if isinstance(limits, str):
+        limits = json.loads(limits or "{}")
+    policy = px.policy_of(limits)
+    if not agent or agent["platform"] != "windows":
+        record = "not_windows"
+    elif px.CAPABILITY not in (caps or []):
+        record = "unsupported"
+    else:
+        record = "on" if policy["enabled"] else "off"
+    since, until = px.window(hours)
+    sql, params = px.query_sql(action=action, image=image, user=account, sha256=sha256)
+    params.update({"server_id": str(server_id), "since": since.replace(tzinfo=None),
+                   "until": until.replace(tzinfo=None), "limit": limit})
+
+    def _query():
+        client = get_ch_client()
+        res = client.query(sql, parameters=params)
+        return [dict(zip(res.column_names, row)) for row in res.result_rows]
+
+    try:
+        rows = await asyncio.to_thread(_query)
+    except Exception as exc:
+        logger.warning("process execution query failed: %s", exc)
+        raise HTTPException(503, "Process execution store unavailable") from exc
+    admin = await user_is_full_admin(db, user)
+    return {"items": px.present(px.link_parents(rows), admin=admin), "hours": hours,
+            "truncated": len(rows) >= limit, "record": record,
+            "policy": {k: policy[k] for k in ("enabled", "sources", "exits", "command_line", "hash")},
+            "command_lines_visible": admin}
+
+
 @router.get("/{server_id}/software")
 async def server_software(
     server_id: UUID,
@@ -2457,6 +2527,29 @@ class EventLogPreviewRequest(BaseModel):
     cardinality_limits: dict[str, Any] = Field(default_factory=dict)
 
 
+async def _guard_process_execution(db: AsyncSession, user: User, before: Any, after: Any, policy_name: str,
+                                   policy_id: Optional[str] = None) -> None:
+    """The process execution record's settings: turning it on follows the
+    policy permission (servers.manage); masked command lines are an
+    administrator's opt-in. Every change is audit-logged (refused when the
+    entry cannot be stored)."""
+    from app.core.permissions import SUPERUSER_PERMISSION
+    from app.core.security import get_role_permissions
+    from app.services import process_executions as px
+
+    old, new = px.policy_of(before), px.policy_of(after)
+    if old == new:
+        return
+    if px.needs_admin(before, after) and SUPERUSER_PERMISSION not in await get_role_permissions(db, user.role):
+        raise HTTPException(403, "Only an administrator can turn on masked command lines")
+    try:
+        await write_audit_log(db, actor=user, action="agent_policy.process_execution", resource_type="agent_policy",
+                              resource_id=policy_id, metadata={"policy": policy_name, "before": old, "after": new},
+                              required=True)
+    except Exception as exc:
+        raise HTTPException(503, "The change could not be audit-logged; nothing was saved") from exc
+
+
 @policies_router.get("")
 async def list_policies(
     platform: Optional[str] = None,
@@ -2489,6 +2582,7 @@ async def create_policy(
     user: User = Depends(require_permission("servers.manage")),
 ):
     event_log_filters = _event_log_filters_or_422(data.event_log_filters, data.cardinality_limits)
+    await _guard_process_execution(db, user, {}, data.cardinality_limits, data.name)
     row = (await db.execute(
         text("""INSERT INTO agent_policies
                   (name, description, platform, metric_interval_s, upload_interval_s, process_top_n,
@@ -2607,6 +2701,9 @@ async def update_policy(
         filters = data.event_log_filters if data.event_log_filters is not None else _stored(current[0], [])
         limits = data.cardinality_limits if data.cardinality_limits is not None else _stored(current[1], {})
         checked = _event_log_filters_or_422(filters, limits if isinstance(limits, dict) else {})
+        if data.cardinality_limits is not None:
+            await _guard_process_execution(db, user, _stored(current[1], {}), data.cardinality_limits,
+                                           data.name or "", str(policy_id))
         if data.event_log_filters is not None:
             data.event_log_filters = checked
     for field in json_fields:

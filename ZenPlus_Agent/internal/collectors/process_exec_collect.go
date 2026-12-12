@@ -126,19 +126,80 @@ func isExecKey(key string) bool { return strings.HasPrefix(key, execKeyPrefix) }
 // and out are the record's only; a source no longer configured is dropped
 // (re-enabling starts with the five-minute look-back, never replays).
 func CollectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, cursors map[string]string) Result {
+	return CollectProcessExecWithin(ctx, cfg, cursors, 0)
+}
+
+// CollectProcessExecWithin bounds the whole batch, envelope included, to the
+// smaller of the policy's max_bytes and payloadLimit (the agent's own upload
+// limit; 0 = none).
+func CollectProcessExecWithin(ctx context.Context, cfg config.ProcessExecConfig, cursors map[string]string, payloadLimit int) Result {
 	r := Result{Metrics: []model.Metric{}, Inventory: map[string]any{}, Errors: map[string]string{}}
 	started := time.Now()
 	before := cloneStringMap(r.Errors)
-	collectProcessExec(ctx, cfg, cursors, &r)
+	collectProcessExec(ctx, cfg, cursors, payloadLimit, &r)
 	recordRun("process_exec", started, time.Since(started), newErrors(before, r.Errors))
 	return r
 }
 
-func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, cursors map[string]string, r *Result) {
+// execEnvelopeReserve is kept free of records in every batch: the envelope
+// (identifiers, config hash, version, times), the status block (two sources,
+// errors cut to 256 bytes) and the health errors. Each record also counts
+// the comma that separates it from the next.
+const execEnvelopeReserve = 16 * 1024
+
+type execMark struct{ key, bookmark string }
+
+// ExecBatchBytes is the record budget of one batch: the smaller of the
+// policy's max_bytes and payloadLimit, less the envelope reserve.
+func ExecBatchBytes(cfg config.ProcessExecConfig, payloadLimit int) int {
+	return max(ExecPayloadLimit(cfg, payloadLimit)-execEnvelopeReserve, 4096)
+}
+
+// ExecPayloadLimit is the most one marshalled batch may be: the smaller of
+// the policy's max_bytes (bounded) and the agent's payload limit.
+func ExecPayloadLimit(cfg config.ProcessExecConfig, payloadLimit int) int {
+	limit := bounded(cfg.MaxBytes, execDefaultBytes, execMaxBytes)
+	if payloadLimit > 0 && payloadLimit < limit {
+		limit = payloadLimit
+	}
+	return limit
+}
+
+// TrimProcessExec keeps the first n records and moves each source's bookmark
+// back to the last record kept (the cut records are read again next time;
+// nothing is skipped). Used when a marshalled batch still exceeds a limit.
+func (r *Result) TrimProcessExec(n int) {
+	if n < 0 || n >= len(r.Metrics) {
+		return
+	}
+	cursors := cloneStringMap(r.execStart)
+	if len(r.execMarks) == len(r.Metrics) {
+		for _, m := range r.execMarks[:n] {
+			cursors[m.key] = m.bookmark
+		}
+		r.execMarks = r.execMarks[:n]
+	} else {
+		// No bookmark per record: keep every source at its previous bookmark
+		// (the kept records are read again later and replaced by event_uid).
+		r.execMarks = nil
+	}
+	r.Metrics, r.EventCursors = r.Metrics[:n], cursors
+	if block, ok := r.Inventory["process_execution"].(map[string]any); ok {
+		block["events"], block["trimmed"] = n, true
+	}
+}
+
+func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, cursors map[string]string, payloadLimit int, r *Result) {
 	r.EventCursors = map[string]string{}
+	r.execStart = map[string]string{}
 	queries := execQueries(cfg)
+	for _, q := range queries {
+		if old := cursors[q.Key]; old != "" {
+			r.execStart[q.Key] = old
+		}
+	}
 	maxEvents := bounded(cfg.MaxEvents, execDefaultEvents, execMaxEvents)
-	maxBytes := bounded(cfg.MaxBytes, execDefaultBytes, execMaxBytes)
+	maxBytes := ExecBatchBytes(cfg, payloadLimit)
 	mode := execCommandLineMode(cfg)
 	hashBudget := int64(execHashBudget)
 	remaining, used := maxEvents, 0
@@ -167,7 +228,7 @@ func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, curso
 			} else {
 				status["state"] = "error"
 				status["error"] = truncateUTF8(err.Error(), 256)
-				r.Errors["process_exec:"+q.Source] = err.Error()
+				r.Errors["process_exec:"+q.Source] = truncateUTF8(err.Error(), 256)
 			}
 		}
 		accepted, undecodable := 0, 0
@@ -206,16 +267,18 @@ func collectProcessExec(ctx context.Context, cfg config.ProcessExecConfig, curso
 				r.EventCursors[q.Key] = ev.Bookmark
 				continue
 			}
-			if used+len(encoded) > maxBytes || remaining <= 0 {
+			if used+len(encoded)+1 > maxBytes || remaining <= 0 {
+				// Not taken: the bookmark stays on the last record accepted.
 				status["backlog"] = true
 				break
 			}
 			seen[uid] = true
-			used += len(encoded)
+			used += len(encoded) + 1
 			remaining--
 			accepted++
 			r.Metrics = append(r.Metrics, metric)
 			r.EventCursors[q.Key] = ev.Bookmark
+			r.execMarks = append(r.execMarks, execMark{q.Key, ev.Bookmark})
 			status["last_event_at"] = rec["event_time"]
 		}
 		status["collected"] = accepted

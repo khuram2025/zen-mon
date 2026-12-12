@@ -282,7 +282,7 @@ func TestCollectProcessExecBudgetsHashesAndSysmonAbsence(t *testing.T) {
 	}
 	r := Result{Inventory: map[string]any{}, Errors: map[string]string{}}
 	cfg := config.ProcessExecConfig{Enabled: true, Hash: true}
-	collectProcessExec(context.Background(), cfg, map[string]string{"evt": "kept"}, &r)
+	collectProcessExec(context.Background(), cfg, map[string]string{"evt": "kept"}, 0, &r)
 	if len(r.Metrics) != 1 || r.Metrics[0].Kind != "process_exec" {
 		t.Fatalf("metrics = %v", r.Metrics)
 	}
@@ -328,7 +328,7 @@ func TestCollectProcessExecBudgetsHashesAndSysmonAbsence(t *testing.T) {
 		}
 	}
 	r = Result{Inventory: map[string]any{}, Errors: map[string]string{}}
-	collectProcessExec(context.Background(), config.ProcessExecConfig{Enabled: true, Sources: []string{"security_4688"}}, nil, &r)
+	collectProcessExec(context.Background(), config.ProcessExecConfig{Enabled: true, Sources: []string{"security_4688"}}, nil, 0, &r)
 	if r.Metrics[0].Data["hash_status"] != "disabled" || r.Metrics[0].Data["signature"] != "disabled" {
 		t.Fatalf("hash off = %v", r.Metrics[0].Data)
 	}
@@ -341,7 +341,7 @@ func TestSecurityChannelErrorIsACollectionError(t *testing.T) {
 		return detailRead{}, fmt.Errorf("access denied")
 	}
 	r := Result{Inventory: map[string]any{}, Errors: map[string]string{}}
-	collectProcessExec(context.Background(), config.ProcessExecConfig{Enabled: true, Sources: []string{"security_4688"}}, nil, &r)
+	collectProcessExec(context.Background(), config.ProcessExecConfig{Enabled: true, Sources: []string{"security_4688"}}, nil, 0, &r)
 	if r.Errors["process_exec:security_4688"] == "" {
 		t.Fatalf("errors = %v", r.Errors)
 	}

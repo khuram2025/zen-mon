@@ -31,6 +31,10 @@ type Result struct {
 	Events       []model.EventSummary
 	Errors       map[string]string
 	EventCursors map[string]string
+	// The execution record's bookmark after each metric, so a batch can be
+	// cut back to a record boundary (TrimProcessExec).
+	execMarks []execMark
+	execStart map[string]string
 }
 
 var rateState = struct {
