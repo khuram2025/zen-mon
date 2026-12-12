@@ -4,6 +4,7 @@ package collectors
 
 import (
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -110,6 +111,9 @@ func openPathComponent(p string, dir bool) (windows.Handle, string) {
 	}
 	h, err := windows.CreateFile(name, access, share, nil, windows.OPEN_EXISTING, flags, 0)
 	if err != nil {
+		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
+			return 0, imageNotFound
+		}
 		return 0, "unavailable"
 	}
 	var info windows.ByHandleFileInformation

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -329,6 +330,9 @@ func rejectLocalOverrides(next, current config.Config) error {
 	}
 	if next.Spool != current.Spool {
 		changed = append(changed, "spool")
+	}
+	if !slices.Equal(next.FileCheck.Allow, current.FileCheck.Allow) || !slices.Equal(next.FileCheck.Deny, current.FileCheck.Deny) {
+		changed = append(changed, "file_check")
 	}
 	if next.AgentID != current.AgentID || next.ServerID != current.ServerID {
 		changed = append(changed, "agent identity")

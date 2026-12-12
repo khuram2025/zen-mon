@@ -13,6 +13,9 @@ import (
 func openExecImage(path string) (*os.File, string) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, imageNotFound
+		}
 		return nil, "unavailable"
 	}
 	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {

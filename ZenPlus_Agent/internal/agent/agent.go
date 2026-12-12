@@ -1034,6 +1034,11 @@ func handleCommands(ctx context.Context, cfg *config.Config, poller *configpolle
 		return
 	}
 	for _, cmd := range commands {
+		if cmd.Command == "file_check" {
+			// Hashing can take a while: never inside the heartbeat loop.
+			startFileCheck(ctx, cmd, cfg.FileCheck, up, logf)
+			continue
+		}
 		result := executeCommand(ctx, cmd, cfg, poller, paths, store, up, status, enrollment, apmManager, updates, logf)
 		if err := up.SendCommandResult(ctx, cmd.ID, result); err != nil {
 			logf("command result failed command_id=%s: %v", cmd.ID, err)
