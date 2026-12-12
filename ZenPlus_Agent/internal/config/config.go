@@ -84,6 +84,16 @@ type CollectorConfig struct {
 	// ProcessExec is the process execution record (1.17.0): off unless the
 	// controller's policy turns it on.
 	ProcessExec ProcessExecConfig `yaml:"process_exec" json:"process_exec"`
+	// PatchInventory (1.18.0): installed updates and scheduled tasks in the
+	// inventory, each off unless the controller's policy turns it on.
+	PatchInventory PatchInventoryConfig `yaml:"patch_inventory" json:"patch_inventory"`
+}
+
+// PatchInventoryConfig: Updates adds inventory.updates and the once-a-minute
+// update-change check; ScheduledTasks adds inventory.scheduled_tasks.
+type PatchInventoryConfig struct {
+	Updates        bool `yaml:"updates" json:"updates"`
+	ScheduledTasks bool `yaml:"scheduled_tasks" json:"scheduled_tasks"`
 }
 
 // ProcessExecConfig is the controller's process execution record policy.

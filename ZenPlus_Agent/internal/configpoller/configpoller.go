@@ -428,6 +428,11 @@ func applyControllerConfig(current config.Config, remote model.AgentConfigRespon
 			CommandLine: p.CommandLine, Hash: p.Hash, MaxEvents: p.MaxEvents, MaxBytes: p.MaxBytes,
 		}
 	}
+	// ...and the update / scheduled task lists: no policy means off.
+	next.Collectors.PatchInventory = config.PatchInventoryConfig{}
+	if p := remote.PatchInventory; p != nil {
+		next.Collectors.PatchInventory = config.PatchInventoryConfig{Updates: p.Updates, ScheduledTasks: p.ScheduledTasks}
+	}
 	applyFeatureFlag(remote.FeatureFlags, "event_details", &next.Collectors.EventLog.DetailsEnabled)
 	if next.Collectors.EventLog.DetailsEnabled {
 		// Event collection has its own traffic budget, independent of a fast CPU policy.

@@ -265,11 +265,14 @@ type AgentConfigResponse struct {
 	// ProcessExecution is sent only to agents announcing process_exec_v1;
 	// absent means the record is off.
 	ProcessExecution *ProcessExecutionPolicy `json:"process_execution,omitempty"`
-	FeatureFlags     BoolMap                 `json:"feature_flags"`
-	UpdateRing       string                  `json:"update_ring"`
-	Signature        *string                 `json:"signature"`
-	SignedAt         time.Time               `json:"signed_at"`
-	Raw              map[string]interface{}  `json:"-"`
+	// PatchInventory is sent only to agents announcing patch_inventory_v1;
+	// absent means both lists are off.
+	PatchInventory *PatchInventoryPolicy  `json:"patch_inventory,omitempty"`
+	FeatureFlags   BoolMap                `json:"feature_flags"`
+	UpdateRing     string                 `json:"update_ring"`
+	Signature      *string                `json:"signature"`
+	SignedAt       time.Time              `json:"signed_at"`
+	Raw            map[string]interface{} `json:"-"`
 }
 
 type EventLogFilter struct {
@@ -465,6 +468,12 @@ func (m *BoolMap) UnmarshalJSON(data []byte) error {
 	}
 	*m = out
 	return nil
+}
+
+// PatchInventoryPolicy turns the update and scheduled task lists on.
+type PatchInventoryPolicy struct {
+	Updates        bool `json:"updates"`
+	ScheduledTasks bool `json:"scheduled_tasks"`
 }
 
 // ProcessExecutionPolicy is the controller's process execution record policy
