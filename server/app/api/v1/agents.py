@@ -1049,12 +1049,32 @@ async def heartbeat(
             "credential; re-enroll the agent APM forwarder"
         )
 
+    # Fleet upgrades set a durable target and enqueue an explicit command.
+    # Windows processes the target first, so offering both paths at once makes
+    # the command fail with "another installation change is already in progress".
+    # Keep the database target for retries, but let the matching command own
+    # this heartbeat. Use the same eligibility rules as commands_poll.
+    desired = fresh_agent.get("desired_version")
+    if has_cmd and desired:
+        explicit_upgrade = (await db.execute(
+            text("""SELECT EXISTS (
+                        SELECT 1 FROM agent_commands
+                        WHERE agent_id = :id AND command = 'upgrade_agent'
+                          AND status IN ('queued', 'sent')
+                          AND (expires_at IS NULL OR expires_at > NOW())
+                          AND params->>'version' = :target
+                    )"""),
+            {"id": agent["id"], "target": desired},
+        )).scalar()
+        if explicit_upgrade:
+            desired = None
+
     return AgentHeartbeatResponse(
         ok=True,
         server_time=datetime.now(timezone.utc),
         config_etag=etag,
         has_commands=has_cmd,
-        desired_version=fresh_agent.get("desired_version"),
+        desired_version=desired,
         capabilities=_capability_list(fresh_agent.get("capabilities")),
         apm=appliance_apm,
     )

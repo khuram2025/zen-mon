@@ -1,3 +1,4 @@
+import { DashboardUpdateNotice } from './DashboardUpdateNotice'
 import { RegionalTimeGate } from '@/components/RegionalTimeGate'
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
@@ -424,6 +425,7 @@ export function Layout() {
             )}
           </div>
         </header>
+        <DashboardUpdateNotice />
 
         {/* Content — full width */}
         {/* key: chart text sizes are read when a chart renders, so a density change re-renders the page */}

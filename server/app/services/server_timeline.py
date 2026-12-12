@@ -234,7 +234,13 @@ def events_sql(kind: str) -> str:
     if kind == "services":
         cond, message = _scm_cond(), "''"
     else:
-        cond = f"NOT {_scm_cond()}"
+        # Linux lifecycle evidence belongs in the restart source. Keep real
+        # Windows records with the same IDs, even after a platform change.
+        from app.services.server_event_service import AGENT_LIFECYCLE_KINDS, AGENT_LIFECYCLE_PROVIDER
+
+        ids = ", ".join(map(str, AGENT_LIFECYCLE_KINDS))
+        cond = (f"NOT {_scm_cond()} AND NOT (lower(log_name) = 'system' "
+                f"AND lower(provider) = '{AGENT_LIFECYCLE_PROVIDER}' AND event_id IN ({ids}))")
         message = (f"if({_excluded_cond()}, '', "
                    f"substring(trimBoth(arrayElement(splitByChar('\\n', message), 1)), 1, {EXCERPT_MAX}))")
     return ("SELECT timestamp, received_at, event_uid, log_name, provider, event_id, level, component, "

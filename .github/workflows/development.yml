@@ -62,6 +62,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run smoke:routes
+      - run: node scripts/test-dashboard-entry.mjs
       - run: node scripts/test-network-contracts.mjs
       - run: npm run test:rum
       - run: npm run test:service-availability
