@@ -1823,9 +1823,11 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
     linked_devices: dict = {}
     lifecycle = None
     from app.services import file_change_alerts as fca
+    from app.services import process_exec_alerts as pea
     from app.services import windows_event_alerts as wea
     windows_pruned = False
     files_pruned = False
+    execs_pruned = False
     signals: dict | None = None
     since = 0.0
     counts = {"raised": 0, "resolved": 0}
@@ -1915,6 +1917,16 @@ async def evaluate_host_rules(db: AsyncSession, *, now: float | None = None) -> 
                 await fca.prune(db, now)
                 files_pruned = True
             await fca.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
+                                    servers=servers, ips=ips, branding=branding)
+            await db.commit()
+            continue
+
+        if rule.metric == pea.METRIC:
+            # Process execution record (migrate-237): event alerts, one open row per image name.
+            if not execs_pruned:
+                await pea.prune(db, now)
+                execs_pruned = True
+            await pea.evaluate_rule(db, rule, targets, now=now, allowed=allowed, counts=counts,
                                     servers=servers, ips=ips, branding=branding)
             await db.commit()
             continue

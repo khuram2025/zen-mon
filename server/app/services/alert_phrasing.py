@@ -209,6 +209,15 @@ METRICS: dict[str, dict] = {
                                    "up": "reports no further matching file changes"},
                          "state_label": {"down": "Matching file change",
                                          "up": "No further matching file changes"}},
+    # Process execution record (process_exec_alerts): fires on a matching
+    # process start, stored as ">= 1"; a start never recovers, its row expires.
+    "host_process_exec": {"noun": "Process started", "subject": "the server", "event": True,
+                          "narrative": {"down": "reported a matching process start",
+                                        "up": "has reported no further matching process starts"},
+                          "state": {"down": "reports a matching process start",
+                                    "up": "reports no further matching process starts"},
+                          "state_label": {"down": "Matching process started",
+                                          "up": "No further matching process starts"}},
     "host_shutdown": {"noun": "Server shutdown", "subject": "the server", "event": True,
                       "narrative": {"down": "reported a shutdown", "up": "has had no further shutdowns"},
                       "state": {"down": "reports a shutdown or power transition request", "up": "has no recent shutdown event"},

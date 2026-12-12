@@ -1511,6 +1511,11 @@ async def ingest_host_metric_batch(
         from app.services import file_change_alerts
         await file_change_alerts.record_matches(db, server_id, by_kind["file_event"])
 
+    if by_kind.get("process_exec"):
+        # Alert rules on process starts (migrate-237): matches wait for the evaluator.
+        from app.services import process_exec_alerts
+        await process_exec_alerts.record_matches(db, server_id, by_kind["process_exec"])
+
     if by_kind.get("event_detail") or (batch.inventory or {}).get("event_collection"):
         try:
             await server_event_service.ingest_state(db, server_id, agent_id, by_kind.get("event_detail", []), batch.inventory)
