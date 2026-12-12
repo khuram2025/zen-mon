@@ -1944,6 +1944,25 @@ The servers that report one service. Permission `inventory.view`. Parameters: `n
 
 Errors: `401`, `403`, `404` when no server in the caller's scope reports the service, `422`.
 
+### 3.18 `GET /api/v1/inventory/patches`
+
+Installed Windows updates (the Patches page, `/inventory/patches`), added with Windows agent 1.18.0 (NemesIIS Phase 3). Permission `inventory.view`. One row per KB reported by a current update list (reported within 24 hours) of a server in the caller's scope; the lists are off unless an agent policy turns them on. The full description is `docs/patch-inventory.md`; the service module is `server/app/services/patch_inventory.py`.
+
+| Parameter | Meaning |
+|---|---|
+| `q` | Part of the KB number, title or description |
+| `page`, `page_size` | As in section 2 |
+
+The response carries `items` (each with `kb`, `title` (null when the server did not report one: the page shows the description and says the title was not reported), `description`, `servers`, `first_installed`, `last_installed`), `total`, `page`, `page_size` and `summary` (`windows`, `reporting`, `stale`, `pending_restart`, `no_install_35d`).
+
+Errors: `401`, `403`, `422`.
+
+### 3.19 `GET /api/v1/inventory/patches/servers`
+
+Every Windows server in the caller's scope against one or more KBs (any of them counts). Permission `inventory.view`. Parameters: `kb` (required; KB numbers separated by commas or spaces, `KB` optional, 422 for anything else) and `state` (`has`, `lacks` or `unknown`). A server `lacks` the update only when its current list is complete; no list, a list older than 24 hours or a list cut at 2,000 entries is `unknown` with the reason. The response carries `kbs`, `counts` (`has`, `lacks`, `unknown`, over every server before the `state` filter), `items` (one per server: `server_id`, `server_name`, `os_type`, `state`, `reason`, `kb`, `installed_on`, `pending_restart`, `last_install_success`, `reported_at`) and `truncated` (more than 5,000 servers).
+
+Errors: `401`, `403`, `422`.
+
 ## 4. The drill-down map
 
 Principle 1: every number is a link to the list behind it, and the drilled list's `total` equals the number clicked. The server half of the test is `server/tests/test_inventory_api.py` (T-UI2); it implements exactly this table and runs it against the seeded fleet, for every number of `/summary`, `/os` (all three `kind` values), `/hardware` (several vendors) and `/changes`. The software rows are executed by `server/tests/test_inventory_software.py` (every product's hosts, every version's hosts and installs, every category, the footers).
