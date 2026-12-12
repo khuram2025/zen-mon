@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -135,26 +136,47 @@ func peCertificate(f *os.File) []byte {
 }
 
 // dirWatcher watches each folder with ReadDirectoryChangesW (a 64 KiB buffer
-// per folder). The folder is first opened through the guarded handle, and
-// the watch handle must be the same folder (volume and file ID), so a link
-// swapped in between is refused. An overflow (the call returns no records)
-// or a lost handle asks for a rescan of the folder.
+// per folder, overlapped I/O). The folder is first opened through the guarded
+// handle, and the watch handle must be the same folder (volume and file ID),
+// so a link swapped in between is refused.
+//
+// Watch returns only once every folder's first change request is armed: from
+// then on Windows records every change to the folder, also between two
+// requests, so nothing after Watch is missed (the engine rescans each folder
+// after Watch). An overflow (a completion with no records) asks for a rescan.
+// A watch that fails (the folder was removed, the volume went away) closes its
+// handle and is re-armed by a later Drain once the folder can be opened again,
+// with a rescan; a folder that cannot be watched is rescanned every
+// fimUnwatchedRescan instead.
 type dirWatcher struct {
 	mu      sync.Mutex
 	watches []*dirWatch
+	failed  map[string]*failedWatch
 	paths   []string
 	rescan  []string
 }
 
 type dirWatch struct {
-	root    string
-	handle  windows.Handle
-	stopped chan struct{}
+	root      string
+	recursive bool
+	handle    windows.Handle
+	event     windows.Handle
+	ov        windows.Overlapped
+	buf       []byte
+	closing   bool
+	stopped   chan struct{}
+}
+
+type failedWatch struct {
+	root      config.FileIntegrityPath
+	rescanned time.Time
 }
 
 const fimNotifyMask = windows.FILE_NOTIFY_CHANGE_FILE_NAME | windows.FILE_NOTIFY_CHANGE_DIR_NAME |
 	windows.FILE_NOTIFY_CHANGE_SIZE | windows.FILE_NOTIFY_CHANGE_LAST_WRITE |
 	windows.FILE_NOTIFY_CHANGE_CREATION | windows.FILE_NOTIFY_CHANGE_SECURITY
+
+const fimUnwatchedRescan = 5 * time.Minute
 
 func platformFimWatcher() fimWatcher { return &dirWatcher{} }
 
@@ -162,16 +184,48 @@ func (w *dirWatcher) Watch(roots []config.FileIntegrityPath) {
 	w.Close()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.failed = map[string]*failedWatch{}
+	now := time.Now()
 	for _, r := range roots {
-		h, ok := openWatchHandle(r.Path)
-		if !ok {
-			w.rescan = append(w.rescan, r.Path) // compared on rescans only
-			continue
+		if !w.startLocked(r) {
+			// Compared on rescans only, until a Drain can arm it.
+			w.failed[fimKey(r.Path)] = &failedWatch{root: r, rescanned: now}
 		}
-		dw := &dirWatch{root: r.Path, handle: h, stopped: make(chan struct{})}
-		w.watches = append(w.watches, dw)
-		go w.run(dw, r.Recursive)
 	}
+}
+
+// startLocked opens the folder and arms its first request; false when it
+// cannot be watched now.
+func (w *dirWatcher) startLocked(r config.FileIntegrityPath) bool {
+	h, ok := openWatchHandle(r.Path)
+	if !ok {
+		return false
+	}
+	ev, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		windows.CloseHandle(h)
+		return false
+	}
+	dw := &dirWatch{root: r.Path, recursive: r.Recursive, handle: h, event: ev,
+		buf: make([]byte, 64*1024), stopped: make(chan struct{})}
+	if !dw.arm() {
+		windows.CloseHandle(h)
+		windows.CloseHandle(ev)
+		return false
+	}
+	w.watches = append(w.watches, dw)
+	go w.run(dw)
+	return true
+}
+
+// arm issues the next change request; when it returns true the request is
+// pending (armed) or already complete.
+func (dw *dirWatch) arm() bool {
+	windows.ResetEvent(dw.event)
+	dw.ov = windows.Overlapped{HEvent: dw.event}
+	err := windows.ReadDirectoryChanges(dw.handle, &dw.buf[0], uint32(len(dw.buf)), dw.recursive, fimNotifyMask,
+		nil, &dw.ov, 0)
+	return err == nil || err == windows.ERROR_IO_PENDING
 }
 
 func openWatchHandle(root string) (windows.Handle, bool) {
@@ -190,7 +244,7 @@ func openWatchHandle(root string) (windows.Handle, bool) {
 	}
 	h, err := windows.CreateFile(name, windows.FILE_LIST_DIRECTORY,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
-		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_OVERLAPPED, 0)
 	if err != nil {
 		return 0, false
 	}
@@ -204,51 +258,94 @@ func openWatchHandle(root string) (windows.Handle, bool) {
 	return h, true
 }
 
-func (w *dirWatcher) run(dw *dirWatch, recursive bool) {
+// run owns the watch's handles: it closes them when it stops, cancelled by
+// Close or because the folder failed.
+func (w *dirWatcher) run(dw *dirWatch) {
 	defer close(dw.stopped)
-	h := dw.handle
-	buf := make([]byte, 64*1024)
+	defer windows.CloseHandle(dw.event)
+	defer windows.CloseHandle(dw.handle)
 	for {
 		var n uint32
-		// Closing the handle (Close) completes a pending request: the call returns an error.
-		err := windows.ReadDirectoryChanges(h, &buf[0], uint32(len(buf)), recursive, fimNotifyMask, &n, nil, 0)
-		if err != nil {
-			w.mu.Lock()
-			if dw.handle != 0 { // not closed by us: the folder went away or failed
-				w.rescan = append(w.rescan, dw.root)
-			}
+		err := windows.GetOverlappedResult(dw.handle, &dw.ov, &n, true)
+		w.mu.Lock()
+		if dw.closing {
 			w.mu.Unlock()
 			return
 		}
-		w.mu.Lock()
-		if n == 0 {
-			w.rescan = append(w.rescan, dw.root) // the buffer overflowed
-		} else {
-			for off := uint32(0); off+12 <= n; {
-				next := binary.LittleEndian.Uint32(buf[off:])
-				nameLen := binary.LittleEndian.Uint32(buf[off+8:])
-				if off+12+nameLen > n {
-					break
-				}
-				rel := windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[off+12])), nameLen/2))
-				if rel != "" && !strings.Contains(rel, ":") && len(w.paths) < fimMaxDirty {
-					w.paths = append(w.paths, dw.root+`\`+rel)
-				} else if len(w.paths) >= fimMaxDirty {
-					w.rescan = append(w.rescan, dw.root)
-				}
-				if next == 0 {
-					break
-				}
-				off += next
-			}
+		if err != nil {
+			w.lostLocked(dw) // the folder was removed or its volume went away
+			w.mu.Unlock()
+			return
+		}
+		w.recordLocked(dw, n)
+		// Changes made before the next request is armed are kept by Windows
+		// for this handle and returned by it. Armed under the lock, so Close
+		// (which cancels under it) never misses a request it must cancel.
+		if !dw.arm() {
+			w.lostLocked(dw)
+			w.mu.Unlock()
+			return
 		}
 		w.mu.Unlock()
 	}
 }
 
+func (w *dirWatcher) lostLocked(dw *dirWatch) {
+	for i, x := range w.watches {
+		if x == dw {
+			w.watches = append(w.watches[:i], w.watches[i+1:]...)
+			break
+		}
+	}
+	w.rescan = append(w.rescan, dw.root)
+	if w.failed == nil {
+		w.failed = map[string]*failedWatch{}
+	}
+	w.failed[fimKey(dw.root)] = &failedWatch{root: config.FileIntegrityPath{Path: dw.root, Recursive: dw.recursive},
+		rescanned: time.Now()}
+}
+
+func (w *dirWatcher) recordLocked(dw *dirWatch, n uint32) {
+	if n == 0 {
+		w.rescan = append(w.rescan, dw.root) // the buffer overflowed
+		return
+	}
+	buf := dw.buf
+	for off := uint32(0); off+12 <= n; {
+		next := binary.LittleEndian.Uint32(buf[off:])
+		nameLen := binary.LittleEndian.Uint32(buf[off+8:])
+		if off+12+nameLen > n {
+			break
+		}
+		rel := windows.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[off+12])), nameLen/2))
+		if rel != "" && !strings.Contains(rel, ":") && len(w.paths) < fimMaxDirty {
+			w.paths = append(w.paths, dw.root+`\`+rel)
+		} else if len(w.paths) >= fimMaxDirty {
+			w.rescan = append(w.rescan, dw.root)
+		}
+		if next == 0 {
+			break
+		}
+		off += next
+	}
+}
+
+// Drain returns what changed, after re-arming failed watches: a folder armed
+// again is rescanned (what changed while it was not watched), one still not
+// watchable is rescanned every fimUnwatchedRescan.
 func (w *dirWatcher) Drain() ([]string, []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	now := time.Now()
+	for k, f := range w.failed {
+		if w.startLocked(f.root) {
+			delete(w.failed, k)
+			w.rescan = append(w.rescan, f.root.Path)
+		} else if now.Sub(f.rescanned) >= fimUnwatchedRescan {
+			f.rescanned = now
+			w.rescan = append(w.rescan, f.root.Path)
+		}
+	}
 	p, r := w.paths, w.rescan
 	w.paths, w.rescan = nil, nil
 	return p, r
@@ -258,11 +355,10 @@ func (w *dirWatcher) Close() {
 	w.mu.Lock()
 	watches := w.watches
 	w.watches = nil
+	w.failed = nil
 	for _, dw := range watches {
-		h := dw.handle
-		dw.handle = 0
-		windows.CancelIoEx(h, nil)
-		windows.CloseHandle(h) // completes the pending notification request
+		dw.closing = true
+		windows.CancelIoEx(dw.handle, &dw.ov) // completes the pending request; run closes the handles
 	}
 	w.mu.Unlock()
 	for _, dw := range watches {
