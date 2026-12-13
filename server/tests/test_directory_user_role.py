@@ -412,3 +412,37 @@ def test_username_rule_is_an_admission_list_even_after_first_login(db, monkeypat
             login(db, name.upper())
     finally:
         db.execute(sql, original)
+
+
+def test_verified_upn_obeys_listed_policy_and_reuses_short_identity(db, monkeypatch):
+    from fastapi import HTTPException
+    from app.api.v1 import auth
+    from unittest.mock import Mock
+
+    original = db.scalar("SELECT value FROM system_settings WHERE key = 'auth.ldap'")
+    sql = "UPDATE system_settings SET value = $1::jsonb WHERE key = 'auth.ldap'"
+    name = "upn" + uuid.uuid4().hex[:8]
+    upn = "alias" + name + "@example.test"
+    answer = dict(dn="CN=" + name, upn=upn, ad_username=name, groups=[GROUP_VIEW], email=None, full_name=None)
+    monkeypatch.setattr(auth, "ldap_lookup_user", lambda *_: answer)
+    verify = Mock(return_value=answer)
+    monkeypatch.setattr(auth, "ldap_verify_user", verify)
+    cfg = {**original, "auto_provision": False}
+    try:
+        db.execute(sql, cfg)
+        with pytest.raises(HTTPException):
+            login(db, upn)
+        verify.assert_not_called()
+        cfg["group_mappings"] = [{"kind": "username", "group": name, "role": "viewer"}]
+        db.execute(sql, cfg)
+        user = login(db, upn.upper()).user
+        assert user.username == name and user.role == "viewer"
+        assert login(db, upn).user.id == user.id
+        assert db.scalar("SELECT count(*) FROM users WHERE lower(username)=lower($1)", upn) == 0
+        db.execute("UPDATE users SET is_active=false WHERE username=$1", name)
+        verify.reset_mock()
+        with pytest.raises(HTTPException):
+            login(db, upn)
+        verify.assert_not_called()
+    finally:
+        db.execute(sql, original)

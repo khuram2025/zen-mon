@@ -43,6 +43,8 @@ from app.services.external_auth import (
     ExternalAuthError,
     explain_ldap_role,
     ldap_username_rule,
+    ldap_verified_name,
+    ldap_upn,
     explain_radius_role,
     ldap_authenticate,
     ldap_test_bind,
@@ -183,12 +185,35 @@ async def _load(db: AsyncSession, key: str, defaults: dict) -> dict:
     return merge_config(defaults, await _get_system_setting(db, key))
 
 
+def _check_ldap_secret(stored, incoming, clear):
+    if clear and incoming.get("bind_password"):
+        raise HTTPException(400, "Choose either a replacement password or removal.")
+    if clear or incoming.get("bind_password") or not stored.get("bind_password"):
+        return
+    fields = ("server", "port", "bind_dn", "use_ssl", "use_starttls", "ca_certificate_pem")
+    if any(incoming.get(k, LDAP_DEFAULTS[k]) != stored.get(k, LDAP_DEFAULTS[k]) for k in fields):
+        raise HTTPException(400, "The LDAP connection or service identity changed. Re-enter the bind password under Connection before testing or saving.")
+
+
+def _check_ldap_pair(cfg):
+    if bool((cfg.get("bind_dn") or "").strip()) != bool(cfg.get("bind_password")):
+        raise HTTPException(400, "Provide both the service account and bind password, or leave both blank for anonymous search.")
+    if "{username}" not in (cfg.get("user_filter") or LDAP_DEFAULTS["user_filter"]):
+        raise HTTPException(400, "The search filter must contain {username}.")
+
+
 def _with_override(stored: dict, override: Optional[BaseModel], secret_field: str) -> dict:
     """Stored config, replaced by unsaved form values when the caller sent
     them. A blank secret in the override keeps the stored one."""
     if override is None:
         return stored
     incoming = override.model_dump(exclude={"expected_revision", "clear_secret", "confirm_privileged"})
+    if secret_field == "bind_password":
+        if override.expected_revision is not None and override.expected_revision != int(stored.get("revision") or 0):
+            raise HTTPException(409, "LDAP settings have changed. Reload before testing.")
+        _check_ldap_secret(stored, incoming, override.clear_secret)
+        for rule in incoming["group_mappings"]:
+            rule["kind"] = rule.get("kind") or "group"
     incoming["group_mappings" if "group_mappings" in incoming else "class_mappings"] = [
         m for m in incoming.get("group_mappings", incoming.get("class_mappings", [])) if m.get("role")
     ]
@@ -323,9 +348,11 @@ async def _last_test(db: AsyncSession, provider: str) -> Optional[dict]:
     return row[0] if row and isinstance(row[0], dict) else None
 
 
-async def _remember_test(db: AsyncSession, provider: str, user: User, ok: bool, message: str, server: str) -> None:
+async def _remember_test(db: AsyncSession, provider: str, user: User, ok: bool, message: str, server: str, *, revision: int | None = None) -> None:
     value = {"at": datetime.now(timezone.utc).isoformat(), "ok": ok, "message": message[:300],
              "server": server, "by": user.username}
+    if revision is not None:
+        value["revision"] = revision
     await db.execute(
         text("INSERT INTO system_settings (key, value) VALUES (:k, CAST(:v AS jsonb)) "
              "ON CONFLICT (key) DO UPDATE SET value = CAST(EXCLUDED.value AS jsonb)"),
@@ -345,6 +372,7 @@ def _enable_requirements(provider: str, cfg: dict) -> None:
             raise HTTPException(status_code=400, detail="Client secret is required to enable single sign-on")
         return
     if provider == "ldap":
+        _check_ldap_pair(cfg)
         if not (cfg.get("use_ssl") or cfg.get("use_starttls")):
             raise HTTPException(400, 'Enable LDAPS or StartTLS; plaintext LDAP binds are not permitted')
         if not cfg.get("server") or not cfg.get("base_dn"):
@@ -368,6 +396,8 @@ async def get_providers(
         cfg = await _load(db, spec["key"], spec["defaults"])
         masked = _masked(cfg, spec["secret"])
         masked["last_test"] = await _last_test(db, name)
+        if name == "ldap" and masked["last_test"] and masked["last_test"].get("revision") != cfg.get("revision"):
+            masked["last_test"] = None
         masked.update(await _account_counts(db, name))
         out[name] = masked
     out["local"] = await _account_counts(db, "local")
@@ -466,6 +496,8 @@ async def _save(db: AsyncSession, actor: User, provider: str, data: _ProviderIn)
             "current": _masked(stored, secret_field)})
 
     incoming = data.model_dump(exclude={"expected_revision", "clear_secret", "confirm_privileged"})
+    if provider == "ldap":
+        _check_ldap_secret(stored, incoming, data.clear_secret)
     secret_change = "unchanged"
     if data.clear_secret:
         if incoming.get(secret_field):
@@ -477,6 +509,8 @@ async def _save(db: AsyncSession, actor: User, provider: str, data: _ProviderIn)
     else:
         incoming[secret_field] = stored.get(secret_field, "")
 
+    if provider == "ldap" and not data.clear_secret and not incoming.get("enabled"):
+        _check_ldap_pair(incoming)
     roles = await _existing_roles(db)
     incoming[spec["list"]] = await _validate_mappings(db, spec, incoming.get(spec["list"]) or [],
                                                       incoming.get("default_role") or "", roles)
@@ -686,54 +720,82 @@ async def test_ldap(
     verified; with credentials, a full user authentication is performed,
     the matched mapping rule is shown and ZenPlus admission is evaluated
     separately from the directory result."""
-    cfg = _with_override(await _load(db, LDAP_SETTINGS_KEY, LDAP_DEFAULTS), data.ldap, "bind_password")
-    steps: list[dict] = []
+    stored = await _load(db, LDAP_SETTINGS_KEY, LDAP_DEFAULTS)
+    username = data.username.strip()
+    if bool(username) != bool(data.password):
+        return {"success": False, "message": "Enter both test credentials or leave both blank. No connection attempted.",
+                "steps": [{"name": "configuration", "ok": False}]}
     try:
-        if not data.username:
-            if not cfg.get("server") or not cfg.get("base_dn"):
-                raise ExternalAuthError("LDAP server and base DN are required")
-            await _run_blocking(ldap_test_bind, cfg, timeout=30)
-            result = {"success": True, "message": "Connection and service bind OK",
-                      "steps": [{"name": "connection", "ok": True}]}
-            await _remember_test(db, "ldap", current_user, True, result["message"], cfg.get("server", ""))
-            return result
+        cfg = _with_override(stored, data.ldap, "bind_password")
+        _check_ldap_pair(cfg)
+        if not cfg.get("server", "").strip() or not cfg.get("base_dn", "").strip():
+            raise HTTPException(400, "LDAP server and Base DN are required.")
+        if not (cfg.get("use_ssl") or cfg.get("use_starttls")):
+            raise HTTPException(400, "Select LDAPS or StartTLS under Connection.")
+    except HTTPException as exc:
+        return {"success": False, "message": exc.detail, "steps": [{"name": "configuration", "ok": False}]}
 
-        steps.append({"name": "connection", "ok": True})
-        info = await _run_blocking(ldap_authenticate, cfg, data.username, data.password, timeout=40)
-        if info is None:
-            steps.append({"name": "credentials", "ok": False, "message": "User not found or invalid credentials"})
-            return {"success": False, "message": "User not found or invalid credentials", "steps": steps}
-        steps.append({"name": "credentials", "ok": True})
-        verified_name = info.get("ad_username", "")
-        if verified_name.lower() != data.username.strip().lower():
-            verified_name = ""
-        role, matched = explain_ldap_role(cfg, info["groups"], verified_name)
-        roles = await _existing_roles(db)
-        named = bool(ldap_username_rule(cfg, verified_name)[0])
-        admission = await _admission(db, "ldap", cfg, data.username, role, roles, named_account=named)
-        if not admission["uses_listed_role"]:
-            steps.append({"name": "mapping", "ok": role is not None})
-        steps.append({"name": "admission", "ok": admission["would_sign_in"]})
-        await _remember_test(db, "ldap", current_user, True, "User authentication OK", cfg.get("server", ""))
-        return {
-            "success": True,
-            "message": f"Authenticated as {info['dn']}",
-            "dn": info["dn"],
-            "email": info["email"],
-            "full_name": info["full_name"],
-            "groups": info["groups"],
-            "mapped_role": role,
-            "matched_rule": matched,
-            "steps": steps,
-            **admission,
-        }
+    # A draft test must never mark a different saved configuration healthy.
+    def editable(values):
+        item = LdapConfigIn.model_validate({**values, "bind_password": ""}).model_dump()
+        for rule in item["group_mappings"]:
+            rule["kind"] = rule.get("kind") or "group"
+        return item
+
+    # Never compare a submitted replacement password with a stored one.
+    saved = (not data.ldap or (not data.ldap.bind_password and not data.ldap.clear_secret
+                               and editable(cfg) == editable(stored)))
+    steps: list[dict] = []
+    cfg = {**cfg, "_ldap_steps": steps}
+
+    async def result(success, message, **extra):
+        snapshot = [dict(s) for s in steps]
+        if saved:
+            await _remember_test(db, "ldap", current_user, success and extra.get("would_sign_in", True),
+                                 message, cfg["server"], revision=stored["revision"])
+        return {"success": success, "message": message, "steps": snapshot, "saved_configuration": saved, **extra}
+
+    try:
+        if not username:
+            await _run_blocking(ldap_test_bind, cfg, timeout=30)
+            return await result(True, "Secure connection and service bind succeeded." if cfg.get("bind_dn")
+                                else "Secure anonymous bind succeeded. Directory search permissions are untested.")
+        info = await _run_blocking(ldap_authenticate, cfg, username, data.password, timeout=40)
     except ExternalAuthError as exc:
-        await _remember_test(db, "ldap", current_user, False, str(exc), cfg.get("server", ""))
-        return {"success": False, "message": str(exc), "steps": _failed_before_credentials(steps)}
-    except Exception as exc:  # ldap3 socket/TLS errors surface as a readable failure, not a 500
-        msg = f"Cannot reach LDAP server {cfg.get('server')}:{cfg.get('port')}: {exc}"
-        await _remember_test(db, "ldap", current_user, False, msg, cfg.get("server", ""))
-        return {"success": False, "message": msg, "steps": _failed_before_credentials(steps)}
+        return await result(False, str(exc))
+    except Exception:
+        return await result(False, "Directory test interrupted. Check the indicated stage and the directory logs.")
+    if info is None:
+        return await result(False, "The directory could not verify this user.")
+    verified_name = ldap_verified_name(cfg, username, info)
+    account = username
+    if ldap_upn(cfg, username):
+        if not verified_name:
+            return await result(False, "Could not verify the AD account for this UPN.")
+        # Keep an existing exact account. A UPN cannot override another
+        # identity, even when the short name has an LDAP mapping.
+        matches = (await db.execute(text(
+            "SELECT lower(username) FROM users WHERE lower(username) IN (lower(:upn),lower(:short))"
+        ), {"upn": username, "short": verified_name})).scalars().all()
+        if len(matches) > 1:
+            steps.append({"name": "admission", "ok": False})
+            return await result(True, "Directory verified. Conflicting ZenPlus accounts require review.",
+                                would_sign_in=False, groups=info["groups"])
+        if username.lower() not in matches:
+            account = verified_name
+
+    role, matched = explain_ldap_role(cfg, info["groups"], verified_name)
+    roles = await _existing_roles(db)
+    named = bool(ldap_username_rule(cfg, verified_name)[0])
+    admission = await _admission(db, "ldap", cfg, account, role, roles, named_account=named)
+    if not admission["uses_listed_role"]:
+        steps.append({"name": "mapping", "ok": role is not None})
+    admitted = admission["would_sign_in"]
+    steps.append({"name": "admission", "ok": admitted})
+    return await result(True, "AD verified. ZenPlus would admit this user." if admitted else
+                        "AD verified. ZenPlus would deny sign-in under the current policy.",
+                        dn=info["dn"], email=info["email"], full_name=info["full_name"],
+                        groups=info["groups"], mapped_role=role, matched_rule=matched, **admission)
 
 
 @router.post("/radius/test")
