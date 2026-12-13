@@ -49,6 +49,10 @@ from app.services.external_auth import (
     RADIUS_SETTINGS_KEY,
     ExternalAuthError,
     ldap_authenticate,
+    ldap_lookup_user,
+    ldap_upn,
+    ldap_verified_name,
+    ldap_verify_user,
     explain_ldap_role,
     ldap_username_rule,
     map_radius_role,
@@ -126,17 +130,38 @@ async def _external_login(
     else:
         sources = [(s, c) for s, c in (("ldap", ldap_cfg), ("radius", radius_cfg))
                    if c["enabled"] and (c.get("auto_provision") or
-                       (s == "ldap" and ldap_username_rule(c, username)[0]))]
+                       (s == "ldap" and (ldap_username_rule(c, username)[0] or ldap_upn(c, username))))]
 
     for source, cfg in sources:
         try:
             if source == "ldap":
-                info = await asyncio.to_thread(ldap_authenticate, cfg, username, password)
-                if info is None:
-                    continue
-                verified_name = info.get("ad_username", "")
-                if verified_name.lower() != username.lower():
-                    verified_name = ""
+                if ldap_upn(cfg, username):
+                    # Authenticate only after resolving a unique short account. A
+                    # local or other-provider account can never be claimed by UPN.
+                    details = await asyncio.to_thread(ldap_lookup_user, cfg, username)
+                    if not details:
+                        continue
+                    verified_name = ldap_verified_name(cfg, username, details)
+                    if not verified_name:
+                        return None
+                    canonical = await _find_user(db, verified_name)
+                    if canonical and (canonical.auth_source != "ldap" or not canonical.is_active
+                                      or (existing and existing.id != canonical.id)):
+                        return None
+                    target = existing or canonical
+                    if (not cfg.get("auto_provision") and (not target or target.ldap_username_rule_required)
+                            and not ldap_username_rule(cfg, verified_name)[0]):
+                        return None
+                    info = await asyncio.to_thread(ldap_verify_user, cfg, details, password)
+                    if not info:
+                        return None
+                    existing = target
+                    username = target.username if target else verified_name
+                else:
+                    info = await asyncio.to_thread(ldap_authenticate, cfg, username, password)
+                    if info is None:
+                        continue
+                    verified_name = ldap_verified_name(cfg, username, info)
                 named_role, _ = ldap_username_rule(cfg, verified_name)
                 needs_rule = existing is None or existing.ldap_username_rule_required
                 if not cfg.get("auto_provision") and needs_rule and not named_role:
@@ -148,7 +173,9 @@ async def _external_login(
                     continue
                 role = map_radius_role(cfg, info["reply_values"], info.get("reply_attributes"))
         except ExternalAuthError:
-            logger.warning("%s authentication error for %r", source, username, exc_info=True)
+            logger.warning("%s directory authentication failed", source)
+            if source == "ldap" and ldap_upn(cfg, username):
+                return None
             continue
 
         keeps_own_role = existing is not None and bool(existing.role_manual)

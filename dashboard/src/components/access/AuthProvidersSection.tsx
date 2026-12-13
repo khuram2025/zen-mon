@@ -231,6 +231,8 @@ function ProviderRow({ icon, title, subtitle, cfg, configured, unit, mappings, r
               {defaultRole ? <span className="font-medium">{defaultRole}</span> : <span className="text-warning">deny</span>}
             </div>
             <div className="text-xs text-muted">{cfg.auto_provision ? 'Accounts created on first sign-in' : 'Listed accounts only'}</div>
+            {'bind_dn' in cfg && !cfg.auto_provision && !cfg.active_accounts && !cfg.group_mappings.some(m => m.kind === 'username' && m.group && m.role) &&
+              <div className="text-xs text-warning">No listed LDAP users or username rules. Sign-in blocked.</div>}
           </div>
         )}
       </Td>

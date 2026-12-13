@@ -25,7 +25,7 @@ import { KeyRound, Copy } from 'lucide-react'
 
 export type Mapping = { kind?: 'group' | 'username'; group?: string; value?: string; attribute?: string; role: string }
 
-type Meta = { revision?: number; updated_at?: string; updated_by?: string }
+type Meta = { active_accounts?: number; revision?: number; updated_at?: string; updated_by?: string }
 
 export type LdapConfig = Meta & {
   enabled: boolean; server: string; port: number; use_ssl: boolean; use_starttls: boolean
@@ -50,7 +50,7 @@ export type ProviderKind = 'ldap' | 'radius' | 'oidc'
 export type DialogTab = 'connection' | 'mapping' | 'test'
 
 type TestResult = {
-  success: boolean; message: string
+  success: boolean; message: string; saved_configuration?: boolean
   dn?: string; email?: string | null; full_name?: string | null
   groups?: string[]; mapped_role?: string | null
   matched_rule?: { kind: 'mapping' | 'default'; index?: number; match?: string; attribute?: string | null } | null
@@ -64,7 +64,7 @@ type TestResult = {
 
 const LDAP_DEFAULT_PORTS = new Set([389, 636])
 const RADIUS_ATTRIBUTES = ['Class', 'Filter-Id', 'Reply-Message']
-const STEP_LABEL: Record<string, string> = { connection: 'Connection', credentials: 'Credentials', mapping: 'Role mapping', admission: 'ZenPlus admission' }
+const STEP_LABEL: Record<string, string> = { configuration: 'Configuration', connection: 'Connection', tls: 'TLS certificate', service_bind: 'Service bind', lookup: 'User lookup', credentials: 'Credentials', mapping: 'Role mapping', admission: 'ZenPlus admission' }
 
 export const ldapConfigured = (c: LdapConfig) => !!c.server && !!c.base_dn
 export const radiusConfigured = (c: RadiusConfig) => !!c.server && !!(c.secret || c.has_secret)
@@ -248,7 +248,8 @@ const numParse = (s: string): number | '' => (s === '' ? '' : Math.max(0, Math.f
 /** Runs a test with the dialog's current (possibly unsaved) values. It has its
  *  own inputs inside the configuration form, so Enter here runs the TEST and
  *  never submits (saves) the surrounding form. */
-function TestPanel({ kind, payload, requireCreds, roleLabel }: {
+function TestPanel({ kind, payload, requireCreds, roleLabel, blockedReason }: {
+  blockedReason?: string
   kind: ProviderKind
   payload: () => Record<string, unknown>
   requireCreds?: boolean
@@ -258,12 +259,20 @@ function TestPanel({ kind, payload, requireCreds, roleLabel }: {
   const [password, setPassword] = useState('')
   const [result, setResult] = useState<TestResult | null>(null)
 
+  const client = useQueryClient()
   const test = useMutation({
+    retry: false,
+    onMutate: () => setResult(null),
     mutationFn: async () => (await api.post(`/system/auth/${kind}/test`, { username, password, [kind]: payload() }, { timeout: 70_000 })).data as TestResult,
-    onSuccess: (r) => setResult(r),
+    onSuccess: (r) => {
+      setResult(r)
+      if (r.saved_configuration) void client.invalidateQueries({ queryKey: ['auth','providers'] })
+    },
     onError: (e: any) => setResult({ success: false, message: describeFailure(e).message }),
   })
-  const canRun = !test.isPending && !(requireCreds && (!username || !password))
+  const halfPair = kind === 'ldap' && !!username.trim() !== !!password
+  const canRun = !test.isPending && !halfPair && !blockedReason && !(requireCreds && (!username || !password))
+  const passed = result?.success && result?.would_sign_in !== false
   const run = () => { if (canRun) test.mutate() }
   const onEnter = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run() } }
 
@@ -273,32 +282,36 @@ function TestPanel({ kind, payload, requireCreds, roleLabel }: {
     <div className="space-y-3">
       <p className="text-xs text-muted">
         {kind === 'ldap'
-          ? 'Runs against the values currently in this dialog, saved or not. Leave the credentials blank to check reachability and the service-account bind only; enter a directory user to verify lookup, password, the matching rule and whether ZenPlus would admit that user. Nothing is created or changed.'
+          ? 'Leave both fields blank to test the connection and service bind. To check user access, enter the AD short name or full user principal name (UPN) and password. The default AD filter supports both. Custom filters use the login as typed. No user account is created. Tests of saved settings update the last test status.'
           : 'Runs against the values currently in this dialog, saved or not. RADIUS needs a real user: an Access-Request is sent and the reply attributes are matched to a role. Nothing is created or changed.'}
       </p>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_1fr_auto] md:items-end">
         <FormField label="Username">
-          <Input value={username} onChange={(e) => setUsername(e.target.value)} onKeyDown={onEnter} placeholder={requireCreds ? 'jsmith' : 'optional'} autoComplete="off" />
+          <Input disabled={test.isPending} value={username} onChange={(e) => { setUsername(e.target.value); setResult(null) }} onKeyDown={onEnter} placeholder={requireCreds ? 'jsmith' : 'optional'} autoComplete="off" />
         </FormField>
         <FormField label="Password">
-          <PasswordInput value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={onEnter} autoComplete="new-password" />
+          <PasswordInput disabled={test.isPending} value={password} onChange={(e) => { setPassword(e.target.value); setResult(null) }} onKeyDown={onEnter} autoComplete="new-password" />
         </FormField>
         <Button type="button" variant="outline" disabled={!canRun} onClick={run}>
           {test.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <FlaskConical className="h-4 w-4" />} {test.isPending ? 'Testing…' : 'Run test'}
         </Button>
       </div>
 
+      {halfPair && <p role="alert" className="text-xs text-warning">Enter both test fields or leave both blank.</p>}
+      {blockedReason && <p role="alert" className="text-xs text-danger">{blockedReason}</p>}
       {result && (
-        <div role="status" className={cn('rounded-md border p-3 text-sm', result.success ? 'border-success/30 bg-success/5' : 'border-danger/30 bg-danger/5')}>
-          <div className={cn('flex items-center gap-2 font-medium', result.success ? 'text-success' : 'text-danger')}>
-            {result.success ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : <XCircle className="h-4 w-4" aria-hidden />}
+        <div role="status" className={cn('rounded-md border p-3 text-sm', passed ? 'border-success/30 bg-success/5' : 'border-danger/30 bg-danger/5')}>
+          <div className={cn('flex items-center gap-2 font-medium', passed ? 'text-success' : 'text-danger')}>
+            {passed ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : <XCircle className="h-4 w-4" aria-hidden />}
             {result.message}
           </div>
+          {result.saved_configuration === false && <p className="mt-1 text-xs text-muted">Draft settings tested. The saved configuration and last test status are unchanged.</p>}
           {result.steps && result.steps.length > 0 && (
             <ol className="mt-2 flex flex-wrap gap-1.5 text-xs">
               {result.steps.map((s) => (
                 <li key={s.name} className={cn('inline-flex items-center gap-1 rounded border px-1.5 py-0.5', s.ok ? 'border-success/30 text-success' : 'border-danger/30 text-danger')}>
-                  {s.ok ? <CheckCircle2 className="h-3 w-3" aria-hidden /> : <XCircle className="h-3 w-3" aria-hidden />}{STEP_LABEL[s.name] || s.name}
+                  {s.ok ? <CheckCircle2 className="h-3 w-3" aria-hidden /> : <XCircle className="h-3 w-3" aria-hidden />}<span className="sr-only">{s.ok ? 'Passed ' : 'Failed '}</span>
+                  {kind === 'ldap' && s.name === 'credentials' ? 'User password' : STEP_LABEL[s.name] || s.name}
                 </li>
               ))}
             </ol>
@@ -450,7 +463,10 @@ export function LdapDialog({ open, onOpenChange, initial, roles, rolesFailed, in
     setTab(initialTab); setAdvanced(false); setClearSecret(false); setSubmitted(false)
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const f = (patch: Partial<LdapForm>) => setForm((prev) => ({ ...prev, ...patch }))
+  const f = (patch: Partial<LdapForm>) => setForm(prev => {
+    const connectionEdit = ['server','port','bind_dn','use_ssl','use_starttls','ca_certificate_pem'].some(k => k in patch)
+    return { ...prev, ...patch, ...(connectionEdit ? {bind_password: ''} : {}) }
+  })
   const roleLabel = useMemo(() => Object.fromEntries(roles.map((r) => [r.name, r.display_name])), [roles])
   const encryption = form.use_ssl ? 'ldaps' : form.use_starttls ? 'starttls' : 'none'
   function setEncryption(v: string) {
@@ -465,16 +481,26 @@ export function LdapDialog({ open, onOpenChange, initial, roles, rolesFailed, in
     port: form.port === '' ? (form.use_ssl ? 636 : 389) : form.port,
     // Incomplete rows are reported (below), never silently dropped; blank rows are just placeholders.
     group_mappings: form.group_mappings.filter((m) => (m.group || '').trim() || m.role),
-    expected_revision: initial.revision,
+    expected_revision: form.revision,
     clear_secret: clearSecret,
     confirm_privileged: confirmPrivileged,
   })
   const canTest = !!form.server && !!form.base_dn
+  const original: LdapForm = baseline ? JSON.parse(baseline) : initial
+  const changed = (['server','port','bind_dn','use_ssl','use_starttls','ca_certificate_pem'] as const).some(k => form[k] !== original[k])
+  const needsPassword = !!form.has_bind_password && changed && !clearSecret && !form.bind_password
+  const incomplete = !!form.bind_dn.trim() !== !!(form.bind_password || (form.has_bind_password && !clearSecret))
+  const bindIssue = needsPassword ? 'Connection or service identity changed. Re-enter the service bind password under Connection.'
+    : incomplete ? 'Provide both service credentials or leave both blank for anonymous directory search.' : ''
+  const noAdmission = !form.auto_provision && !form.group_mappings.some(m => m.kind === 'username' && m.group?.trim() && m.role)
+  const admissionHint = noAdmission && form.active_accounts === 0
+    ? 'No active LDAP accounts or exact AD username rules. Group rules alone cannot admit anyone in listed accounts mode. Assign a user in Users or add an exact AD short name under Role mapping.'
+    : noAdmission ? 'Only listed LDAP accounts can sign in. Group rules alone cannot admit new users.' : ''
   const missing = form.enabled && (!form.server || !form.base_dn)
   const dirty = open && JSON.stringify({ ...form }) !== baseline || clearSecret
   const saver = useProviderSave('ldap', (c) => payload(c) as Record<string, unknown>, () => onOpenChange(false))
   const guard = useDirtyGuard(dirty, saver.isPending, onOpenChange)
-  const blocked = problems.length > 0 || missing || (rolesFailed && form.group_mappings.length > 0)
+  const blocked = problems.length > 0 || missing || !!(bindIssue && (form.enabled || !clearSecret)) || (rolesFailed && form.group_mappings.length > 0)
 
   return (
     <>
@@ -489,6 +515,8 @@ export function LdapDialog({ open, onOpenChange, initial, roles, rolesFailed, in
             <SaveBanners s={saver} roleLabel={roleLabel} onConfirm={() => saver.save(true)} onReload={() => { saver.reset(); onOpenChange(false); onReload() }} />
             <Tabs value={tab} onValueChange={(v) => setTab(v as DialogTab)}>
               <DialogTabs showTest={canTest} mappingIssues={problems.length} />
+              {admissionHint && <p role="alert" className="mt-2 rounded-lg border border-warning/40 bg-warning/5 p-2 text-xs text-warning">{admissionHint}</p>}
+              {bindIssue && tab !== 'test' && <p role="alert" className="mt-2 text-xs text-danger">{bindIssue}</p>}
 
               <TabsContent value="connection" className="mt-3 space-y-3">
                 <ToggleRow title="Enable LDAP / Active Directory sign-in" checked={form.enabled} onChange={(v) => f({ enabled: v })} />
@@ -516,11 +544,11 @@ export function LdapDialog({ open, onOpenChange, initial, roles, rolesFailed, in
                   <textarea className="min-h-24 w-full rounded border border-border bg-surface p-2 font-mono text-xs" value={form.ca_certificate_pem || ''} onChange={(e) => f({ ca_certificate_pem: e.target.value })} />
                 </FormField>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                  <FormField label="Bind DN" hint="Service account used to search the directory">
+                  <FormField label="Service account (Bind DN or UPN)" hint="Use the full account DN or service account UPN. This is separate from the test user.">
                     <Input value={form.bind_dn} onChange={(e) => f({ bind_dn: e.target.value })} placeholder="CN=svc-zenplus,OU=Service,DC=corp,DC=local" autoComplete="off" className="font-mono text-xs" />
                   </FormField>
-                  <FormField label="Bind password" hint={clearSecret ? 'The stored password will be removed when you save.' : form.has_bind_password ? 'Saved. Leave blank to keep the stored password.' : undefined}>
-                    <PasswordInput value={form.bind_password} onChange={(e) => { f({ bind_password: e.target.value }); setClearSecret(false) }} hasStored={form.has_bind_password && !clearSecret} />
+                  <FormField label="Bind password" hint={clearSecret ? 'The stored password will be removed when you save.' : form.has_bind_password && !changed ? 'Saved. Leave blank to keep the stored password.' : undefined}>
+                    <PasswordInput value={form.bind_password} onChange={(e) => { f({ bind_password: e.target.value }); setClearSecret(false) }} hasStored={form.has_bind_password && !clearSecret && !changed} />
                   </FormField>
                   {form.has_bind_password && (
                     <label className="flex cursor-pointer items-center gap-2 text-xs md:col-start-2">
@@ -554,7 +582,7 @@ export function LdapDialog({ open, onOpenChange, initial, roles, rolesFailed, in
                 <ToggleRow title="Only allow listed accounts" description="Allow accounts assigned in Users and exact AD usernames listed below. Every sign-in requires valid directory credentials." checked={!form.auto_provision} onChange={(v) => f({ auto_provision: !v })} />
                 {rolesFailed && <p role="alert" className="text-xs text-danger">The role list could not be loaded, so role mapping cannot be edited safely right now. Close this dialog and retry.</p>}
                 <p className="text-xs text-muted">
-                  An exact AD username takes priority. Group rules then match direct memberships from top to bottom.
+                  An exact AD short name (sAMAccountName) takes priority. Group rules then match direct memberships from top to bottom.
                   A group can be given as a full DN (unambiguous) or just its CN, which can match groups with that name in any container.
                 </p>
                 <MappingRows mappings={form.group_mappings} setMappings={(m) => f({ group_mappings: m })} keyField="group" withUsername keyLabel="Username or group" keyPlaceholder="CN=NetAdmins,OU=Groups,DC=corp,DC=local" roles={roles} problems={problems} />
@@ -565,7 +593,7 @@ export function LdapDialog({ open, onOpenChange, initial, roles, rolesFailed, in
               </TabsContent>
 
               <TabsContent value="test" className="mt-3">
-                <TestPanel kind="ldap" payload={() => payload() as Record<string, unknown>} roleLabel={roleLabel} />
+                <TestPanel kind="ldap" blockedReason={bindIssue} payload={() => payload() as Record<string, unknown>} roleLabel={roleLabel} />
               </TabsContent>
             </Tabs>
 
