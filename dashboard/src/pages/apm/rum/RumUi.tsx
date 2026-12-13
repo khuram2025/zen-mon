@@ -3,6 +3,7 @@ import { ScoreRing } from './RumKit'
 import { Link, useLocation } from 'react-router-dom'
 import type { LucideIcon } from 'lucide-react'
 import {
+  Bell, Settings, Tag,
   Activity,
   AlertTriangle,
   BarChart3,
@@ -89,13 +90,16 @@ const SHOWN_RANGES = new Set(['1h', '6h', '24h', '7d', '30d'])
 export const RUM_TABS: Array<{ value: RumTab; label: string; hint: string; icon: LucideIcon }> = [
   { value: 'overview', label: 'Overview', hint: 'Experience at a glance', icon: BarChart3 },
   { value: 'web-vitals', label: 'Web Vitals', hint: 'Field performance', icon: Gauge },
-  { value: 'views', label: 'Views', hint: 'Routes and pages', icon: Layers3 },
+  { value: 'views', label: 'Pages & Views', hint: 'Routes and pages', icon: Layers3 },
   { value: 'sessions', label: 'Sessions', hint: 'User journeys', icon: Users },
   { value: 'errors', label: 'Errors', hint: 'JavaScript failures', icon: FileWarning },
-  { value: 'resources', label: 'Resources', hint: 'Assets and XHR', icon: Network },
-  { value: 'actions', label: 'Actions', hint: 'Clicks and frustration', icon: MousePointerClick },
+  { value: 'resources', label: 'API & Resources', hint: 'Assets and XHR', icon: Network },
+  { value: 'actions', label: 'User Actions', hint: 'Clicks and frustration', icon: MousePointerClick },
   { value: 'journeys', label: 'Journeys', hint: 'Paths and funnels', icon: Route },
-  { value: 'geo', label: 'Geography', hint: 'Experience by country', icon: Globe2 },
+  { value: 'geo', label: 'Locations', hint: 'Experience by country', icon: Globe2 },
+  { value: 'releases', label: 'Releases', hint: 'Compare deployments', icon: Tag },
+  { value: 'alerts', label: 'Alerts', hint: 'Rules and incidents', icon: Bell },
+  { value: 'settings', label: 'Settings', hint: 'Installation, offices and targets', icon: Settings },
 ]
 
 /** Filters shown as buttons in the filter row ("Application: …"). */
@@ -245,7 +249,7 @@ export function RumTabBar({
   const location = useLocation()
   const hrefFor = (tab: RumTab) => {
     const next = new URLSearchParams(location.search)
-    if (tab === 'overview') next.delete('tab')
+    if (tab === 'overview' && next.has('application_id')) next.delete('tab')
     else next.set('tab', tab)
     ;['page', 'sort', 'order', 'detail', 'detail_kind', 'quick', 'kind', 'failed', 'issue'].forEach((key) => next.delete(key))
     const search = next.toString()

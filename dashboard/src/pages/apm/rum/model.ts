@@ -169,7 +169,7 @@ export function buildRumQuery(
 
 export function buildRumHref(tab: RumTab, range: RumRange, filters: RumFilters, bounds?: RumCustomBounds): string {
   const query = new URLSearchParams(buildRumQuery(range, filters, {}, bounds))
-  if (tab === 'overview') query.delete('tab')
+  if (tab === 'overview' && query.has('application_id')) query.delete('tab')
   else query.set('tab', tab)
   const encoded = query.toString()
   return encoded ? `/apm/rum?${encoded}` : '/apm/rum'

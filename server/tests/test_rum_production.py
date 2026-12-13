@@ -399,8 +399,8 @@ def test_sdk_contains_standards_algorithms_safe_instrumentation_and_privacy_cont
     assert "textContent" not in RUM_SDK
     assert "target.value" not in RUM_SDK
     assert "e.target.value" not in RUM_SDK
-    assert "sessionReplay:false" in RUM_SDK
-    assert "capture and storage are not enabled" in RUM_SDK
+    assert 'replayMode:"masked-geometry"' in RUM_SDK
+    assert "replayConsent=false" in RUM_SDK and "setReplayConsent" in RUM_SDK
     assert 'sampled:sampled' in RUM_SDK
     assert 'else if(u.email)' in RUM_SDK
     assert 'Object.keys(context).length>=32' in RUM_SDK
@@ -409,7 +409,7 @@ def test_sdk_contains_standards_algorithms_safe_instrumentation_and_privacy_cont
     assert r"/^(?:\d+|" in RUM_SDK
     assert "decodeURIComponent(p)" in RUM_SDK
     assert "epoch!==consentEpoch||!consent" in RUM_SDK
-    assert "if(!next){consentEpoch++;queue=[];inflight=[];retryBatchLength=0;}" in RUM_SDK
+    assert "if(!next){pendingAssets=[];recentClicks=[];lastClick=dead=null;replayConsent=false;consentEpoch++;queue=[];inflight=[];retryBatchLength=0;}" in RUM_SDK
     assert 'privacy==="strict"?[]' in RUM_SDK
     assert 'if(privacy==="strict")return' in RUM_SDK
     for method in ("grantConsent", "setUser", "setContext", "addAction", "startView"):
@@ -1303,3 +1303,48 @@ async def test_breakdown_page_loads_empty_window_reports_no_load_time(monkeypatc
         browser_version=None, os=None, client_ip=None, _user=object(),
     )
     assert result["page_loads"]["loads"] == 0 and result["page_loads"]["load_p75"] is None
+
+
+def test_experience_offices_validate_and_bind_most_specific_first():
+    policy = rum.ExperiencePolicy(offices={"10.0.0.0/8": "regional", "10.2.0.0/16": "branch"})
+    params = {}
+    sql = rum._office_expression(policy, params)
+    assert "regional" not in sql and "branch" not in sql
+    assert params["office0"] == "branch" and params["net1"] == "10.0.0.0/8"
+    with pytest.raises(ValidationError):
+        rum.ExperiencePolicy(offices={"192.168.1.5/24": "invalid"})
+    with pytest.raises(ValidationError):
+        rum.ExperiencePolicy(error_free=101)
+
+
+def test_masked_replay_requires_key_opt_in_valid_click_frame_and_non_strict_privacy():
+    def recorded(frame, rate=1, privacy="mask-user-input", action_type="click"):
+        event = _event(event_type="action", action_type=action_type, attributes={"zp.frame": frame})
+        key = {"rum_options": {"replay_sample_rate_percent": rate, "privacy": privacy}}
+        row = dict(zip(rum.RUM_COLUMNS, rum._row(event, key, _request())))
+        return row["attributes"].get("zp.frame")
+    assert recorded("ab0012ff") == "ab0012ff"
+    assert recorded("ab0012ff", rate=0) is None
+    assert recorded("ab0012ff", privacy="strict") is None
+    assert recorded("ab0012ff", action_type="custom") is None
+    assert recorded("<input>") is None
+    assert recorded("abcd"*26) is None
+
+
+@pytest.mark.asyncio
+async def test_health_does_not_inherit_lifetime_failures_or_other_app_metadata(monkeypatch):
+    monkeypatch.setitem(rum._HEALTH, "rate_limited", 999)
+    monkeypatch.setitem(rum._HEALTH, "storage_errors", 123)
+    monkeypatch.setitem(rum._HEALTH_META, "sdk_versions", {"other": 42})
+    monkeypatch.setitem(rum._HEALTH_META, "last_event_at", datetime.now(timezone.utc))
+    monkeypatch.setattr(rum.geoip, "available", lambda: True)
+    row = [0, datetime.fromtimestamp(0, timezone.utc), 0, [], 0, 0]
+    monkeypatch.setattr(rum, "_ch", lambda: SimpleNamespace(query=lambda *a, **k: SimpleNamespace(result_rows=[row])))
+    async def health():
+        return await rum.rum_health(range_="24h", application_id="silent")
+    empty = await health()
+    assert empty["status"] == "no_data" and empty["last_event_at"] is None and not empty["sdk_versions"]
+    row[0] = 100
+    assert (await health())["status"] == "healthy"
+    row[2] = 4
+    assert (await health())["status"] == "degraded"

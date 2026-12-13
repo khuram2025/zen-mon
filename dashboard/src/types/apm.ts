@@ -191,7 +191,7 @@ export interface RumWindow {
   rollup: boolean
 }
 
-export const RUM_TABS = ['overview', 'web-vitals', 'views', 'sessions', 'errors', 'resources', 'actions', 'journeys', 'geo'] as const
+export const RUM_TABS = ['applications', 'health', 'releases', 'alerts', 'settings', 'users', 'overview', 'web-vitals', 'views', 'sessions', 'errors', 'resources', 'actions', 'journeys', 'geo'] as const
 export type RumTab = typeof RUM_TABS[number]
 
 export interface RumFilters {

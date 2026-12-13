@@ -976,8 +976,8 @@ function rumFormErrors(s: RumFormState) {
     sampling: !Number.isFinite(sampleRateNumber) || sampleRateNumber < 1 || sampleRateNumber > 100
       ? 'Session sampling must be between 1% and 100%.'
       : null,
-    replaySampling: !Number.isFinite(replayRateNumber) || replayRateNumber !== 0
-      ? 'Session replay capture and storage are not enabled in this release; keep this at 0%.'
+    replaySampling: !Number.isFinite(replayRateNumber) || !Number.isInteger(replayRateNumber) || replayRateNumber < 0 || replayRateNumber > 100 || (replayRateNumber > 0 && (s.privacy === 'strict' || !s.trackActions))
+      ? 'Choose 0–100%. Replay requires action tracking and masked privacy.'
       : null,
     routeRules: parseRouteRules(s.routeRules).error,
     sampleRateNumber,
@@ -1041,11 +1041,11 @@ function RumConfigFields({ state, set, errors }: {
             <span className="pointer-events-none absolute right-3 top-2 text-sm text-muted">%</span>
           </div>
         </FormField>
-        <FormField label="Session replay (not enabled)" error={errors.replaySampling}
-          hint="Replay requires a separate privacy-reviewed capture and storage pipeline. This SDK advertises replay as unavailable.">
+        <FormField label="Masked click replay" error={errors.replaySampling}
+          hint="Off by default. Only coarse geometry after ZenPlusRUM.setReplayConsent(true). Mark private regions data-zp-block.">
           <div className="relative">
-            <Input type="number" min={0} max={0} step={1} value={state.replaySampleRate}
-              onChange={(e) => set({ replaySampleRate: e.target.value })} className="pr-8" disabled />
+            <Input type="number" min={0} max={100} step={1} value={state.replaySampleRate}
+              onChange={(e) => set({ replaySampleRate: e.target.value })} className="pr-8" />
             <span className="pointer-events-none absolute right-3 top-2 text-sm text-muted">%</span>
           </div>
         </FormField>
@@ -1245,7 +1245,7 @@ function KeyDetailsDialog({ keyRow, onClose, onEdit }: {
       { label: 'Service name', value: <code className="font-mono text-xs">{o.service_name}</code> },
       { label: 'Release version', value: o.version || '—' },
       { label: 'Session sampling', value: `${o.sample_rate_percent}%` },
-      { label: 'Session replay', value: `${o.replay_sample_rate_percent}% (not enabled)` },
+      { label: 'Session replay', value: `${o.replay_sample_rate_percent}% (separate consent)` },
       { label: 'User actions', value: o.track_actions ? 'Tracked' : 'Off' },
       { label: 'Long tasks', value: o.track_long_tasks ? 'Tracked' : 'Off' },
       {

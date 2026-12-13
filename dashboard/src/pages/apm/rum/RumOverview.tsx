@@ -368,16 +368,16 @@ function TrafficCard(props: RumOverviewProps) {
 
 /* ── Collection health ─────────────────────────────────────────────────── */
 
-function CollectionHealth({ health }: { health?: RumIngestHealth }) {
+export function CollectionHealth({ health }: { health?: RumIngestHealth }) {
   const accepted = health?.accepted ?? 0
   const rejected = health?.rejected ?? 0
   const dropped = health?.dropped ?? 0
-  const total = accepted + rejected + dropped
+  const total = accepted + dropped
   const droppedShare = total > 0 ? dropped / total : 0
   const pill: { tone: Tone; text: string } = !health
     ? { tone: 'neutral', text: 'Checking' }
     : dropped > 0
-      ? { tone: 'warn', text: `${Math.round(droppedShare * 100)}% dropped` }
+      ? { tone: 'warn', text: `${(droppedShare * 100).toFixed(2)}% dropped` }
       : health.status === 'healthy'
         ? { tone: 'good', text: 'Healthy' }
         : health.status === 'no_data'
@@ -386,6 +386,7 @@ function CollectionHealth({ health }: { health?: RumIngestHealth }) {
   const rows: Array<[string, ReactNode]> = [
     ['Browser SDK', health?.sdk_versions?.length ? health.sdk_versions.join(', ') : (health?.sdk_version || 'not reported')],
     ['Last event', health?.last_event_at ? relativeTime(health.last_event_at) : 'none yet'],
+    ['Rejected', fmtCount(rejected)],
     ['Rate limited', fmtCount(health?.rate_limited ?? 0)],
     ['Write errors', fmtCount(health?.storage_errors ?? 0)],
     ['Duplicates', fmtCount(health?.duplicates ?? 0)],
@@ -397,18 +398,18 @@ function CollectionHealth({ health }: { health?: RumIngestHealth }) {
         <Pill tone={pill.tone}>{pill.text}</Pill>
       </div>
       <ShareBar
-        label={`${fmtCount(accepted)} accepted, ${fmtCount(rejected)} rejected, ${fmtCount(dropped)} dropped`}
+        label={`${fmtCount(accepted)} accepted, ${fmtCount(dropped)} dropped`}
         segments={[
           { value: accepted, className: 'bg-success' },
-          { value: rejected, className: 'bg-warning-fg' },
           { value: dropped, className: 'bg-warning' },
         ]}
       />
       <div className="grid grid-cols-3 gap-2">
         <div><div className={cn(MONO, 'text-xl font-semibold text-success-fg')}>{fmtCount(accepted)}</div><div className={EYEBROW}>Accepted</div></div>
-        <div><div className={cn(MONO, 'text-xl font-semibold text-text')}>{fmtCount(rejected)}</div><div className={EYEBROW}>Rejected</div></div>
+        <div><div className={cn(MONO, 'text-xl font-semibold text-text')}>{total ? (100 * droppedShare).toFixed(2) + '%' : '—'}</div><div className={EYEBROW}>Drop rate</div></div>
         <div><div className={cn(MONO, 'text-xl font-semibold', dropped > 0 ? 'text-warning-fg' : 'text-text')}>{fmtCount(dropped)}</div><div className={EYEBROW}>Dropped</div></div>
       </div>
+      <p className="text-xs text-muted">SDK and last event reflect this window. Collector counters below them cover all applications since this worker started.</p>
       <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5 border-t border-border/60 pt-3 text-xs text-text2">
         {rows.map(([label, value]) => (
           <Fragment key={label}>

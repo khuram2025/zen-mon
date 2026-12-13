@@ -128,11 +128,11 @@ function settingsTab(tab: string, label: string, icon: NavIcon, permission?: str
 
 function rumTab(tab: string, label: string, icon: NavIcon): NavNode {
   return {
-    to: tab === 'overview' ? '/apm/rum' : `/apm/rum?tab=${tab}`,
+    to: tab === 'applications' ? '/apm/rum' : `/apm/rum?tab=${tab}`,
     label,
     icon,
     match: ({ pathname, params }) =>
-      pathname === '/apm/rum' && (params.get('tab') || 'overview') === tab,
+      pathname === '/apm/rum' && (params.get('tab') || (params.has('application_id') ? 'overview' : 'applications')) === tab,
   }
 }
 
@@ -294,13 +294,10 @@ export const NAV_GROUPS: NavGroup[] = [
         hint: 'Real-user vitals and sessions',
         permission: 'apm.view',
         children: [
-          rumTab('overview', 'Overview', LayoutDashboard),
-          rumTab('web-vitals', 'Web Vitals', Gauge),
-          rumTab('views', 'Views', FileBarChart),
-          rumTab('sessions', 'Sessions', Users),
-          rumTab('errors', 'JS Errors', Bug),
-          rumTab('resources', 'Resources', HardDrive),
-          rumTab('actions', 'Actions', MousePointerClick),
+          rumTab('applications', 'Applications', Globe2),
+          rumTab('overview', 'Global Overview', LayoutDashboard),
+          rumTab('sessions', 'Session Explorer', Users),
+          rumTab('health', 'Collection Health', Gauge),
         ],
       },
       { to: '/apm/synthetics', label: 'Synthetics', icon: Workflow, hint: 'Scripted uptime journeys', permission: 'apm.view' },

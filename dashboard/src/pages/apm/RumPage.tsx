@@ -2,6 +2,8 @@ import { useCallback, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Globe2, Settings2 } from 'lucide-react'
+import { catalogFacets, Investigations, useExperience, Workspace } from './rum/RumWorkspace'
+import { CollectionHealth } from './rum/RumOverview'
 import { api } from '@/lib/api'
 import { Button } from '@/components/ui/Button'
 import { Card } from '@/components/ui/Card'
@@ -104,9 +106,17 @@ export function RumPage() {
   const filtered = state.activeFilterCount > 0
   const tab = state.tab
   const overviewMode = tab === 'overview'
+  const inventory = tab === 'applications'
+  const catalogQuery = new URLSearchParams({range: state.range, ...state.bounds}).toString()
+  const catalog = useExperience(inventory ? '' : 'catalog', catalogQuery)
+  const mode = inventory || tab === 'settings' || tab === 'resources' || (overviewMode && state.filters.application_id)
+    ? 'applications' : tab === 'geo' && state.filters.application_id ? 'offices'
+    : tab === 'releases' || tab === 'users' ? tab : tab === 'journeys' ? 'policy' : ''
+  const experience = useExperience(mode, inventory ? catalogQuery : commonQuery)
   const detailOf = (kind: RumDetailKind) => (state.detailKind === kind && state.detailId ? state.detailId : '')
 
   const overviewQ = useQuery<RumOverview>({
+    enabled: !inventory,
     queryKey: ['apm', 'rum', 'overview', commonQuery, state.compare],
     // compare=1 adds the same figures for the previous window of equal length.
     queryFn: () => get(`/apm/rum/overview?${commonQuery}${state.compare ? '&compare=1' : ''}`),
@@ -119,12 +129,14 @@ export function RumPage() {
     refetchInterval: REFRESH_MS,
   })
   const facetsQ = useQuery<RumFacets>({
+    enabled: !inventory,
     queryKey: ['apm', 'rum', 'facets', commonQuery],
     queryFn: () => get(`/apm/rum/facets?${commonQuery}`),
     staleTime: 30_000,
     refetchInterval: 60_000,
   })
   const healthQ = useQuery<RumIngestHealth>({
+    enabled: !inventory,
     queryKey: ['apm', 'rum', 'health', commonQuery],
     queryFn: () => get(`/apm/rum/health?${commonQuery}`),
     refetchInterval: REFRESH_MS,
@@ -287,7 +299,7 @@ export function RumPage() {
 
   const tabHref = useCallback((next: RumTab) => {
     const params = new URLSearchParams(location.search)
-    if (next === 'overview') params.delete('tab')
+    if (next === 'overview' && params.has('application_id')) params.delete('tab')
     else params.set('tab', next)
     ;['page', 'sort', 'order', 'detail', 'detail_kind', 'quick', 'kind', 'failed', 'issue'].forEach((key) => params.delete(key))
     const search = params.toString()
@@ -382,6 +394,8 @@ export function RumPage() {
   const content = (() => {
     if ((tab === 'overview' || tab === 'web-vitals') && overviewQ.isLoading) return <RumPageSkeleton />
     if ((tab === 'overview' || tab === 'web-vitals') && overviewQ.isError) return <QueryErrorPanel label="RUM overview" error={overviewQ.error} onRetry={() => overviewQ.refetch()} />
+    if (tab === 'health') return healthQ.isError ? <QueryErrorPanel label="Collection health" error={healthQ.error} onRetry={() => healthQ.refetch()} /> : <CollectionHealth health={health}/>
+    if (inventory || ['releases','users','settings','alerts'].includes(tab)) return null
     if (noTelemetry) return (
       <Card>
         <RumEmptyState
@@ -580,16 +594,16 @@ export function RumPage() {
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="text-xs text-muted">Applications / RUM</div>
+            <Link className="text-xs text-primary hover:underline" to={'/apm/rum?' + catalogQuery}>RUM / Applications</Link>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight text-text">Real User Monitoring</h1>
-              <Pill tone={status.tone} title={lastEventAt ? `Last event received ${relativeTime(lastEventAt)}` : undefined}>{status.label}</Pill>
+              <h1 className="text-2xl font-bold tracking-tight text-text">{inventory ? 'RUM applications' : state.filters.application_id || 'Real User Monitoring'}</h1>
+              {!inventory && <Pill tone={status.tone} title={lastEventAt ? `Last event received ${relativeTime(lastEventAt)}` : undefined}>{status.label}</Pill>}
               <RefreshIndicator active={anyFetching && !overviewQ.isLoading} />
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <RumRangePicker value={state.range} bounds={state.bounds} onChange={state.setRange} onCustom={state.setCustomRange} />
-            <button
+            {inventory ? <Link className={BTN} to={'/apm/rum?tab=overview&' + catalogQuery}>Global Overview</Link> : <button
               type="button"
               aria-pressed={state.compare}
               className={cn(BTN, state.compare && 'border-primary/50 bg-primary/5 text-text')}
@@ -597,14 +611,25 @@ export function RumPage() {
               onClick={() => state.setParam('compare', state.compare ? '0' : '')}
             >
               Compare: prior {rangeLabel}
-            </button>
+            </button>}
             <Link to="/apm/settings?tab=keys&create=rum" className={cn(BTN, !overviewQ.data?.totals.events && BTN_ON)}>Setup</Link>
           </div>
         </div>
+        {!inventory && <>
         <RumTabBar value={tab} onChange={state.setTab} counts={explorerCounts} />
-        <RumFilterBar filters={state.filters} facets={facetsQ.data} loading={facetsQ.isLoading} error={facetsQ.isError} activeCount={state.activeFilterCount} onChange={state.setFilter} onClear={state.clearFilters} onRetry={() => facetsQ.refetch()} />
+        <RumFilterBar filters={state.filters} facets={{...facetsQ.data, ...catalogFacets(catalog.data)}} loading={facetsQ.isLoading} error={facetsQ.isError} activeCount={state.activeFilterCount} onChange={state.setFilter} onClear={state.clearFilters} onRetry={() => facetsQ.refetch()} />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Investigations />
+          <div className="flex gap-4 text-xs font-medium text-primary">
+            <Link to={tabHref('users')}>User Explorer</Link>
+            <Link to={tabHref('health')}>Collection Health</Link>
+          </div>
+        </div>
+        </>}
       </header>
 
+      {experience.isError ? <QueryErrorPanel label="RUM application data" error={experience.error} onRetry={() => experience.refetch()} /> :
+        experience.isLoading && mode ? <RumPageSkeleton /> : <Workspace state={state} data={experience.data} funnel={funnelResultsQ.data} />}
       {content}
 
       <RumDetailDialog

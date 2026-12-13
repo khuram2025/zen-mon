@@ -12,6 +12,7 @@ import asyncio
 import gzip
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import re
@@ -729,6 +730,14 @@ def _row(event: RumEvent, key: dict, request: Request) -> list[object]:
     )
     client_ip = _client_ip(request)
     country = _resolve_country(request, client_ip)
+    options = key.get("rum_options") or {}
+    if isinstance(options, str):
+        options = json.loads(options)
+    frame = event.attributes.pop("zp.frame", "")
+    if (frame and options.get("replay_sample_rate_percent", 0) > 0
+            and options.get("privacy") != "strict" and event.event_type == "action"
+            and event.action_type == "click" and re.fullmatch(r"[0-9a-f]{4}(?:[0-9a-f]{4}){0,24}", frame)):
+        event.attributes["zp.frame"] = frame
     return [
         timestamp, event.application_id, event.service_name,
         key.get("env_name") or "prod", event.event_type, event.session_id,
@@ -3886,15 +3895,13 @@ async def rum_health(
     issues = []
     if not storage_ok:
         issues.append("RUM storage query failed")
-    if int(_HEALTH["storage_errors"]):
-        issues.append("Recent RUM writes failed")
-    if int(_HEALTH["rate_limited"]):
-        issues.append("Recent RUM events exceeded an intake quota")
+    if dropped:
+        issues.append("Browser SDK reported dropped events in this window")
     geoip_available = geoip.available()
     if not geoip_available:
         issues.append("GeoIP database missing: visitor countries are not resolved (run scripts/fetch-geoip.py)")
     return {
-        "status": "healthy" if not issues else "degraded",
+        "status": "degraded" if issues else ("healthy" if accepted else "no_data"),
         "geoip": {
             "available": geoip_available,
             "directory": geoip.GEOIP_DIR,
@@ -3910,8 +3917,8 @@ async def rum_health(
         "dropped": dropped,
         "sampled_out": 0,
         "storage_errors": int(_HEALTH["storage_errors"]),
-        "last_event_at": last_event or _HEALTH_META["last_event_at"],
-        "sdk_versions": versions or list((_HEALTH_META["sdk_versions"] or {}).keys()),
+        "last_event_at": last_event if accepted else None,
+        "sdk_versions": versions,
         "issues": issues,
     }
 
@@ -4074,3 +4081,142 @@ async def rum_summary(
         "routes": views["items"], "recent_sessions": sessions["items"],
         "coverage": _raw_coverage(window),
     }
+
+# Application workspace. Read the key catalog without returning any key material.
+class ExperiencePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    offices: dict[str, str] = Field(default_factory=dict, max_length=64)
+    error_free: float = Field(default=99, ge=0, le=100)
+    responsive: float = Field(default=90, ge=0, le=100)
+    conversion: float = Field(default=90, ge=0, le=100)
+
+    @field_validator("offices")
+    @classmethod
+    def networks(cls, value):
+        result = {}
+        for cidr, name in value.items():
+            network = ipaddress.ip_network(cidr)
+            if not name.strip() or len(name) > 80 or str(network) in result:
+                raise ValueError("Use unique networks and office names of 1–80 characters")
+            result[str(network)] = name.strip()
+        return result
+
+
+def _policy_key(app: str) -> str:
+    return "rum." + hashlib.sha256(app.encode()).hexdigest()
+
+
+async def _experience_policy(db, app):
+    value = (await db.execute(text("SELECT value FROM system_settings WHERE key = :key"),
+                              {"key": _policy_key(app)})).scalar_one_or_none()
+    return ExperiencePolicy.model_validate(value or {})
+
+
+@router.put("/api/v1/apm/rum/experience")
+async def put_experience(body: ExperiencePolicy, application_id: str = Query(min_length=1, max_length=128),
+                         db: AsyncSession = Depends(get_db), user=Depends(require_permission("apm.manage"))):
+    from app.services.audit_service import write_audit_log
+    await db.execute(text("""
+        INSERT INTO system_settings (key, value, updated_at, updated_by)
+        VALUES (:key, CAST(:value AS jsonb), NOW(), :uid)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by
+    """), {"key": _policy_key(application_id), "value": body.model_dump_json(), "uid": user.id})
+    await write_audit_log(db, actor=user, action="rum.experience.update", resource_type="rum_application",
+                          resource_id=application_id, metadata={"offices": len(body.offices)})
+    await db.commit()
+    return body
+
+
+def _office_expression(policy, params):
+    # Most specific network wins. Both the CIDR and the label are parameters.
+    pairs = []
+    ordered = sorted(policy.offices, key=lambda n: -ipaddress.ip_network(n).prefixlen)
+    for i, network in enumerate(ordered):
+        params[f"net{i}"], params[f"office{i}"] = network, policy.offices[network]
+        pairs.append(f"isIPAddressInRange(client_ip, {{net{i}:String}}), {{office{i}:String}}")
+    return "multiIf(" + ", ".join(pairs) + ", '')" if pairs else "''"
+
+
+def _experience_rows(mode, params, scope, policy):
+    ch = _ch()
+    dimension = {"applications": "''", "releases": "service_version", "users": "user_id",
+                 "offices": _office_expression(policy, params)}[mode]
+    if mode == "users":
+        scope += " AND user_id != ''"
+    # Avoid a per-app query and keep unsampled error-only sessions out of rates.
+    traffic = ch.query(f"""
+        SELECT application_id, env, {dimension} AS segment, count(), max(timestamp),
+            uniqExactIf(session_id, sampled = 1),
+            uniqExactIf(session_id, sampled = 1 AND event_type = 'error'),
+            uniqExactIf(session_id, sampled = 1 AND backend_trace_id != ''),
+            sum(toUInt64OrZero(attributes['sdk.dropped_events'])),
+            argMaxIf(service_version, timestamp, service_version != ''),
+            groupUniqArrayIf(10)(sdk_version, sdk_version != ''),
+            countIf(is_api), countIf(is_api AND failed),
+            countIf(is_asset), countIf(is_asset AND failed), min(timestamp)
+        FROM (
+            SELECT *, event_type = 'resource' AND sampled = 1 AND resource_type IN ('fetch','xhr') AS is_api,
+                event_type = 'resource' AND sampled = 1 AND resource_type NOT IN ('fetch','xhr') AS is_asset,
+                status_code >= 400 OR attributes['failed'] = 'true' AS failed
+            FROM zenplus.apm_rum_events WHERE {scope}
+        ) GROUP BY application_id, env, segment ORDER BY count() DESC
+        {"LIMIT 200" if mode == "users" else ""}
+    """, parameters=params).result_rows
+    rows = {}
+    for a, e, segment, events, last, sessions, errors, linked, drops, version, sdk, api, af, assets, sf, first in traffic:
+        rows[a, e, segment] = dict(app=a, env=e, segment=segment, events=events, last=last, first=first,
+            sessions=sessions, errors=errors, linked=linked, drops=drops, version=version, sdk=sdk,
+            api=api, api_failed=af, assets=assets, asset_failed=sf)
+    if not rows:
+        return []
+    if mode == "users":
+        params["users"] = list({key[2] for key in rows})
+        scope += " AND user_id IN {users:Array(String)}"
+    grouped = _per_view_vitals_sql(scope, extra_select=f"argMax({dimension}, raw.timestamp) AS segment")
+    for a, e, segment, lcp, lc, inp, ic, good, cls, cc in ch.query(f"""
+        SELECT application_id, env, segment,
+               quantileTDigestIf(0.75)(lcp_value, lcp_present), countIf(lcp_present),
+               quantileTDigestIf(0.75)(inp_value, inp_present), countIf(inp_present),
+               countIf(inp_present AND inp_value <= 200),
+               quantileTDigestIf(0.75)(cls_value, cls_present), countIf(cls_present)
+        FROM ({grouped}) GROUP BY application_id, env, segment
+    """, parameters=params).result_rows:
+        if (a, e, segment) in rows:
+            rows[a, e, segment].update(lcp=lcp if lc else None, inp=inp if ic else None,
+                                       cls=cls if cc else None, inp_count=ic, responsive=good, lcp_count=lc)
+    return list(rows.values())
+
+
+@router.get("/api/v1/apm/rum/experience")
+async def rum_experience(
+    mode: Literal["applications", "releases", "users", "offices", "catalog", "policy"] = "applications",
+    range_: RangeName = Query(default="24h", alias="range"), frm: str | None = Query(default=None, alias="from"),
+    to: str | None = Query(default=None), application_id: str | None = None, env: str | None = None,
+    view_name: str | None = None, browser: str | None = None, device_type: str | None = None,
+    country: str | None = None, service_version: str | None = None, browser_version: str | None = None,
+    os: str | None = None, client_ip: str | None = None, user_id: str | None = None,
+    q: str | None = Query(default=None, max_length=200),
+    db: AsyncSession = Depends(get_db), _user=Depends(require_permission("apm.view")),
+):
+    window = _resolve_window(range_, frm, to)
+    policy = await _experience_policy(db, application_id) if application_id else ExperiencePolicy()
+    keys = []
+    if mode in {"applications", "catalog"}:
+        keys = [dict(row) for row in (await db.execute(text("""
+            SELECT k.application_id AS app, coalesce(e.name, 'prod') env, bool_or(k.enabled) AS enabled
+            FROM apm_ingest_keys k LEFT JOIN apm_environments e ON e.id = k.env_id
+            WHERE k.kind = 'rum' AND k.revoked_at IS NULL AND coalesce(k.application_id,'') != ''
+            GROUP BY k.application_id, coalesce(e.name, 'prod')
+        """))).mappings()]
+    params, scope = _scope(window, application_id, env, view_name, browser, device_type, country,
+                           service_version, browser_version, os, client_ip, q=q, user_id=user_id)
+    if mode == "catalog":
+        rows = await asyncio.to_thread(lambda: [
+            dict(app=a, env=e) for a, e in _ch().query(f"""
+                SELECT DISTINCT application_id, env FROM zenplus.apm_rum_events WHERE {scope}
+            """, parameters=params).result_rows])
+    elif mode == "policy":
+        rows = []
+    else:
+        rows = await asyncio.to_thread(_experience_rows, mode, params, scope, policy)
+    return {"items": rows, "keys": keys, "policy": policy, "raw_days": int(_RETENTION_CACHE.get("raw", 14))}

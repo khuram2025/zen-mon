@@ -170,13 +170,23 @@ function StarButton({ to, starred, label, onToggle }: { to: string; starred: boo
   )
 }
 
+function scopedHref(to: string, pathname: string, params: URLSearchParams) {
+  if (pathname !== '/apm/rum' || !to.startsWith('/apm/rum')) return to
+  const next = new URLSearchParams(to.split('?')[1] || '')
+  const keys = ['range', 'from', 'to']
+  if (next.get('tab') !== 'overview') keys.push('env')
+  if (['sessions', 'health'].includes(next.get('tab') || '')) keys.push('application_id')
+  for (const key of keys) if (params.get(key)) next.set(key, params.get(key)!)
+  return '/apm/rum' + (next.size ? '?' + next : '')
+}
+
 function LeafRow({ node, pathname, params, alertCount, onNavigate, depth = 1, starred = false, onToggleStar, showIcon, caption }: RowProps) {
   const active = isNodeActive(node, pathname, params)
   const badge = node.badge === 'alerts' ? alertCount : 0
   return (
     <div className="group/row relative">
       <Link
-        to={node.to}
+        to={scopedHref(node.to, pathname, params)}
         onClick={onNavigate}
         aria-current={active ? 'page' : undefined}
         title={node.hint}
@@ -331,7 +341,7 @@ function RailFlyout({
               <Fragment key={item.to}>
                 {item.section && <SectionLabel className="px-2 pt-2">{item.section}</SectionLabel>}
                 <Link
-                  to={item.to}
+                  to={scopedHref(item.to, pathname, params)}
                   role="menuitem"
                   onClick={onClose}
                   aria-current={selfActive ? 'page' : undefined}
@@ -362,7 +372,7 @@ function RailFlyout({
                       return (
                         <Link
                           key={child.to}
-                          to={child.to}
+                          to={scopedHref(child.to, pathname, params)}
                           role="menuitem"
                           onClick={onClose}
                           aria-current={active ? 'page' : undefined}

@@ -163,8 +163,8 @@ class RumSdkOptions(BaseModel):
     service_name: str = Field(..., min_length=1, max_length=255)
     version: str = Field(default="", max_length=64)
     sample_rate_percent: int = Field(default=100, ge=1, le=100)
-    # Replay capture/storage is not implemented; the SDK advertises it as unavailable.
-    replay_sample_rate_percent: int = Field(default=0, ge=0, le=0)
+    # Optional, coarse geometry only. The SDK requires separate runtime consent.
+    replay_sample_rate_percent: int = Field(default=0, ge=0, le=100)
     track_actions: bool = True
     track_long_tasks: bool = True
     consent: Literal["granted", "pending"] = "granted"
