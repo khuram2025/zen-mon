@@ -23,6 +23,7 @@ import { QueryErrorPanel, RumExperienceCard, RumMetricCell, formatDurationMs } f
 import {
   attentionCards,
   bottleneckSentence,
+  pageLoadSummary,
   busiestStretch,
   countChange,
   errorNewness,
@@ -441,7 +442,7 @@ const PHASE_FG: Record<string, string> = {
   wait: 'text-warning-fg', network: 'text-warning-fg', server: 'text-success-fg', db: 'text-series-4', download: 'text-info-fg', processing: 'text-accent',
 }
 
-function PhaseColumn({ title, count, total, side, footer }: { title: string; count: string; total: number | null; side: ReturnType<typeof sidePhases>; footer: ReactNode }) {
+function PhaseColumn({ title, count, total, side, footer, emptyText = 'No timed samples in this window.' }: { title: string; count: string; total: number | null; side: ReturnType<typeof sidePhases>; footer: ReactNode; emptyText?: string }) {
   const sum = side.reduce((acc, segment) => acc + segment.ms, 0)
   const top = [...side].sort((a, b) => b.ms - a.ms)[0]
   return (
@@ -460,7 +461,7 @@ function PhaseColumn({ title, count, total, side, footer }: { title: string; cou
           </div>
         </>
       ) : (
-        <div className={cn(DASHED, 'px-3 py-2.5 text-xs text-text2')}>No timed samples in this window.</div>
+        <div className={cn(DASHED, 'px-3 py-2.5 text-xs text-text2')}>{emptyText}</div>
       )}
       <div className="text-xs text-text2">{footer}</div>
     </div>
@@ -475,7 +476,7 @@ function WhereTheTimeGoes({ breakdown, error, onRetry, actionSummary }: { breakd
   const busiestTasks = actionSummary?.long_tasks_by_view?.[0]
   const slowest = breakdown?.slowest_endpoints?.[0]
   const anyServerSplit = (breakdown?.page_loads.server_samples ?? 0) + (breakdown?.api_requests.server_samples ?? 0) > 0
-  const loads = breakdown?.page_loads
+  const loads = pageLoadSummary(breakdown?.page_loads)
   const calls = breakdown?.api_requests
   return (
     <section aria-label="Where the time goes" className={cn(PANEL, 'flex flex-col gap-3.5 p-[18px]')}>
@@ -489,11 +490,15 @@ function WhereTheTimeGoes({ breakdown, error, onRetry, actionSummary }: { breakd
         <div className="grid gap-5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,23.75rem),1fr))]">
           <PhaseColumn
             title="Page loads"
-            count={plural(loads?.samples ?? 0, 'navigation')}
-            total={loads?.duration_p75 ?? null}
+            count={plural(loads.count, 'navigation')}
+            total={loads.total}
             side={pages}
+            emptyText={loads.count > 0
+              ? `${loads.count === 1 ? 'This page load' : `These ${fmtCount(loads.count)} page loads`} reported a load time but no phase split, so the time cannot be divided into queued, wait, download and render.`
+              : 'No page loads were timed in this window.'}
             footer={<>
               {pageSentence}
+              {loads.split > 0 && loads.unsplit > 0 && <> Phases from {fmtCount(loads.split)} of {fmtCount(loads.count)} loads; the rest reported no phase split.</>}
               {busiestTasks && busiestTasks.count > 0 && <> <span className={MONO}>{busiestTasks.view_name || '/'}</span> also records {plural(busiestTasks.count, 'long task')}.</>}
             </>}
           />

@@ -1240,3 +1240,66 @@ async def test_export_carries_the_explorer_quick_filter(monkeypatch):
     )
     assert seen["session_filter"] == "trace"
     assert "resource_kind" not in seen and "status" not in seen
+
+
+@pytest.mark.asyncio
+async def test_breakdown_counts_page_loads_without_a_phase_split(monkeypatch):
+    # .221 canary: final views reported load_ms but no phase split, so the
+    # Overview said "Page loads · 0 navigations" beside a 1.83 s Load vital.
+    statements = []
+
+    class Result:
+        def __init__(self, rows):
+            self.result_rows = rows
+
+    phases = len(rum._PHASE_COLUMNS)
+
+    class CH:
+        def query(self, sql, parameters=None):
+            statements.append(sql)
+            if "event_type = 'view'" in sql:
+                # No phase split (has_timing = 0 everywhere), 4,361 timed loads.
+                return Result([[0, *([None] * phases), None, None, 0, None, 0, 4361, 1830.0]])
+            if "resource_type IN ('fetch', 'xhr')" in sql and "GROUP BY" not in sql:
+                return Result([[0, *([None] * phases), None, None, 0, None, 0]])
+            return Result([])
+
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_breakdown(
+        range_="24h", frm=None, to=None, q=None, user_id=None, application_id=None, env=None,
+        view_name=None, browser=None, device_type=None, country=None, service_version=None,
+        browser_version=None, os=None, client_ip=None, _user=object(),
+    )
+    loads = result["page_loads"]
+    assert loads["samples"] == 0 and loads["duration_p75"] is None   # no phase split
+    assert loads["loads"] == 4361 and loads["load_p75"] == 1830.0    # still counted and timed
+    assert "loads" not in result["api_requests"]
+    nav_sql = next(sql for sql in statements if "event_type = 'view'" in sql)
+    # Same final-view and Load rules as Web Vitals (legacy SDKs send no final marker).
+    assert "(is_final = 1 OR sdk_version = '')" in nav_sql
+    assert "has_load = 1 OR (sdk_version = '' AND load_ms > 0)" in nav_sql
+
+
+@pytest.mark.asyncio
+async def test_breakdown_page_loads_empty_window_reports_no_load_time(monkeypatch):
+    class Result:
+        def __init__(self, rows):
+            self.result_rows = rows
+
+    phases = len(rum._PHASE_COLUMNS)
+
+    class CH:
+        def query(self, sql, parameters=None):
+            if "event_type = 'view'" in sql:
+                return Result([[0, *([None] * phases), None, None, 0, None, 0, 0, None]])
+            if "GROUP BY" not in sql:
+                return Result([[0, *([None] * phases), None, None, 0, None, 0]])
+            return Result([])
+
+    monkeypatch.setattr(rum, "_ch", lambda: CH())
+    result = await rum.rum_breakdown(
+        range_="24h", frm=None, to=None, q=None, user_id=None, application_id=None, env=None,
+        view_name=None, browser=None, device_type=None, country=None, service_version=None,
+        browser_version=None, os=None, client_ip=None, _user=object(),
+    )
+    assert result["page_loads"]["loads"] == 0 and result["page_loads"]["load_p75"] is None

@@ -1655,6 +1655,26 @@ def _phase_payload(row: list | tuple) -> dict[str, object]:
     }
 
 
+# A page load with a measured load time (navigation start to the load event),
+# matching the Web Vitals "Load" sample rule.
+_PAGE_LOAD_SQL = "(has_load = 1 OR (sdk_version = '' AND load_ms > 0)) AND load_ms > 0"
+
+
+def _page_load_payload(row: list | tuple) -> dict[str, object]:
+    """Phase split plus every timed page load, phase split or not.
+
+    `samples`/`phases`/`duration_p75` describe the loads that carry a phase
+    split (one population for the bar and its headline); `loads`/`load_p75`
+    count and time every page load with a load time.
+    """
+    payload = _phase_payload(row)
+    offset = len(_PHASE_COLUMNS) + 6
+    loads = int(row[offset] or 0)
+    payload["loads"] = loads
+    payload["load_p75"] = _nullable(row[offset + 1], loads)
+    return payload
+
+
 # ── Web Vitals depth ─────────────────────────────────────────────────────────
 
 # Histogram edges per vital; the last edge opens an overflow bucket. Edges are
@@ -1965,10 +1985,16 @@ async def rum_breakdown(
     )
 
     def query():
+        # Final views as Web Vitals counts them (legacy SDKs send no final
+        # marker). Every page load with a load time is counted and timed, even
+        # when the browser reported no phase split for it.
         nav = _ch().query(f"""
-            SELECT {_phase_select("load_ms")}
+            SELECT {_phase_select("load_ms")},
+                   countIf({_PAGE_LOAD_SQL}),
+                   quantileTDigestIf(0.75)(load_ms, {_PAGE_LOAD_SQL})
             FROM zenplus.apm_rum_events
-            WHERE {scope_sql} AND sampled = 1 AND event_type = 'view' AND is_final = 1
+            WHERE {scope_sql} AND sampled = 1 AND event_type = 'view'
+              AND (is_final = 1 OR sdk_version = '')
         """, parameters=params).result_rows[0]
         api = _ch().query(f"""
             SELECT {_phase_select()}
@@ -2026,7 +2052,7 @@ async def rum_breakdown(
         "range": window.range,
         "window": window.payload(),
         "coverage": _raw_coverage(window),
-        "page_loads": _phase_payload(nav),
+        "page_loads": _page_load_payload(nav),
         "api_requests": _phase_payload(api),
         "slowest_endpoints": [endpoint(row) for row in slow],
     }

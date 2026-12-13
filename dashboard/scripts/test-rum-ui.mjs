@@ -133,4 +133,16 @@ assert.match(errors, /ApmUnderlineNav/, 'error inbox statuses must use underline
 assert.match(waterfall, /RequestFlow/, 'waterfall must show the request path above spans')
 assert.match(dialog, /RequestFlow/, 'RUM session detail must show the client-to-backend path')
 
+// Where the time goes: page loads without a phase split are still counted and timed
+// (.221 canary showed "Page loads · 0 navigations" beside a 1.83 s Load vital).
+const insightsBuild = await build({ entryPoints: [path.join(root, 'src/pages/apm/rum/insights.ts')], bundle: true, write: false,
+  format: 'esm', platform: 'browser', target: 'es2020', alias: { '@': path.resolve('src') },
+  define: { 'process.env.NODE_ENV': '"production"' } })
+const { pageLoadSummary } = await import(`data:text/javascript;base64,${Buffer.from(insightsBuild.outputFiles[0].text).toString('base64')}`)
+const side = (o) => ({ samples: 0, phases: {}, server_p75: null, db_p75: null, server_samples: 0, duration_p75: null, duration_samples: 0, ...o })
+assert.deepEqual(pageLoadSummary(side({ loads: 4361, load_p75: 1830 })), { count: 4361, total: 1830, split: 0, unsplit: 4361 })
+assert.deepEqual(pageLoadSummary(side({ samples: 9, duration_p75: 1920, loads: 12, load_p75: 2100 })), { count: 12, total: 1920, split: 9, unsplit: 3 })
+assert.deepEqual(pageLoadSummary(side({ samples: 5, duration_p75: 800 })), { count: 5, total: 800, split: 5, unsplit: 0 })
+assert.deepEqual(pageLoadSummary(undefined), { count: 0, total: null, split: 0, unsplit: 0 })
+
 console.log('RUM UI tests passed: vital semantics, URL state, API surface, coverage, releases, tabs, and onboarding verified')

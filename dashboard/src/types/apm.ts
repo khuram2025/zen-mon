@@ -765,6 +765,9 @@ export interface RumBreakdownSide {
   server_samples: number
   duration_p75: number | null
   duration_samples: number
+  /** Page loads only: every final view with a load time, phase split or not. */
+  loads?: number
+  load_p75?: number | null
 }
 
 export interface RumBreakdown {
