@@ -361,6 +361,18 @@ export function sidePhases(side?: RumBreakdownSide): PhaseSegment[] {
   }).map((segment) => ({ ...segment, label: SHORT_PHASE[segment.key] ?? segment.label }))
 }
 
+/**
+ * Page loads headline: every timed load is counted, and the headline time is
+ * the phase-split population's p75 when there is one (so it matches the bar),
+ * else the p75 load time of all loads. `unsplit` loads carry no phase split.
+ */
+export function pageLoadSummary(side?: RumBreakdownSide): { count: number; total: number | null; split: number; unsplit: number } {
+  const split = side?.samples ?? 0
+  const count = Math.max(side?.loads ?? 0, split)
+  const total = split > 0 && side?.duration_p75 != null ? side.duration_p75 : side?.load_p75 ?? side?.duration_p75 ?? null
+  return { count, total, split, unsplit: Math.max(0, count - split) }
+}
+
 export function bottleneckSentence(segments: PhaseSegment[]): string | null {
   const total = segments.reduce((sum, segment) => sum + segment.ms, 0)
   if (total <= 0) return null
