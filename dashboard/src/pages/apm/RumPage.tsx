@@ -1,3 +1,5 @@
+import { canOpenPath } from '@/components/layout/RouteGate'
+import { useAuth } from '@/stores/auth'
 import { useCallback, useMemo, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -101,6 +103,7 @@ async function getRumSessionDetail(sessionId: string, baseQuery: string): Promis
 
 export function RumPage() {
   const state = useRumUrlState()
+  const user = useAuth(s => s.user)
   const location = useLocation()
   const commonQuery = state.query()
   const filtered = state.activeFilterCount > 0
@@ -603,7 +606,7 @@ export function RumPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <RumRangePicker value={state.range} bounds={state.bounds} onChange={state.setRange} onCustom={state.setCustomRange} />
-            {inventory ? <Link className={BTN} to={'/apm/rum?tab=overview&' + catalogQuery}>Global Overview</Link> : <button
+            {inventory ? (canOpenPath(user, '/apm/rum?tab=overview') && <Link className={BTN} to={'/apm/rum?tab=overview&' + catalogQuery}>Global Overview</Link>) : <button
               type="button"
               aria-pressed={state.compare}
               className={cn(BTN, state.compare && 'border-primary/50 bg-primary/5 text-text')}
@@ -612,7 +615,7 @@ export function RumPage() {
             >
               Compare: prior {rangeLabel}
             </button>}
-            <Link to="/apm/settings?tab=keys&create=rum" className={cn(BTN, !overviewQ.data?.totals.events && BTN_ON)}>Setup</Link>
+            {canOpenPath(user, '/apm/settings') && <Link to="/apm/settings?tab=keys&create=rum" className={cn(BTN, !overviewQ.data?.totals.events && BTN_ON)}>Setup</Link>}
           </div>
         </div>
         {!inventory && <>
@@ -621,8 +624,8 @@ export function RumPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Investigations />
           <div className="flex gap-4 text-xs font-medium text-primary">
-            <Link to={tabHref('users')}>User Explorer</Link>
-            <Link to={tabHref('health')}>Collection Health</Link>
+            {canOpenPath(user, tabHref('users')) && <Link to={tabHref('users')}>User Explorer</Link>}
+            {canOpenPath(user, tabHref('health')) && <Link to={tabHref('health')}>Collection Health</Link>}
           </div>
         </div>
         </>}

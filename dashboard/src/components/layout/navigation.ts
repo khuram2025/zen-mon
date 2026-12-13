@@ -84,6 +84,8 @@ export type NavNode = NavGate & {
   end?: boolean
   /** The page hides the tabs a role lacks itself (Settings): only the item is route-gated. */
   selfGated?: boolean
+  /** Listed in page access, normally reached through the workspace tab bar. */
+  workspaceOnly?: boolean
   /** Live counter rendered as a pill on the right of the row. */
   badge?: 'alerts'
   /** Extra path prefixes this node also owns (detail routes that have no row). */
@@ -128,11 +130,13 @@ function settingsTab(tab: string, label: string, icon: NavIcon, permission?: str
 
 function rumTab(tab: string, label: string, icon: NavIcon): NavNode {
   return {
+    workspaceOnly: !['applications', 'overview', 'sessions', 'health'].includes(tab),
     to: tab === 'applications' ? '/apm/rum' : `/apm/rum?tab=${tab}`,
     label,
     icon,
     match: ({ pathname, params }) =>
-      pathname === '/apm/rum' && (params.get('tab') || (params.has('application_id') ? 'overview' : 'applications')) === tab,
+      pathname === '/apm/rum' && ((params.get('tab') === 'overview' && params.has('application_id')
+        ? 'applications' : params.get('tab') || 'applications') === tab),
   }
 }
 
@@ -298,6 +302,17 @@ export const NAV_GROUPS: NavGroup[] = [
           rumTab('overview', 'Global Overview', LayoutDashboard),
           rumTab('sessions', 'Session Explorer', Users),
           rumTab('health', 'Collection Health', Gauge),
+          rumTab('web-vitals', 'Web Vitals', Gauge),
+          rumTab('views', 'Pages & Views', FileBarChart),
+          rumTab('errors', 'Errors', Bug),
+          rumTab('resources', 'API & Resources', HardDrive),
+          rumTab('actions', 'User Actions', MousePointerClick),
+          rumTab('journeys', 'Journeys', Workflow),
+          rumTab('geo', 'Locations', Globe2),
+          rumTab('users', 'User Explorer', Users),
+          rumTab('releases', 'Releases', Boxes),
+          rumTab('alerts', 'Alerts', Gauge),
+          rumTab('settings', 'Settings', SlidersHorizontal),
         ],
       },
       { to: '/apm/synthetics', label: 'Synthetics', icon: Workflow, hint: 'Scripted uptime journeys', permission: 'apm.view' },

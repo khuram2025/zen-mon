@@ -85,7 +85,15 @@ function SectionLabel({ children, className }: { children: string; className?: s
 /** Filters out nodes the signed-in role may not see, children included. */
 export function usePermittedGroups(): NavGroup[] {
   const user = useAuth((s) => s.user)
-  return useMemo(() => filterNavGroups(NAV_GROUPS, (p) => hasPermission(user, p), allowedPages(user)), [user])
+  return useMemo(() => {
+    const groups = filterNavGroups(NAV_GROUPS, (p) => hasPermission(user, p), allowedPages(user))
+    return groups.map(group => ({ ...group, items: group.items.map(item => {
+      if (!item.children) return item
+      const links = item.children.filter(child => !child.workspaceOnly)
+      // Page-limited roles may have access only to a workspace tab.
+      return links.length && links.some(child => child.to === item.to) ? { ...item, children: links } : item
+    }) }))
+  }, [user])
 }
 
 /** Every page the role can open, with the path that leads to it (for search and starred pages). */
@@ -176,7 +184,7 @@ function scopedHref(to: string, pathname: string, params: URLSearchParams) {
   const tab = next.get('tab')
   for (const [key, value] of params) {
     if (/^(range|from|to)$/.test(key) || (key === 'env' && tab !== 'overview') ||
-        (key === 'application_id' && (tab === 'sessions' || tab === 'health'))) next.set(key, value)
+        (key === 'application_id' && tab && tab !== 'overview')) next.set(key, value)
   }
   return '/apm/rum' + (next.size ? '?' + next : '')
 }

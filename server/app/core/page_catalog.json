@@ -797,7 +797,49 @@
     },
     {
       "key": "/apm/rum",
-      "label": "Overview",
+      "label": "Applications",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=overview",
+      "label": "Global Overview",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=sessions",
+      "label": "Session Explorer",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=health",
+      "label": "Collection Health",
       "group": "apm",
       "group_label": "Applications",
       "parent": "RUM",
@@ -825,21 +867,7 @@
     },
     {
       "key": "/apm/rum?tab=views",
-      "label": "Views",
-      "group": "apm",
-      "group_label": "Applications",
-      "parent": "RUM",
-      "gates": [
-        {
-          "any": [
-            "apm.view"
-          ]
-        }
-      ]
-    },
-    {
-      "key": "/apm/rum?tab=sessions",
-      "label": "Sessions",
+      "label": "Pages & Views",
       "group": "apm",
       "group_label": "Applications",
       "parent": "RUM",
@@ -853,7 +881,7 @@
     },
     {
       "key": "/apm/rum?tab=errors",
-      "label": "JS Errors",
+      "label": "Errors",
       "group": "apm",
       "group_label": "Applications",
       "parent": "RUM",
@@ -867,7 +895,7 @@
     },
     {
       "key": "/apm/rum?tab=resources",
-      "label": "Resources",
+      "label": "API & Resources",
       "group": "apm",
       "group_label": "Applications",
       "parent": "RUM",
@@ -881,7 +909,91 @@
     },
     {
       "key": "/apm/rum?tab=actions",
-      "label": "Actions",
+      "label": "User Actions",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=journeys",
+      "label": "Journeys",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=geo",
+      "label": "Locations",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=users",
+      "label": "User Explorer",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=releases",
+      "label": "Releases",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=alerts",
+      "label": "Alerts",
+      "group": "apm",
+      "group_label": "Applications",
+      "parent": "RUM",
+      "gates": [
+        {
+          "any": [
+            "apm.view"
+          ]
+        }
+      ]
+    },
+    {
+      "key": "/apm/rum?tab=settings",
+      "label": "Settings",
       "group": "apm",
       "group_label": "Applications",
       "parent": "RUM",

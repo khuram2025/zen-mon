@@ -1,3 +1,5 @@
+import { canOpenPath } from '@/components/layout/RouteGate'
+import { useAuth } from '@/stores/auth'
 import { useEffect, useState, type ReactNode } from 'react'
 import { ScoreRing } from './RumKit'
 import { Link, useLocation } from 'react-router-dom'
@@ -247,6 +249,7 @@ export function RumTabBar({
   counts?: Partial<Record<RumTab, number>>
 }) {
   const location = useLocation()
+  const user = useAuth(s => s.user)
   const hrefFor = (tab: RumTab) => {
     const next = new URLSearchParams(location.search)
     if (tab === 'overview' && next.has('application_id')) next.delete('tab')
@@ -257,7 +260,7 @@ export function RumTabBar({
   }
   return (
     <nav aria-label="RUM sections" className="flex flex-wrap rounded-[10px] border border-border bg-surface px-2">
-      {RUM_TABS.map((tab) => {
+      {RUM_TABS.filter(tab => canOpenPath(user, hrefFor(tab.value))).map((tab) => {
         const current = value === tab.value
         const count = counts?.[tab.value]
         return (

@@ -158,3 +158,9 @@ for (const e of entries) {
 }
 
 console.log(`Page access: ${entries.length} pages in the server catalog match navigation.ts; a page-limited role sees, lands on and opens only its pages and keeps only the permissions they need.`)
+
+// RUM sidebar consolidation must preserve existing tab-only grants.
+const rumPages = ['apm.view']
+assert(allows('/apm/rum?tab=web-vitals&application_id=shop', rumPages, ['/apm/rum?tab=web-vitals']))
+assert(!allows('/apm/rum?tab=alerts&application_id=shop', rumPages, ['/apm/rum?tab=sessions']))
+assert(allows('/apm/rum?tab=overview&application_id=shop', rumPages, ['/apm/rum']))
