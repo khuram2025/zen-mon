@@ -1,3 +1,4 @@
+import { ApplicationInventory } from './ApplicationInventory'
 import { regionalDate } from '@/lib/regionalTime'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
@@ -45,6 +46,7 @@ interface IngestKey {
   application_id: string | null
   enabled: boolean
   last_used_at: string | null
+  collection?: { stored_at?: string; accepted_at?: string; rejected_at?: string; reason?: string; sdk_version?: string } | null
   revoked_at: string | null
   created_at: string
   rum_options: RumSdkOptions | null
@@ -74,6 +76,8 @@ interface Environment {
 }
 
 const SETTINGS_TABS = [
+  { key: 'applications', label: 'Applications' },
+  { key: 'history', label: 'Change history' },
   { key: 'agents', label: 'APM agents' },
   { key: 'start', label: 'Getting started' },
   { key: 'keys', label: 'Ingest keys' },
@@ -120,10 +124,11 @@ export function ApmSettingsPage() {
 
   const keysQuery = useQuery<IngestKey[]>({
     queryKey: ['apm', 'ingest-keys'],
+    enabled: tab === 'keys' || tab === 'start' || !!createdKey,
     queryFn: async () => (await api.get('/apm/ingest-keys')).data,
     refetchInterval: (query) => {
       const rows = query.state.data as IngestKey[] | undefined
-      return createdKey && !rows?.find((key) => key.id === createdKey.id)?.last_used_at ? 5_000 : false
+      return createdKey?.kind === 'rum' && !rows?.find((key) => key.id === createdKey.id)?.collection?.stored_at ? 5_000 : false
     },
   })
 
@@ -163,6 +168,8 @@ export function ApmSettingsPage() {
         ))}
       </div>
 
+      {tab === 'applications' && <ApplicationInventory />}
+      {tab === 'history' && <ApmHistory />}
       {tab === 'agents' && <ApmAgentsTab />}
       {tab === 'start' && <GettingStartedTab keys={keys} onCreateKey={() => openCreateKey('sdk')} />}
       {tab === 'quality' && <><RumRetentionCard /><DataQualityCard /></>}
@@ -235,9 +242,14 @@ export function ApmSettingsPage() {
                       )}
                     </Td>
                     <Td className="text-xs text-muted">
-                      {k.last_used_at
+                      Authenticated {k.last_used_at
                         ? relativeTime(k.last_used_at)
                         : <span title="No telemetry has ever authenticated with this key">never used</span>}
+                      {k.kind === 'rum' && k.enabled && !k.revoked_at && <>
+                        <div>Accepted {k.collection?.accepted_at ? relativeTime(k.collection.accepted_at) : '—'}</div>
+                        <div>Stored {k.collection?.stored_at ? relativeTime(k.collection.stored_at) : 'unverified'} · SDK {k.collection?.sdk_version || '—'}</div>
+                        {k.collection?.rejected_at && <div className="text-warning">{k.collection.reason} · {relativeTime(k.collection.rejected_at)}</div>}
+                      </>}
                     </Td>
                     <Td className="text-muted text-xs">
                       {regionalDate(new Date(k.created_at), 'date')}
@@ -282,7 +294,7 @@ export function ApmSettingsPage() {
 
       <CopyOnceDialog
         value={createdKey}
-        lastUsedAt={createdKey ? keys.find((key) => key.id === createdKey.id)?.last_used_at ?? null : null}
+        evidence={keys.find((key) => key.id === createdKey?.id)}
         onClose={() => setCreatedKey(null)}
       />
 
@@ -346,10 +358,19 @@ function CodeBlock({ code }: { code: string }) {
  */
 function GettingStartedTab({ keys, onCreateKey }: { keys: IngestKey[]; onCreateKey: () => void }) {
   const origin = window.location.origin
-  const sdkKeys = keys.filter((k) => k.kind === 'sdk')
-  const activeKey = sdkKeys.find((k) => k.enabled && !k.revoked_at)
+  const sdkKeys = keys.filter((k) => k.kind === 'sdk' && k.enabled && !k.revoked_at)
+  const [selectedKey, setSelectedKey] = useState('')
+  const activeKey = sdkKeys.find(k => k.id === selectedKey) ?? sdkKeys[0]
   const keyPlaceholder = activeKey ? `${activeKey.key_prefix}…` : 'zpi_your_key_here'
-  const hasTraffic = sdkKeys.some((k) => k.last_used_at)
+  const [service, setService] = useState('hello-service')
+  const [environment, setEnvironment] = useState('')
+  const env = activeKey?.env || environment
+  const quality = useQuery<DataQuality>({
+    queryKey: ['apm', 'data-quality', false],
+    queryFn: async () => (await api.get('/apm/data-quality?hours=24')).data,
+    refetchInterval: 30_000,
+  })
+  const storage = quality.data?.stored.find(row => row.service === service.trim() && row.env === env.trim())
 
   const steps: { title: string; body: React.ReactNode }[] = [
     {
@@ -384,7 +405,7 @@ function GettingStartedTab({ keys, onCreateKey }: { keys: IngestKey[]; onCreateK
 export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
 export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer ${keyPlaceholder}"
 export OTEL_SERVICE_NAME="checkout-service"
-export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=prod,service.version=1.4.2"`} />
+export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=${env || "<environment>"},service.version=1.4.2"`} />
         </>
       ),
     },
@@ -407,10 +428,17 @@ export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=prod,service.version=1.4
         "startTimeUnixNano":"'$(date +%s)'000000000",
         "endTimeUnixNano":"'$(date +%s)'100000000",
         "status":{"code":1}}]}]}]}'`} />
-          <p className="mt-2 text-xs text-muted">
-            {hasTraffic
-              ? 'At least one key has authenticated telemetry — the pipeline is live.'
-              : 'No key has authenticated yet. Once one does, its “last used” timestamp appears on the Ingest keys tab.'}
+          <div className="mt-3 grid gap-2 sm:grid-cols-3">
+            <FormField label="Active SDK key"><select className="w-full rounded border border-border bg-surface p-2 text-sm" value={activeKey?.id || ''} onChange={event => setSelectedKey(event.target.value)}>
+              {sdkKeys.map(k => <option key={k.id} value={k.id}>{k.name}</option>)}
+            </select></FormField>
+            <FormField label="Service"><Input value={service} onChange={event => setService(event.target.value)} /></FormField>
+            <FormField label="Environment"><Input disabled={!!activeKey?.env} value={env} onChange={event => setEnvironment(event.target.value)} /></FormField>
+          </div>
+          <p role="status" className="mt-2 text-xs text-muted">
+            {quality.isError ? 'Storage check unavailable' : !activeKey ? 'No active SDK key' : !env.trim() || !service.trim() ? 'Select a service and environment'
+              : storage ? `${storage.spans} stored spans · ${storage.transactions} incoming transactions in 15m across all producers for this service and environment`
+                : 'No stored spans verified for this service and environment in 15m'}
           </p>
         </>
       ),
@@ -610,10 +638,12 @@ interface DataQuality {
     flushes: number; reject_rate: number; queue_depth: number | null
     series: { t: string; accepted: number; rejected: number; dropped: number }[]
   }
-  services: { name: string; health: string; last_seen_at: string | null; silent_for_s: number | null; reporting: boolean }[]
+  stored: { service: string; env: string; spans: number; transactions: number }[]
+  services: { name: string; env: string; transactions_15m: number; spans_15m: number; health: string; last_seen_at: string | null; silent_for_s: number | null; reporting: boolean }[]
   agent_forwarders: {
     agent_id: string; hostname: string; agent_status: string
-    enabled?: boolean; failed?: boolean; spans_forwarded_1m?: number
+    fresh: boolean; gateway_healthy: boolean | null; discovered?: number; instrumented?: number; receiving_apps: number
+    enabled?: boolean; failed?: number; spans_forwarded_1m?: number
     export_errors_1m?: number; spool_depth_spans?: number; last_error?: string
   }[]
   health: 'ok' | 'issues'
@@ -632,10 +662,31 @@ function DqStat({ label, value, tone }: { label: string; value: React.ReactNode;
   )
 }
 
+function ApmHistory() {
+  const query = useQuery<{ changes: { id: string; hostname: string; service: string; env: string; command: string; status: string; created_at: string }[]
+    review: { id: string; service: string; env: string; requested: string; requested_env: string; deployed_at: string }[] }>({
+    queryKey: ['apm','history'], queryFn: async () => (await api.get('/apm/instrumentation-history')).data,
+  })
+  if (query.isError) return <p className="text-danger">{apiErrorMessage(query.error)}</p>
+  if (!query.data) return <p>Loading changes…</p>
+  return <Card><CardHeader><CardTitle>Deployment review</CardTitle></CardHeader>
+    <CardContent className="space-y-3 text-sm">
+      <p className="text-muted">Potential mismatches among the latest 500 agent deployments. Confirm the mapping at deployment time before correcting history.</p>
+      {!query.data.review.length && <p>No mismatches found with a prior successful command.</p>}
+      {query.data.review.map(x => <p className="text-warning" key={x.id}>{relativeTime(x.deployed_at)} · {x.service} / {x.env} · requested {x.requested} / {x.requested_env}</p>)}
+      <h4 className="font-medium">Latest instrumentation commands</h4>
+      <Table><THead><Tr><Th>Host</Th><Th>Service</Th><Th>Environment</Th><Th>Command</Th><Th>Result</Th><Th>Submitted</Th></Tr></THead>
+        <TBody>{query.data.changes.map(c => <Tr key={c.id}><Td>{c.hostname}</Td><Td>{c.service || '—'}</Td><Td>{c.env || '—'}</Td><Td>{c.command}</Td><Td>{c.status}</Td><Td>{relativeTime(c.created_at)}</Td></Tr>)}</TBody>
+      </Table>
+    </CardContent>
+  </Card>
+}
+
 function DataQualityCard() {
+  const [all, setAll] = useState(false)
   const q = useQuery<DataQuality>({
-    queryKey: ['apm', 'data-quality'],
-    queryFn: async () => (await api.get('/apm/data-quality?hours=24')).data,
+    queryKey: ['apm', 'data-quality', all],
+    queryFn: async () => (await api.get(`/apm/data-quality?hours=24&include_disabled=${all}`)).data,
     refetchInterval: 30000,
   })
   const d = q.data
@@ -665,7 +716,7 @@ function DataQualityCard() {
                 ? 'border-success/30 bg-success/10 text-success'
                 : 'border-warning/40 bg-warning/10 text-warning'}`}>
               {d.health === 'ok'
-                ? <><Check className="h-4 w-4 shrink-0" /> Telemetry pipeline healthy — no data-quality issues in the last 24h.</>
+                ? <><Check className="h-4 w-4 shrink-0" /> No current pipeline warnings. Check each application below.</>
                 : <div>{d.issues.map((i, n) => <div key={n}>• {i}</div>)}</div>}
             </div>
 
@@ -687,23 +738,20 @@ function DataQualityCard() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {d.services.map((s) => (
-                    <span key={s.name} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
+                    <span key={JSON.stringify([s.name, s.env])} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${
                       s.reporting
                         ? 'border-border bg-surface2 text-text2'
                         : 'border-danger/40 bg-danger/10 text-danger'}`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${s.reporting ? 'bg-success' : 'bg-danger'}`} />
-                      {s.name}
-                      <span className="text-muted">
-                        {s.silent_for_s == null ? 'never seen'
-                          : s.silent_for_s < 120 ? 'live'
-                          : `${Math.round(s.silent_for_s / 60)}m ago`}
-                      </span>
+                      {s.name} · {s.env || 'unassigned'}
+                      <span className="text-muted">{s.transactions_15m} incoming · {s.spans_15m} spans in 15m</span>
                     </span>
                   ))}
                 </div>
               </div>
             )}
 
+            <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={all} onChange={event => setAll(event.target.checked)} />Include disabled agents</label>
             {d.agent_forwarders.length > 0 && (
               <div>
                 <div className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">
@@ -712,7 +760,7 @@ function DataQualityCard() {
                 <Table>
                   <THead>
                     <Tr>
-                      <Th>Host</Th><Th>State</Th>
+                      <Th>Host</Th><Th>Agent</Th><Th>Gateway</Th><Th>Runtimes</Th><Th>Instrumented</Th><Th>Apps with incoming requests · 15m</Th><Th>Delivery</Th>
                       <Th className="text-right">Spans/min</Th>
                       <Th className="text-right">Export errors</Th>
                       <Th className="text-right">Spool</Th>
@@ -723,13 +771,12 @@ function DataQualityCard() {
                     {d.agent_forwarders.map((f) => (
                       <Tr key={f.agent_id}>
                         <Td className="font-medium text-text">{f.hostname}</Td>
-                        <Td>
-                          {f.failed
-                            ? <Badge variant="danger">Failed</Badge>
-                            : f.enabled
-                              ? <Badge variant="success">Forwarding</Badge>
-                              : <Badge variant="outline">Off</Badge>}
-                        </Td>
+                        <Td>{f.agent_status}</Td>
+                        <Td>{!f.enabled ? 'Off' : f.gateway_healthy == null ? 'Unknown' : f.gateway_healthy ? 'Healthy' : 'Unhealthy'}</Td>
+                        <Td>{f.discovered ?? '—'}</Td>
+                        <Td>{f.instrumented ?? '—'}{f.failed ? <span className="text-danger"> · {f.failed} failed</span> : null}</Td>
+                        <Td>{f.receiving_apps || 'None verified'}</Td>
+                        <Td>{!f.enabled ? 'Off' : !f.fresh ? 'Unknown' : f.export_errors_1m ? 'Export errors' : f.spans_forwarded_1m ? 'Forwarding' : 'Idle'}</Td>
                         <Td className="text-right tabular-nums">{f.spans_forwarded_1m ?? '—'}</Td>
                         <Td className={`text-right tabular-nums ${f.export_errors_1m ? 'text-danger' : ''}`}>
                           {f.export_errors_1m ?? '—'}
@@ -1094,14 +1141,15 @@ function RumConfigFields({ state, set, errors }: {
   )
 }
 
-function CopyOnceDialog({ value, lastUsedAt = null, onClose }: {
+function CopyOnceDialog({ value, evidence, onClose }: {
   value: CreatedKeyConfig | string | null
-  lastUsedAt?: string | null
+  evidence?: IngestKey
   onClose: () => void
 }) {
   const [copied, setCopied] = useState<'key' | 'snippet' | null>(null)
   const created = typeof value === 'string' ? null : value
   const plaintext = typeof value === 'string' ? value : value?.key ?? ''
+  const storedAt = evidence?.collection?.stored_at
   const isRum = created?.kind === 'rum' && !!created.rum_options
   const snippet = created && isRum ? buildRumSnippet(plaintext, created.application_id, created.rum_options) : ''
   const copy = async (text: string, target: 'key' | 'snippet') => {
@@ -1141,12 +1189,12 @@ function CopyOnceDialog({ value, lastUsedAt = null, onClose }: {
               </div>
               <pre className="max-h-72 overflow-auto rounded-md border border-border bg-surface2/60 p-3 text-xs leading-relaxed text-text"><code>{snippet}</code></pre>
             </div>
-            <div className={`mt-3 rounded-md border px-3 py-2 text-sm ${lastUsedAt
+            <div className={`mt-3 rounded-md border px-3 py-2 text-sm ${storedAt
               ? 'border-success/30 bg-success/10 text-success'
               : 'border-warning/30 bg-warning/10 text-warning'}`} role="status" aria-live="polite">
-              {lastUsedAt
-                ? <span className="flex items-center gap-2"><Check className="h-4 w-4" /> Data flow verified · last event {relativeTime(lastUsedAt)}</span>
-                : <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Waiting for the first browser event…</span>}
+              {storedAt
+                ? <span className="flex items-center gap-2"><Check className="h-4 w-4" /> Stored browser event · {relativeTime(storedAt)}</span>
+                : <span className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {evidence?.collection?.reason || (evidence?.last_used_at ? 'Authenticated · waiting for stored events' : 'Waiting for the first stored browser event…')}</span>}
             </div>
             <p className="mt-2 text-xs text-muted">
               ZenPlus automatically batches events, retries transient failures, respects consent, strips URL queries and fragments, and never captures input values. Revoke and replace this key if its permitted origin or application changes.
@@ -1177,7 +1225,7 @@ function CopyOnceDialog({ value, lastUsedAt = null, onClose }: {
           </div>
         </details>
         <DialogFooter>
-          <Button onClick={() => { setCopied(null); onClose() }}>{lastUsedAt ? 'Done' : isRum ? 'I’ll verify later' : 'Done'}</Button>
+          <Button onClick={() => { setCopied(null); onClose() }}>{storedAt ? 'Done' : isRum ? 'I’ll verify later' : 'Done'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

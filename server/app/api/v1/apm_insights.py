@@ -18,7 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1.apm_services import _covered_seconds, _window
+from app.api.v1.apm_services import _covered_seconds, _window, service_environment
 from app.core.database import get_ch_client, get_db
 from app.core.security import get_current_user
 from app.models.user import User
@@ -174,19 +174,21 @@ class TraceLogLine(BaseModel):
 @router.get("/services/{name}/heatmap", response_model=HeatmapResponse)
 async def service_latency_heatmap(
     name: str,
+    env: str | None = None,
     range_: Optional[str] = Query("1h", alias="range"),
     from_ms: Optional[int] = None,
     to_ms: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    del user
+    env = await service_environment(db, user, name, env)
     frm, to = _window(from_ms, to_ms, range_)
     win_s = int(_covered_seconds(frm, to))
     bucket_s = bucket_for(win_s)
     labels = latency_bucket_labels()
     n_buckets = len(labels)
     expr = latency_bucket_expr()
-    params = {"frm": frm, "to": to, "svc": name, "bs": bucket_s}
+    params = {"frm": frm, "to": to, "svc": name, "env": env, "bs": bucket_s}
 
     def run():
         sql = f"""
@@ -195,7 +197,7 @@ async def service_latency_heatmap(
                 {expr} AS b,
                 count() AS c
             FROM zenplus.apm_spans
-            WHERE service_name = {{svc:String}}
+            WHERE service_name = {{svc:String}} AND env = {{env:String}}
               AND timestamp >= fromUnixTimestamp64Milli({{frm:Int64}})
               AND timestamp <  fromUnixTimestamp64Milli({{to:Int64}})
               AND span_kind_str IN {ENTRY_KIND_STR}
@@ -228,15 +230,17 @@ async def service_latency_heatmap(
 @router.get("/services/{name}/exemplar", response_model=ExemplarResponse)
 async def service_exemplar(
     name: str,
+    env: str | None = None,
     at_ms: int = Query(..., description="unix ms of the chart/heatmap cell"),
     metric: str = Query("p95", pattern="^(p95|p50|error|rps)$"),
     target_ms: Optional[float] = Query(None, description="latency to match, from heatmap bucket"),
     range_: Optional[str] = Query("1h", alias="range"),
     from_ms: Optional[int] = None,
     to_ms: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    del user
+    env = await service_environment(db, user, name, env)
     frm, to = _window(from_ms, to_ms, range_)
     bucket_s = bucket_for(int(_covered_seconds(frm, to)))
     half = max(int(bucket_s * 500), 30_000)
@@ -254,13 +258,13 @@ async def service_exemplar(
     elif metric == "rps":
         extra = ""
         order = "timestamp DESC"
-    params = {"svc": name, "frm": b_from, "to": b_to, "target": target}
+    params = {"svc": name, "env": env, "frm": b_from, "to": b_to, "target": target}
 
     def run():
         sql = f"""
             SELECT trace_id, name, duration_nano / 1e6, has_error, timestamp, http_status_code
             FROM zenplus.apm_spans
-            WHERE service_name = {{svc:String}}
+            WHERE service_name = {{svc:String}} AND env = {{env:String}}
               AND timestamp >= fromUnixTimestamp64Milli({{frm:Int64}})
               AND timestamp <  fromUnixTimestamp64Milli({{to:Int64}})
               AND span_kind_str IN {ENTRY_KIND_STR}
@@ -342,13 +346,14 @@ async def trace_facets(
 @router.get("/services/{name}/deployments")
 async def service_deployments(
     name: str,
+    env: str | None = None,
     range_: Optional[str] = Query("7d", alias="range"),
     from_ms: Optional[int] = None,
     to_ms: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    del user
+    env = await service_environment(db, user, name, env)
     frm, to = _window(from_ms, to_ms, range_)
     items: list[DeploymentMarker] = []
     frm_dt = datetime.fromtimestamp(frm / 1000, tz=timezone.utc)
@@ -358,11 +363,12 @@ async def service_deployments(
         SELECT d.version, d.git_sha, d.deployed_at, d.metadata
         FROM apm_deployments d
         JOIN apm_services s ON s.id = d.service_id
-        WHERE s.name = :name
+        JOIN apm_environments e ON e.id = s.env_id AND e.id = d.env_id
+        WHERE s.name = :name AND e.name = :env
           AND d.deployed_at >= :frm
           AND d.deployed_at <  :to
         ORDER BY d.deployed_at
-    """), {"name": name, "frm": frm_dt, "to": to_dt})).mappings().all()
+    """), {"name": name, "env": env, "frm": frm_dt, "to": to_dt})).mappings().all()
     for r in pg_rows:
         items.append(DeploymentMarker(
             version=r["version"] or "(unset)",
@@ -381,7 +387,7 @@ async def service_deployments(
                 max(timestamp) AS last_seen,
                 uniqExact(trace_id) AS traces
             FROM zenplus.apm_spans
-            WHERE service_name = {svc:String}
+            WHERE service_name = {svc:String} AND env = {env:String}
               AND timestamp >= fromUnixTimestamp64Milli({frm:Int64})
               AND timestamp <  fromUnixTimestamp64Milli({to:Int64})
               AND span_kind_str IN ('SERVER','CONSUMER')
@@ -389,7 +395,7 @@ async def service_deployments(
             ORDER BY first_seen
         """
         out = []
-        for r in _ch().query(sql, parameters={"svc": name, "frm": frm, "to": to}).result_rows:
+        for r in _ch().query(sql, parameters={"svc": name, "env": env, "frm": frm, "to": to}).result_rows:
             out.append(DeploymentMarker(
                 version=str(r[0]),
                 first_seen=_iso(r[1]),
@@ -418,45 +424,16 @@ async def service_deployments(
 @router.get("/services/{name}/hosts")
 async def service_hosts(
     name: str,
+    env: str | None = None,
     active_hours: int = Query(168, ge=1, le=720),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    del user
-    rows = (await db.execute(text("""
-        SELECT p.id, p.pid, p.runtime, p.runtime_version, p.exe_path,
-               p.service_name_guess, p.instrumentation_state, p.last_seen_at,
-               p.iis_site, p.windows_service,
-               a.hostname,
-               COALESCE(NULLIF(s.display_name, ''), a.hostname) AS server_name,
-               COALESCE(host(s.primary_ip), host(a.last_ip)) AS server_ip
-        FROM apm_agent_processes p
-        JOIN agents a ON a.id = p.agent_id
-        LEFT JOIN servers s ON s.id = p.server_id
-        WHERE p.last_seen_at >= NOW() - make_interval(hours => :hours)
-          AND (
-                p.service_name_guess = :name
-             OR p.iis_site = :name
-             OR p.windows_service = :name
-             OR p.iis_app_pool = :name
-          )
-        ORDER BY p.last_seen_at DESC
-        LIMIT 50
-    """), {"name": name, "hours": active_hours})).mappings().all()
-
-    def traces():
-        sql = """
-            SELECT max(timestamp), countIf(timestamp >= now() - INTERVAL 15 MINUTE)
-            FROM zenplus.apm_spans
-            WHERE service_name = {svc:String}
-              AND timestamp >= now() - INTERVAL 24 HOUR
-        """
-        r = _ch().query(sql, parameters={"svc": name}).result_rows
-        if not r:
-            return None, 0
-        return _iso(r[0][0]) if r[0][0] else None, int(r[0][1] or 0)
-
-    last_trace, traces_15m = await asyncio.to_thread(traces)
+    env = await service_environment(db, user, name, env)
+    from app.api.v1.apm_agents import list_agent_processes
+    inventory = await list_agent_processes(server_id=None, active_hours=active_hours, db=db, user=user)
+    rows = [p for p in inventory if p["configured_service_name"] == name
+            and p["configured_environment"] == env][:50]
     processes = [
         HostProcess(
             id=str(r["id"]),
@@ -470,12 +447,12 @@ async def service_hosts(
             service_name_guess=r["service_name_guess"] or "",
             instrumentation_state=r["instrumentation_state"] or "none",
             last_seen_at=_iso(r["last_seen_at"]),
-            last_trace_at=last_trace,
-            traces_15m=traces_15m,
+            last_trace_at=_iso(r["last_trace_at"]) if r["last_trace_at"] else None,
+            traces_15m=r["traces_15m"] if r["telemetry_status"] == "receiving" else 0,
         ).model_dump()
         for r in rows
     ]
-    return {"processes": processes, "last_trace_at": last_trace, "traces_15m": traces_15m}
+    return {"processes": processes}
 
 
 # ── correlated logs (span events + exceptions) ───────────────────────────────

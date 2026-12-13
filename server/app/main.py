@@ -33,6 +33,7 @@ from app.api.v1 import sensor_api, monitoring_sites
 from app.api.v1 import agents as agents_runtime_api
 from app.api.v1 import servers as servers_admin_api
 from app.api.v1 import apm as apm_control_api
+from app.api.v1 import apm_applications, apm_jvm
 from app.api.v1 import apm_agents as apm_agents_api
 from app.api.v1 import apm_ingest as apm_ingest_api
 from app.api.v1 import apm_traces as apm_traces_api
@@ -206,6 +207,7 @@ def create_app() -> FastAPI:
     app.include_router(apm_agents_api.router, prefix="/api/v1")
     app.include_router(apm_agents_api.admin_router, prefix="/api/v1", dependencies=[policy("apm")])
     # APM control plane (ingest keys, enrollment tokens) under /api/v1/apm/*
+    app.include_router(apm_applications.router, prefix="/api/v1", dependencies=[policy("apm")])
     app.include_router(apm_control_api.router, prefix="/api/v1", dependencies=[policy("apm")])
     # APM trace explorer + waterfall under /api/v1/apm/traces
     app.include_router(apm_traces_api.router, prefix="/api/v1", dependencies=[policy("apm")])
@@ -222,7 +224,8 @@ def create_app() -> FastAPI:
     # APM deep-dive (heatmap, exemplars, facets, deployments, hosts, logs)
     app.include_router(apm_insights_api.router, prefix="/api/v1", dependencies=[policy("apm")])
     # APM OTLP receiver mounted at ROOT so the path is exactly /v1/traces.
-    app.include_router(apm_ingest_api.router)
+    app.include_router(apm_ingest_api.router, dependencies=[policy("apm", allow_public=True)])
+    app.include_router(apm_jvm.router)
     app.include_router(apm_p3_api.router, dependencies=[policy("apm", allow_public=True)])
 
     app.include_router(system_time_api.router, prefix="/api/v1")

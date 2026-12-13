@@ -52,7 +52,7 @@ export function ServicesPage() {
 
   const saveTags = useMutation({
     mutationFn: async () =>
-      (await api.patch(`/apm/services/${encodeURIComponent(tagTarget!.name)}/meta`, { tags: draftTags })).data,
+      (await api.patch(`/apm/services/${encodeURIComponent(tagTarget!.name)}/meta?env=${encodeURIComponent(tagTarget!.envs[0])}`, { tags: draftTags })).data,
     onSuccess: () => {
       toast.success('Tags updated')
       qc.invalidateQueries({ queryKey: ['apm', 'services'] })
@@ -183,8 +183,8 @@ export function ServicesPage() {
               disabled={!services.length}
               onClick={() => downloadCsv(
                 'apm-services.csv',
-                ['name', 'health', 'rps', 'error_rate', 'p50_ms', 'p95_ms', 'p99_ms', 'apdex', 'requests'],
-                services.map((s) => [s.name, s.health, s.rps, s.error_rate, s.p50_ms, s.p95_ms, s.p99_ms, s.apdex, s.request_count]),
+                ['name', 'environment', 'health', 'rps', 'error_rate', 'p50_ms', 'p95_ms', 'p99_ms', 'apdex', 'requests'],
+                services.map((s) => [s.name, s.envs[0], s.health, s.rps, s.error_rate, s.p50_ms, s.p95_ms, s.p99_ms, s.apdex, s.request_count]),
               )}
             >
               <Download className="h-3.5 w-3.5" /> Export
@@ -249,8 +249,8 @@ export function ServicesPage() {
             </THead>
             <TBody>
               {services.map((s) => (
-                <Tr key={s.name} className="cursor-pointer" tabIndex={0} aria-label={`Open service ${s.name}`}
-                  onClick={() => navigate(`/apm/services/${encodeURIComponent(s.name)}?range=${range}`)}>
+                <Tr key={JSON.stringify([s.name, s.envs[0]])} className="cursor-pointer" tabIndex={0} aria-label={`Open service ${s.name}`}
+                  onClick={() => navigate(`/apm/services/${encodeURIComponent(s.name)}?range=${range}&env=${encodeURIComponent(s.envs[0])}`)}>
                   <Td className="font-medium text-text">
                     <div>{s.name}</div>
                     <div className="text-2xs text-muted">{fmtCount(s.request_count)} requests</div>
@@ -280,7 +280,7 @@ export function ServicesPage() {
                       </Button>
                     </div>
                   </Td>
-                  <Td><DeepLinks service={s.name} range={range} /></Td>
+                  <Td><DeepLinks service={s.name} env={s.envs[0]} range={range} /></Td>
                 </Tr>
               ))}
             </TBody>
@@ -293,7 +293,7 @@ export function ServicesPage() {
           <DialogHeader>
             <DialogTitle>Tags — {tagTarget?.name}</DialogTitle>
           </DialogHeader>
-          <FormField label="Tags" hint="Applies across every environment of this service. Tags drive filtering, alert scoping, and user visibility.">
+          <FormField label="Tags" hint="Applies only to this service in the selected environment. Tags drive filtering, alert scoping, and user visibility.">
             <TagPicker module="apm" value={draftTags} onChange={setDraftTags} autoFocus />
           </FormField>
           <DialogFooter>

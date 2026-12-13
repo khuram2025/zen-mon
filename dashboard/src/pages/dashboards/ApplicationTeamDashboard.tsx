@@ -165,18 +165,18 @@ export function ApplicationTeamDashboard() {
 
   // Fleet trend from the busiest services' RED series (one request per service,
   // merged client-side — same approach as the APM overview).
-  const topNames = useMemo(() => busiest.map((s) => s.name), [busiest])
+  const topNames = useMemo(() => busiest.map((s) => ({ name: s.name, env: s.envs[0] })), [busiest])
   const trends = useQuery<REDPoint[]>({
     queryKey: ['appteam', 'fleet-red', apmRange, topNames],
     enabled: topNames.length > 0,
     refetchInterval: 30_000,
     retry: 1,
     queryFn: async () => {
-      const series = await Promise.all(topNames.map(async (name) =>
-        (await api.get<REDPoint[]>(`/apm/services/${encodeURIComponent(name)}/red?range=${apmRange}`)).data))
+      const series = await Promise.all(topNames.map(async ({ name, env }) =>
+        (await api.get<REDPoint[]>(`/apm/services/${encodeURIComponent(name)}/red?env=${encodeURIComponent(env)}&range=${apmRange}`)).data))
       const merged = new Map<string, { rps: number; reqs: number; errs: number; p95: number }>()
       series.forEach((points, i) => {
-        const svc = list.find((s) => s.name === topNames[i])
+        const svc = busiest[i]
         const bucketReqs = svc && points.length ? svc.request_count / points.length : 0
         points.forEach((p) => {
           const slot = merged.get(p.timestamp) ?? { rps: 0, reqs: 0, errs: 0, p95: 0 }
@@ -317,11 +317,11 @@ export function ApplicationTeamDashboard() {
                 {!attention.length && (
                   <tr><td colSpan={6}><Empty text={list.length ? 'Every service is healthy 🎉' : 'No services reporting — instrument an app via APM Settings'} /></td></tr>
                 )}
-                {attention.map((s) => <ServiceRow key={s.name} s={s} />)}
+                {attention.map((s) => <ServiceRow key={JSON.stringify([s.name, s.envs[0]])} s={s} />)}
                 {attention.length > 0 && attention.length < 4 && busiest
-                  .filter((b) => !attention.some((a) => a.name === b.name))
+                  .filter((b) => !attention.some((a) => a.name === b.name && a.envs[0] === b.envs[0]))
                   .slice(0, 4 - attention.length)
-                  .map((s) => <ServiceRow key={s.name} s={s} dim />)}
+                  .map((s) => <ServiceRow key={JSON.stringify([s.name, s.envs[0]])} s={s} dim />)}
               </tbody>
             </table>
           </div>
@@ -461,7 +461,7 @@ function ServiceRow({ s, dim }: { s: ServiceRED; dim?: boolean }) {
   return (
     <tr className={`border-b border-border/50 transition hover:bg-surface2/40 ${dim ? 'opacity-70' : ''}`}>
       <td className="max-w-[220px] px-4 py-2">
-        <Link to={`/apm/services/${encodeURIComponent(s.name)}`} className="block min-w-0">
+        <Link to={`/apm/services/${encodeURIComponent(s.name)}?env=${encodeURIComponent(s.envs[0])}`} className="block min-w-0">
           <span className="block truncate font-medium text-text">{s.name}</span>
           <span className="block truncate text-2xs text-muted">{s.envs?.join(', ') || '—'}</span>
         </Link>

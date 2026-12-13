@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.agents import _authenticate as authenticate_agent
 from app.api.v1.agents import _strip_bearer
-from app.api.v1.apm import _new_ingest_key, invalidate_ingest_key_cache
+from app.api.v1.apm import _new_ingest_key, invalidate_ingest_key_cache, supporting_runtime
 from app.core.database import get_ch_client, get_db
 from app.core.security import get_current_user, require_permission
 from app.models.user import User
@@ -83,33 +83,50 @@ class DiscoveryAccepted(BaseModel):
 class InstrumentationRequest(BaseModel):
     enabled: bool
     restart: bool = True
+    include_supporting: bool = False
     service_name: Optional[str] = Field(default=None, max_length=255)
-    environment: str = Field(default="prod", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    environment: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
 
 
-async def _record_agent_deployment(db: AsyncSession, *, agent: dict, process: DiscoveredProcess) -> None:
+async def _record_agent_deployment(db: AsyncSession, *, agent: dict, process: DiscoveredProcess) -> bool:
+    # A successful removal supersedes any previous installation. A restart
+    # or failed change says nothing about the effective application identity.
     command = (await db.execute(
         text("""
-            SELECT params FROM agent_commands
-            WHERE agent_id = :agent_id AND command = 'apm_instrument'
+            SELECT command, params, completed_at FROM agent_commands
+            WHERE agent_id = :agent_id AND command IN ('apm_instrument', 'apm_uninstrument')
               AND (params->>'process_key' = :process_key
-                   OR params->>'target_name' = :target_name)
-              AND status = 'completed'
+                   OR (params->>'target_kind' = :target_kind
+                       AND params->>'target_name' = NULLIF(:target_name, '')))
+              AND status = 'succeeded'
             ORDER BY completed_at DESC NULLS LAST, created_at DESC LIMIT 1
         """),
         {"agent_id": agent["id"], "process_key": process.process_key,
-         "target_name": process.windows_service or process.iis_app_pool or ""},
+         "target_kind": "iis_app_pool" if process.iis_app_pool else "windows_service",
+         "target_name": process.iis_app_pool or process.windows_service or ""},
     )).mappings().first()
-    params = dict(command["params"] or {}) if command else {}
-    service_name = str(params.get("service_name") or process.service_name_guess or "").strip()
-    environment = str(params.get("environment") or "prod").strip()
-    if not service_name:
-        return
+    manual = (await db.execute(text("""
+        SELECT s.name, e.name FROM apm_runtime_mappings m
+        JOIN apm_services s ON s.id = m.service_id JOIN apm_environments e ON e.id = s.env_id
+        WHERE m.agent_id = :agent AND m.server_id = :server AND m.process_key = :process
+          AND m.updated_at > COALESCE(CAST(:changed AS timestamptz), '-infinity')
+    """), {"agent": agent["id"], "server": agent["server_id"], "process": process.process_key,
+           "changed": command["completed_at"] if command else None})).first()
+    if manual:
+        params = {"service_name": manual[0], "environment": manual[1]}
+    elif command and command["command"] == "apm_instrument":
+        params = command["params"] or {}
+    else:
+        return False
+    service_name = str(params.get("service_name") or "").strip()
+    environment = str(params.get("environment") or "").strip()
+    if not service_name or not environment:
+        return False
     env = (await db.execute(
         text("SELECT id FROM apm_environments WHERE name = :name"), {"name": environment},
     )).first()
     if not env:
-        return
+        return False
     service_id = (await db.execute(
         text("""
             INSERT INTO apm_services (name, env_id, language, health)
@@ -140,6 +157,7 @@ async def _record_agent_deployment(db: AsyncSession, *, agent: dict, process: Di
          "env_id": env[0], "modified_at": process.artifact_modified_at,
          "metadata": json.dumps(metadata)},
     )
+    return True
 
 
 async def _agent_from_headers(
@@ -308,9 +326,10 @@ async def report_discovery(
             },
         )
         previous_fingerprint = prior_artifacts.get(process.process_key, "")
-        if (process.windows_service and previous_fingerprint and process.artifact_fingerprint
+        if (previous_fingerprint and process.artifact_fingerprint
                 and previous_fingerprint != process.artifact_fingerprint):
-            await _record_agent_deployment(db, agent=agent, process=process)
+            if not await _record_agent_deployment(db, agent=agent, process=process):
+                continue
             await db.execute(
                 text("""
                     UPDATE apm_agent_processes SET last_deployment_at = NOW()
@@ -322,6 +341,45 @@ async def report_discovery(
     return DiscoveryAccepted(
         accepted=len(body.processes), reported_at=datetime.now(timezone.utc)
     )
+
+
+def java_platform(process: dict, parent: dict | None) -> str | None:
+    if process.get("runtime") != "java":
+        return None
+    signatures = (
+        ("WebSphere", ("websphere", "com.ibm.ws.", "wasprofile", "wlp.server")),
+        ("Tomcat", ("tomcat", "catalina.")),
+        ("WebLogic", ("weblogic", "bea.home")),
+        ("JBoss", ("jboss", "wildfly")),
+        ("Spring Boot", ("springboot", "spring.boot", "spring-boot")),
+    )
+    for row in (process, parent or {}):
+        evidence = " ".join(str(row.get(k) or "").lower() for k in
+                            ("exe_path", "cmdline", "windows_service", "service_name_guess", "artifact_path"))
+        for platform, markers in signatures:
+            if any(marker in evidence for marker in markers):
+                return platform
+    return "Java"
+
+
+def _reconcile_pending(item: dict, now: datetime) -> None:
+    """Derive display state without mutating command history or restarting a target."""
+    status = item.get("last_command_status")
+    running = status in {"queued", "sent", "running"}
+    pending = item.get("instrumentation_state") == "pending"
+    issued = item.get("last_command_completed_at") or item.get("last_command_created_at")
+    expiry = item.get("last_command_expires_at")
+    if running and expiry:
+        timeout = expiry <= now
+    else:
+        timeout = not issued or (now - issued).total_seconds() > 900
+    if (running or pending) and (timeout or status in {"failed", "expired", "cancelled"}):
+        item["instrumentation_state"] = "failed"
+        if running:
+            item["last_command_status"] = "expired"
+        item["last_command_error"] = item.get("last_command_error") or (
+            "Change unconfirmed. Check agent connectivity and restart requirements before retrying."
+        )
 
 
 @admin_router.get("/agent-processes")
@@ -358,6 +416,9 @@ async def list_agent_processes(
                    ) AS apm_credential_bound,
                    COALESCE(NULLIF(s.display_name, ''), a.hostname) AS server_name,
                    COALESCE(host(s.primary_ip), host(a.last_ip)) AS server_ip,
+                   manual.name AS manual_service, manual.env AS manual_env,
+                   CASE WHEN effective.command = 'apm_instrument' THEN effective.params END AS effective_params,
+                   latest.expires_at AS last_command_expires_at,
                    latest.id AS last_command_id,
                    latest.status AS last_command_status,
                    latest.command AS last_command,
@@ -370,17 +431,36 @@ async def list_agent_processes(
             JOIN agents a ON a.id = p.agent_id
             LEFT JOIN servers s ON s.id = p.server_id
             LEFT JOIN LATERAL (
-                SELECT c.id, c.status, c.command, c.params, c.created_at, c.completed_at
+                SELECT c.id, c.status, c.command, c.params, c.created_at, c.completed_at, c.expires_at
                 FROM agent_commands c
                 WHERE c.agent_id = p.agent_id
                   AND c.command IN ('apm_instrument','apm_uninstrument','apm_restart_target')
                   AND (c.params->>'process_key' = p.process_key
                      OR (NULLIF(p.iis_app_pool, '') IS NOT NULL
-                         AND c.params->>'target_name' = p.iis_app_pool)
+                         AND c.params->>'target_kind' = 'iis_app_pool' AND c.params->>'target_name' = p.iis_app_pool)
                      OR (NULLIF(p.windows_service, '') IS NOT NULL
-                         AND c.params->>'target_name' = p.windows_service))
+                         AND c.params->>'target_kind' = 'windows_service' AND c.params->>'target_name' = p.windows_service))
                 ORDER BY c.created_at DESC LIMIT 1
             ) latest ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT c.command, c.params, c.completed_at FROM agent_commands c
+                WHERE c.agent_id = p.agent_id AND c.status = 'succeeded'
+                  AND c.command IN ('apm_instrument','apm_uninstrument')
+                  AND (c.params->>'process_key' = p.process_key
+                     OR (NULLIF(p.iis_app_pool, '') IS NOT NULL
+                         AND c.params->>'target_kind' = 'iis_app_pool' AND c.params->>'target_name' = p.iis_app_pool)
+                     OR (NULLIF(p.windows_service, '') IS NOT NULL
+                         AND c.params->>'target_kind' = 'windows_service' AND c.params->>'target_name' = p.windows_service))
+                ORDER BY c.completed_at DESC NULLS LAST, c.created_at DESC LIMIT 1
+            ) effective ON TRUE
+            LEFT JOIN LATERAL (
+                SELECT svc.name, env.name AS env FROM apm_runtime_mappings m
+                JOIN apm_services svc ON svc.id = m.service_id
+                JOIN apm_environments env ON env.id = svc.env_id
+                WHERE m.agent_id = p.agent_id AND m.server_id = p.server_id
+                  AND m.process_key = p.process_key
+                  AND (effective.completed_at IS NULL OR m.updated_at > effective.completed_at)
+            ) manual ON TRUE
             LEFT JOIN agent_command_results result ON result.command_id = latest.id
             WHERE (CAST(:server_id AS uuid) IS NULL
                    OR p.server_id = CAST(:server_id AS uuid))
@@ -399,42 +479,67 @@ async def list_agent_processes(
             SELECT JSONExtractString(resource, 'zenplus.agent_id') AS agent_id,
                    JSONExtractString(resource, 'zenplus.server_id') AS server_id,
                    service_name, env, max(timestamp) AS last_trace_at,
-                   countIf(timestamp >= now() - INTERVAL 15 MINUTE) AS traces_15m
+                   uniqExactIf(trace_id, timestamp >= now() - INTERVAL 15 MINUTE) AS traces_15m,
+                   countIf(timestamp >= now() - INTERVAL 15 MINUTE) AS spans_15m,
+                   countIf(timestamp >= now() - INTERVAL 15 MINUTE
+                           AND span_kind_str IN ('SERVER', 'CONSUMER')) AS transactions_15m
             FROM zenplus.apm_spans
-            WHERE timestamp >= now() - INTERVAL 24 HOUR
+            WHERE timestamp >= now() - INTERVAL 24 HOUR AND timestamp <= now64(9)
               AND JSONExtractString(resource, 'zenplus.agent_id') != ''
               AND JSONExtractString(resource, 'zenplus.server_id') != ''
             GROUP BY agent_id, server_id, service_name, env
         """).result_rows
 
+    available = True
     trace_rows = []
     try:
         trace_rows = await asyncio.to_thread(_trace_health)
     except Exception:
+        available = False
         logger.warning("APM first-trace health query failed", exc_info=True)
     trace_health = {
-        (str(r[0]), str(r[1]), str(r[2]), str(r[3])): (r[4], int(r[5]))
+        (str(r[0]), str(r[1]), str(r[2]), str(r[3])): (r[4], int(r[5]), int(r[6]), int(r[7]))
         for r in trace_rows
     }
+    by_pid = {(str(p.get("agent_id")), str(p.get("server_id")), p.get("pid")): p
+              for p in output if p.get("pid")}
     for item in output:
-        command_params = item.get("last_command_params") or {}
-        service_name = str(command_params.get("service_name") or item.get("service_name_guess") or "")
-        environment = str(command_params.get("environment") or "prod")
+        parent = by_pid.get((str(item["agent_id"]), str(item["server_id"]), item.get("ppid")))
+        if parent and abs((item["last_seen_at"] - parent["last_seen_at"]).total_seconds()) > 120:
+            parent = None
+        item["java_platform"] = java_platform(item, parent)
+        item["parent_runtime"] = parent["runtime"] if parent else None
+        item.pop("cmdline", None)
+        item.pop("last_command_output", None)
+        command_params = item.pop("effective_params", None) or {}
+        if item.get("manual_service"):
+            command_params = {"service_name": item["manual_service"], "environment": item["manual_env"]}
+        item["mapping"] = "manual" if item.get("manual_service") else "managed" if command_params else None
+        service_name = str(command_params.get("service_name") or "").strip()
+        environment = str(command_params.get("environment") or "").strip()
+        _reconcile_pending(item, datetime.now(timezone.utc))
         trace_key = (
             str(item.get("agent_id") or ""),
             str(item.get("server_id") or ""),
             service_name,
             environment,
         )
-        last_trace, traces_15m = trace_health.get(trace_key, (None, 0))
+        last_trace, traces_15m, spans, transactions = trace_health.get(trace_key, (None, 0, 0, 0))
+        item["spans_15m"] = spans
+        item["transactions_15m"] = transactions
         item["configured_service_name"] = service_name
         item["configured_environment"] = environment
+        item["supporting"] = supporting_runtime(item)
         item["last_trace_at"] = last_trace
         item["traces_15m"] = traces_15m
         # A controller-owned credential and exact trace resource binding are
         # both required.  Service/env names are not identities: cloned hosts
         # commonly share values such as "DefaultAppPool".
-        if not item.get("apm_credential_bound"):
+        if not service_name or not environment:
+            item["telemetry_status"] = "unmapped"
+        elif not available:
+            item["telemetry_status"] = "unknown"
+        elif not item.get("apm_credential_bound"):
             item["telemetry_status"] = "credential_missing"
         elif traces_15m:
             item["telemetry_status"] = "receiving"
@@ -480,6 +585,14 @@ async def set_process_instrumentation(
     if required_capability not in capabilities:
         raise HTTPException(409, f"This host requires ZenPlus Agent {minimum_version} or newer for this managed runtime")
 
+    if body.enabled and not (body.service_name or "").strip():
+        raise HTTPException(422, "Enter a service name")
+    if body.enabled and supporting_runtime(process) and not body.include_supporting:
+        raise HTTPException(409, "Explicit approval is required to instrument a supporting process")
+    if body.enabled and (not body.environment or not (await db.execute(
+        text("SELECT 1 FROM apm_environments WHERE name = :env"), {"env": body.environment},
+    )).first()):
+        raise HTTPException(422, "Select a registered environment before enabling instrumentation")
     command = "apm_instrument" if body.enabled else "apm_uninstrument"
     active = (await db.execute(
         text("""
@@ -526,7 +639,7 @@ async def set_process_instrumentation(
         db, actor=user,
         action="apm.instrumentation.enable" if body.enabled else "apm.instrumentation.disable",
         resource_type="apm_agent_process", resource_id=str(process_id),
-        metadata={"command_id": str(command_id[0]),
+        metadata={"command_id": str(command_id[0]), "include_supporting": body.include_supporting,
                   "agent_id": str(process["agent_id"]),
                   "server_id": str(process["server_id"]),
                   "target_kind": target_kind, "target_name": target_name,

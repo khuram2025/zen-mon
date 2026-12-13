@@ -785,6 +785,41 @@ async def rum_preflight(request: Request, db: AsyncSession = Depends(get_db)):
         raise
 
 
+async def _collection_stamp(key_id, **fields: str) -> None:
+    """Shared, short-lived diagnostic evidence. Never store raw payloads or errors."""
+    try:
+        client = await _redis_client()
+        if client is None:
+            return
+        name = f"zp:rum:collection:{key_id}"
+        pipe = client.pipeline(transaction=True)
+        pipe.hset(name, mapping=fields)
+        pipe.expire(name, 86400)
+        await pipe.execute()
+    except Exception:
+        # Diagnostics are optional. A cache outage cannot reject a valid batch.
+        return
+
+
+async def collection_evidence(keys) -> None:
+    active = [k for k in keys if k.kind == "rum" and k.enabled and not k.revoked_at]
+    if not active:
+        return
+    try:
+        client = await _redis_client()
+        if client is None:
+            return
+        pipe = client.pipeline(transaction=False)
+        for key in active:
+            pipe.hgetall(f"zp:rum:collection:{key.id}")
+        for key, fields in zip(active, await pipe.execute(), strict=True):
+            key.collection = {k: v for k, v in fields.items() if k in {
+                "accepted_at", "stored_at", "rejected_at", "reason", "sdk_version"
+            }}
+    except Exception:
+        return
+
+
 @router.post("/api/v1/apm/rum/ingest")
 async def ingest_rum(request: Request, db: AsyncSession = Depends(get_db)):
     try:
@@ -806,6 +841,16 @@ async def _ingest_rum(request: Request, db: AsyncSession):
         _HEALTH["rejected"] += len(events)
         raise HTTPException(400, "A RUM batch must use one client token")
     key = await authenticate_ingest_key(token, db, kind="rum")
+    try:
+        return await _collect_authenticated(request, key, events)
+    except HTTPException as exc:
+        reason = {400: "Invalid batch or timestamp", 403: "Origin or application mismatch",
+                  429: "Quota exceeded", 503: "Storage unavailable"}.get(exc.status_code, "Batch rejected")
+        await _collection_stamp(key["id"], rejected_at=datetime.now(timezone.utc).isoformat(), reason=reason)
+        raise
+
+
+async def _collect_authenticated(request: Request, key: dict, events: list[RumEvent]):
     if not key.get("application_id"):
         _HEALTH["rejected"] += len(events)
         raise HTTPException(403, "Legacy RUM key must be replaced with an application-bound key")
@@ -837,6 +882,7 @@ async def _ingest_rum(request: Request, db: AsyncSession):
     fresh = await _dedupe(key["id"], events)
     duplicates = len(events) - len(fresh)
     _HEALTH["duplicates"] += duplicates
+    accepted_at = datetime.now(timezone.utc).isoformat()
     if fresh:
         rows = [prepared[id(event)] for event in fresh]
         identities = [_dedupe_identity(key["id"], event) for event in fresh]
@@ -894,6 +940,9 @@ async def _ingest_rum(request: Request, db: AsyncSession):
                 "RUM storage is temporarily unavailable",
                 headers={"Retry-After": "1", **_cors(origin)},
             ) from exc
+        await _collection_stamp(key["id"], accepted_at=accepted_at,
+                                stored_at=datetime.now(timezone.utc).isoformat(),
+                                sdk_version=fresh[-1].sdk_version or "legacy")
         _HEALTH["accepted"] += len(fresh)
         _HEALTH["batches"] += 1
         _HEALTH_META["last_event_at"] = datetime.now(timezone.utc)

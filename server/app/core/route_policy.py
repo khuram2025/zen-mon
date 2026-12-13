@@ -86,6 +86,7 @@ PUBLIC_ROUTES: frozenset[str] = frozenset({
     "/api/v1/agents/apm/enroll",
     "/api/v1/agents/apm/discovery",
     "/v1/traces",
+    "/api/v1/apm/jvm/metrics",
     "/api/v1/apm/rum/sdk.js",
     "/api/v1/apm/rum/ingest",
     "/v1development/profiles",
@@ -183,6 +184,19 @@ def module_access(
         template = route_template(request)
         if template in PUBLIC_ROUTES or template in SELF_ROUTES or template.startswith(SELF_PREFIXES):
             return user
+        # Scoped viewers may only use APM endpoints which enforce the
+        # exact service/environment pair. Fleet data, raw RUM, shared traces and
+        # mutations remain closed until ownership can be proven for each.
+        if label == "apm" and (request.method != "GET" or template not in {
+            "/api/v1/apm/applications", "/api/v1/apm/applications/{service_id}",
+            "/api/v1/apm/services", "/api/v1/apm/service-map",
+            "/api/v1/apm/services/{name}", "/api/v1/apm/services/{name}/red",
+            "/api/v1/apm/services/{name}/operations", "/api/v1/apm/services/{name}/heatmap",
+            "/api/v1/apm/services/{name}/deployments",
+        }):
+            from app.core.scoping import visible_tags
+            if await visible_tags(db, user) is not None:
+                raise HTTPException(403, "This APM view requires unrestricted application access")
         if has_explicit_guard(request.scope.get("route")):
             return user  # the route's own guard is the precise check
         needed = read if request.method in SAFE_METHODS else write

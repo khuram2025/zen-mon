@@ -214,6 +214,7 @@ class IngestKeyResponse(BaseModel):
     application_id: Optional[str] = None
     enabled: bool
     last_used_at: Optional[datetime] = None
+    collection: dict[str, str] | None = None
     revoked_at: Optional[datetime] = None
     created_at: datetime
     rum_options: Optional[RumSdkOptions] = None
@@ -332,7 +333,10 @@ async def list_ingest_keys(
         ORDER BY k.created_at DESC
         """
     ))).mappings().all()
-    return [_key_row_to_response(dict(r)) for r in rows]
+    from app.api.v1.rum import collection_evidence
+    keys = [_key_row_to_response(dict(r)) for r in rows]
+    await collection_evidence(keys)
+    return keys
 
 
 @router.post("/ingest-keys", response_model=IngestKeyCreated, status_code=201)
@@ -631,9 +635,19 @@ async def revoke_enrollment_token(
 
 # ── Data quality (ingest health, service freshness, agent forwarders) ────────
 
+def supporting_runtime(row: dict) -> bool:
+    for field in ("windows_service", "service_name_guess", "configured_service_name"):
+        name = str(row.get(field) or "").strip().lower()
+        if name in {"msiserver", "msiexec", "msiexec.exe", "windows installer", "agent.listener",
+                    "agent.worker", "agentservice"} or name.startswith(("vstsagent.", "vsoagent.")):
+            return True
+    return False
+
+
 @router.get("/data-quality")
 async def data_quality(
     hours: int = 24,
+    include_disabled: bool = False,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -682,44 +696,87 @@ async def data_quality(
     from app.api.v1 import apm_ingest as _ingest_mod
     ingest["queue_depth"] = _ingest_mod._queue.qsize() if _ingest_mod._queue else None
 
+    def recent_storage():
+        from app.core.database import get_ch_client
+        return get_ch_client().query("""
+            SELECT service_name, env, count(), countIf(span_kind_str IN ('SERVER', 'CONSUMER')),
+                   max(timestamp)
+            FROM zenplus.apm_spans
+            WHERE timestamp >= now() - INTERVAL 15 MINUTE AND timestamp <= now64(9)
+            GROUP BY service_name, env ORDER BY count() DESC LIMIT 10000
+        """).result_rows
+
+    stored = await _asyncio.to_thread(recent_storage)
+    counts = {(name, env): (n, incoming) for name, env, n, incoming, *_ in stored}
     services = [
         {
-            "name": r["name"], "health": r["health"],
+            "name": r["name"], "env": r["env"], "health": r["health"],
+            "spans_15m": counts.get((r["name"], r["env"]), (0, 0))[0],
+            "transactions_15m": counts.get((r["name"], r["env"]), (0, 0))[1],
             "last_seen_at": r["last_seen_at"].isoformat() if r["last_seen_at"] else None,
             "silent_for_s": int(r["silent_s"]) if r["silent_s"] is not None else None,
-            "reporting": (r["silent_s"] or 0) < 600 if r["silent_s"] is not None else False,
+            "reporting": counts.get((r["name"], r["env"]), (0, 0))[1] > 0,
         }
         for r in (await db.execute(text("""
-            SELECT name, health, last_seen_at,
+            SELECT s.name, e.name AS env, s.health, last_seen_at,
                    EXTRACT(EPOCH FROM (NOW() - last_seen_at)) AS silent_s
-            FROM apm_services ORDER BY last_seen_at DESC NULLS LAST
+            FROM apm_services s LEFT JOIN apm_environments e ON s.env_id = e.id ORDER BY last_seen_at DESC NULLS LAST
         """))).mappings().all()
     ]
 
     forwarders = [
         {
             "agent_id": str(r["id"]), "hostname": r["hostname"],
+            "gateway_healthy": ((r["apm_status"] or {}).get("gateway") or {}).get("healthy")
+                               if r["fresh"] else None,
+            "fresh": bool(r["fresh"]),
             "agent_status": r["status"], "clock_skew_s": r["clock_skew_s"],
             **{k: (r["apm_status"] or {}).get(k) for k in
-               ("enabled", "failed", "spans_forwarded_1m", "export_errors_1m",
+               ("enabled", "failed", "discovered", "instrumented", "spans_forwarded_1m", "export_errors_1m",
                 "spool_depth_spans", "dropped_spans_total", "last_error")},
         }
         for r in (await db.execute(text("""
-            SELECT id, hostname, status, clock_skew_s, apm_status
-            FROM agents WHERE apm_status IS NOT NULL ORDER BY hostname
-        """))).mappings().all()
+            SELECT id, hostname, status, clock_skew_s, apm_status,
+                   status = 'online' AND last_heartbeat_at >= NOW() - INTERVAL '5 minutes' AS fresh
+            FROM agents WHERE apm_status IS NOT NULL
+              AND (:all_agents OR (status <> 'disabled' AND apm_status->>'enabled' = 'true'))
+            ORDER BY hostname
+        """), {"all_agents": include_disabled})).mappings().all()
     ]
+
+    # Attribute requests only to a credential-bound, mapped runtime.
+    from app.api.v1.apm_agents import list_agent_processes
+    inventory = await list_agent_processes(server_id=None, active_hours=24, db=db, user=user)
+    verified = {}
+    for process in inventory:
+        if process["telemetry_status"] != "receiving" or not process["transactions_15m"]:
+            continue
+        if supporting_runtime(process):
+            continue
+        verified.setdefault(str(process["agent_id"]), set()).add(
+            (process["configured_service_name"], process["configured_environment"]))
+    for agent in forwarders:
+        agent["receiving_apps"] = len(verified.get(agent["agent_id"], ()))
 
     silent = sum(1 for s in services if not s["reporting"])
     issues = []
+    if not stored:
+        issues.append("No spans stored in the last 15 minutes")
+    elif not any(row[3] for row in stored):
+        issues.append("No incoming requests or consumer transactions in the last 15 minutes")
+    missing = sum(1 for f in forwarders if f["enabled"] and f["agent_status"] != "disabled"
+                  and not f["receiving_apps"])
+    if missing:
+        issues.append(f"{missing} enabled agent(s) without verified application requests in 15 minutes")
     if ingest["dropped"]:
         issues.append(f"{ingest['dropped']} span(s) dropped on ClickHouse flush failures")
     if ingest["skewed"]:
         issues.append(f"{ingest['skewed']} span(s) rejected for clock skew")
     if silent:
         issues.append(f"{silent} registered service(s) not reporting")
-    failing_fwd = [f["hostname"] for f in forwarders
-                   if f.get("failed") or (f.get("export_errors_1m") or 0) > 0]
+    failing_fwd = [f["hostname"] or "Unnamed agent" for f in forwarders
+                   if f["enabled"] and f["agent_status"] != "disabled" and (
+                       f.get("failed") or not f["gateway_healthy"] or (f.get("export_errors_1m") or 0) > 0)]
     if failing_fwd:
         issues.append(f"agent forwarder issues on: {', '.join(failing_fwd[:5])}")
 
@@ -727,6 +784,8 @@ async def data_quality(
         "ingest": ingest,
         "services": services,
         "agent_forwarders": forwarders,
+        "stored": [{"service": name, "env": env, "spans": n, "transactions": incoming,
+                    "last_stored": last.isoformat()} for name, env, n, incoming, last in stored],
         "health": "issues" if issues else "ok",
         "issues": issues,
     }

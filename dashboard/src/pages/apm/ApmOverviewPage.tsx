@@ -109,7 +109,7 @@ export function ApmOverviewPage() {
   const maxRps = Math.max(...list.map((s) => s.rps), 0.0001)
 
   const topServices = useMemo(
-    () => [...list].sort((a, b) => b.request_count - a.request_count).slice(0, 5).map((s) => s.name),
+    () => [...list].sort((a, b) => b.request_count - a.request_count).slice(0, 5).map(({ name, envs, request_count }) => ({ name, env: envs[0], request_count })),
     [list],
   )
   const trends = useQuery<REDPoint[]>({
@@ -117,11 +117,11 @@ export function ApmOverviewPage() {
     enabled: topServices.length > 0,
     refetchInterval: 30_000,
     queryFn: async () => {
-      const series = await Promise.all(topServices.map(async (name) =>
-        (await api.get<REDPoint[]>(`/apm/services/${encodeURIComponent(name)}/red?range=${range}`)).data))
+      const series = await Promise.all(topServices.map(async ({ name, env }) =>
+        (await api.get<REDPoint[]>(`/apm/services/${encodeURIComponent(name)}/red?env=${encodeURIComponent(env)}&range=${range}`)).data))
       const merged = new Map<string, { rps: number; reqs: number; errs: number; p95: number; p50: number }>()
       series.forEach((points, i) => {
-        const svc = list.find((s) => s.name === topServices[i])
+        const svc = topServices[i]
         const bucketReqs = svc && points.length ? svc.request_count / points.length : 0
         points.forEach((p) => {
           const slot = merged.get(p.timestamp) ?? { rps: 0, reqs: 0, errs: 0, p95: 0, p50: 0 }
@@ -148,8 +148,8 @@ export function ApmOverviewPage() {
     queryKey: ['apm', 'fleet-red-prev', prevWin, topServices],
     enabled: compare && topServices.length > 0,
     queryFn: async () => {
-      const series = await Promise.all(topServices.map(async (name) =>
-        (await api.get<REDPoint[]>(`/apm/services/${encodeURIComponent(name)}/red?from_ms=${prevWin.from_ms}&to_ms=${prevWin.to_ms}`)).data))
+      const series = await Promise.all(topServices.map(async ({ name, env }) =>
+        (await api.get<REDPoint[]>(`/apm/services/${encodeURIComponent(name)}/red?env=${encodeURIComponent(env)}&from_ms=${prevWin.from_ms}&to_ms=${prevWin.to_ms}`)).data))
       const merged = new Map<string, { rps: number; p95: number; p50: number; error_rate: number }>()
       series.forEach((points) => {
         points.forEach((p) => {
@@ -372,7 +372,7 @@ export function ApmOverviewPage() {
                   </THead>
                   <TBody>
                     {attention.map((s) => (
-                      <Tr key={s.name} className="cursor-pointer" onClick={() => navigate(`/apm/services/${encodeURIComponent(s.name)}?range=${range}`)}>
+                      <Tr key={JSON.stringify([s.name, s.envs[0]])} className="cursor-pointer" onClick={() => navigate(`/apm/services/${encodeURIComponent(s.name)}?range=${range}&env=${encodeURIComponent(s.envs[0])}`)}>
                         <Td className="font-medium text-text">
                           <div>{s.name}</div>
                           <div className="text-2xs text-muted">{s.envs.join(', ') || '—'}</div>
@@ -382,7 +382,7 @@ export function ApmOverviewPage() {
                         <Td className="text-right"><ErrorRateCell rate={s.error_rate} /></Td>
                         <Td className="text-right"><LatencyCell ms={s.p95_ms} /></Td>
                         <Td className="text-right"><ApdexCell value={s.apdex} /></Td>
-                        <Td><DeepLinks service={s.name} range={range} /></Td>
+                        <Td><DeepLinks service={s.name} env={s.envs[0]} range={range} /></Td>
                       </Tr>
                     ))}
                   </TBody>
@@ -409,8 +409,8 @@ export function ApmOverviewPage() {
                 </THead>
                 <TBody>
                   {busiest.map((s) => (
-                    <Tr key={s.name} className="cursor-pointer" onClick={() => navigate(`/apm/services/${encodeURIComponent(s.name)}?range=${range}`)}>
-                      <Td className="font-medium text-text">{s.name}</Td>
+                    <Tr key={JSON.stringify([s.name, s.envs[0]])} className="cursor-pointer" onClick={() => navigate(`/apm/services/${encodeURIComponent(s.name)}?range=${range}&env=${encodeURIComponent(s.envs[0])}`)}>
+                      <Td className="font-medium text-text">{s.name} · {s.envs[0]}</Td>
                       <Td className="text-right"><ThroughputCell rps={s.rps} count={s.request_count} maxRps={maxRps} /></Td>
                       <Td className="text-right"><LatencyCell ms={s.p95_ms} /></Td>
                       <Td className="text-right"><ErrorRateCell rate={s.error_rate} /></Td>

@@ -54,20 +54,21 @@ export function ServiceMapPage() {
     const maxCalls = Math.max(...edges.map((e) => e.calls), 1)
     return {
       tooltip: {
+        renderMode: 'richText',
         backgroundColor: '#0d121b',
         borderColor: '#1e293b',
         textStyle: { color: '#e5e7eb', fontSize: chartFont(12) },
         formatter: (p: any) => {
           if (p.dataType === 'edge') {
-            return `<b>${p.data.source} → ${p.data.target}</b><br/>`
-              + `calls: ${p.data.calls.toLocaleString()}<br/>`
-              + `errors: ${(p.data.error_rate * 100).toFixed(2)}%<br/>`
+            return `${p.data.source} → ${p.data.target}\n`
+              + `calls: ${p.data.calls.toLocaleString()}\n`
+              + `errors: ${(p.data.error_rate * 100).toFixed(2)}%\n`
               + `avg latency: ${p.data.avg_ms} ms`
           }
-          return `<b>${p.data.name}</b><br/>`
-            + `health: ${p.data.health}<br/>`
-            + `throughput: ${fmtRps(p.data.rps)}<br/>`
-            + `errors: ${(p.data.error_rate * 100).toFixed(2)}%<br/>`
+          return `${p.data.name}\n`
+            + `health: ${p.data.health}\n`
+            + `throughput: ${fmtRps(p.data.rps)}\n`
+            + `errors: ${(p.data.error_rate * 100).toFixed(2)}%\n`
             + `p95: ${fmtMs(p.data.p95_ms)}`
         },
       },
@@ -82,12 +83,12 @@ export function ServiceMapPage() {
         edgeSymbolSize: 8,
         emphasis: { focus: 'adjacency', lineStyle: { opacity: 1 } },
         data: nodes.map((n) => ({
-          name: n.name, health: n.health, rps: n.rps, error_rate: n.error_rate, p95_ms: n.p95_ms,
+          id: JSON.stringify([n.name, n.env]), service: n.name, env: n.env, name: `${n.name} · ${n.env}`, health: n.health, rps: n.rps, error_rate: n.error_rate, p95_ms: n.p95_ms,
           symbolSize: 26 + (n.rps / maxRps) * 36,
           itemStyle: { color: HEALTH_COLOR[(n.health as keyof typeof HEALTH_COLOR)] || HEALTH_COLOR.no_data },
         })),
         links: edges.map((e) => ({
-          source: e.client, target: e.server, calls: e.calls,
+          source: JSON.stringify([e.client, e.env]), target: JSON.stringify([e.server, e.env]), calls: e.calls,
           error_rate: e.error_rate, avg_ms: e.avg_ms,
           // Log scale: a 50k-call edge should read as heavier than a 500-call
           // one without being 100x thicker and swamping the canvas.
@@ -162,7 +163,7 @@ export function ServiceMapPage() {
               style={{ height: 560 }}
               onEvents={{
                 click: (p: any) => {
-                  if (p.dataType === 'node') navigate(`/apm/services/${encodeURIComponent(p.data.name)}?range=${range}`)
+                  if (p.dataType === 'node') navigate(`/apm/services/${encodeURIComponent(p.data.service)}?env=${encodeURIComponent(p.data.env)}&range=${range}`)
                 },
               }}
             />
@@ -186,15 +187,15 @@ export function ServiceMapPage() {
             </THead>
             <TBody>
               {noisyEdges.slice(0, 20).map((e) => (
-                <Tr key={`${e.client}->${e.server}`}>
+                <Tr key={JSON.stringify([e.client, e.server, e.env])}>
                   <Td>
-                    <button className="font-medium text-primary hover:underline" onClick={() => navigate(`/apm/services/${encodeURIComponent(e.client)}?range=${range}`)}>
-                      {e.client}
+                    <button className="font-medium text-primary hover:underline" onClick={() => navigate(`/apm/services/${encodeURIComponent(e.client)}?env=${encodeURIComponent(e.env)}&range=${range}`)}>
+                      {e.client} · {e.env}
                     </button>
                   </Td>
                   <Td>
-                    <button className="font-medium text-primary hover:underline" onClick={() => navigate(`/apm/services/${encodeURIComponent(e.server)}?range=${range}`)}>
-                      {e.server}
+                    <button className="font-medium text-primary hover:underline" onClick={() => navigate(`/apm/services/${encodeURIComponent(e.server)}?env=${encodeURIComponent(e.env)}&range=${range}`)}>
+                      {e.server} · {e.env}
                     </button>
                   </Td>
                   <Td className="text-right">
