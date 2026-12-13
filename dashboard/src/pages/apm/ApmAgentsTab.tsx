@@ -45,7 +45,9 @@ interface AgentProcess {
   supporting?: boolean
   spans_15m?: number
   transactions_15m?: number
-  telemetry_status?: 'unmapped' | 'unknown' | 'credential_missing' | 'receiving' | 'stale' | 'waiting_for_first_trace' | 'not_configured'
+  readiness?: string
+  diagnosis?: string
+  telemetry_status?: 'shared' | 'unmapped' | 'unknown' | 'credential_missing' | 'receiving' | 'stale' | 'waiting_for_first_trace' | 'not_configured'
   traces_15m?: number
   last_trace_at?: string | null
   last_deployment_at?: string | null
@@ -64,6 +66,7 @@ function stateBadge(row: AgentProcess) {
 }
 
 function telemetryBadge(row: AgentProcess) {
+  if (row.telemetry_status === 'shared') return <Badge variant="warning">Shared service telemetry</Badge>
   if (row.telemetry_status === 'unknown') return <Badge variant="warning">Storage check unavailable</Badge>
   if (row.telemetry_status === 'unmapped') return <Badge variant="outline">Mapping required</Badge>
   if (row.telemetry_status === 'credential_missing') return <Badge variant="warning">Credential missing</Badge>
@@ -80,14 +83,14 @@ function InstrumentationDialog({ row, onClose }: { row: AgentProcess | null; onC
   const queryClient = useQueryClient()
   const currentlyEnabled = !!row && (row.instrumentation_state === 'active' || row.instrumentation_state === 'pending' || row.otel_detected)
   const [enabled, setEnabled] = useState(currentlyEnabled)
-  const [restart, setRestart] = useState(true)
+  const [restart, setRestart] = useState(false)
   const [serviceName, setServiceName] = useState(row?.configured_service_name || row?.service_name_guess || row?.iis_app_pool || row?.windows_service || '')
   const environments = useQuery<{ name: string }[]>({ queryKey: ['apm','environments'], enabled: !!row, queryFn: async () => (await api.get('/apm/environments')).data })
   const [environment, setEnvironment] = useState(row?.configured_environment || '')
 
   useEffect(() => {
     setEnabled(currentlyEnabled)
-    setRestart(true)
+    setRestart(false)
     setServiceName(row?.configured_service_name || row?.service_name_guess || row?.iis_app_pool || row?.windows_service || '')
     setEnvironment(row?.configured_environment || '')
   }, [row, currentlyEnabled])
@@ -131,7 +134,7 @@ function InstrumentationDialog({ row, onClose }: { row: AgentProcess | null; onC
             </div>
           )}
           <div className="flex items-center justify-between rounded-lg border border-border p-3">
-            <div><div className="text-sm font-medium text-text">{row?.runtime === 'iis' ? 'Recycle application pool now' : 'Restart Windows service now'}</div><p className="mt-0.5 text-xs text-muted">Recommended. ZenPlus verifies that the target returns to a running state.</p></div>
+            <div><div className="text-sm font-medium text-text">{row?.runtime === 'iis' ? 'Recycle application pool now' : 'Restart Windows service now'}</div><p className="mt-0.5 text-xs text-muted">Off by default. Enable only during approved maintenance. Otherwise the change takes effect on the next restart.</p></div>
             <Switch checked={restart} onCheckedChange={setRestart} aria-label="Restart target now" />
           </div>
           {!enabled && <div className="rounded-md border border-warning/30 bg-warning/10 p-3 text-xs leading-relaxed text-warning">ZenPlus will restore every environment value captured before instrumentation. No unrelated pool setting is removed.</div>}
@@ -185,6 +188,7 @@ function ManualSetup({ row, close }: { row: AgentProcess; close: () => void }) {
             : 'Use the service JVM startup options.'} Confirm Java and vendor compatibility, back up the settings, and attach one approved OpenTelemetry Java agent with -javaagent:&lt;approved jar path&gt;. Avoid duplicate agents.</p>}
           <p className="text-muted">Use the local agent gateway for traces. Confirm that it supplies both identity attributes, then restart only with application owner approval.</p>
           <pre className="mt-2 overflow-x-auto rounded bg-surface2 p-2 text-xs">{[
+            'process.pid = current worker PID (enable the process resource detector)',
             'service.name = ' + (service || '<service>'), 'deployment.environment = ' + (env || '<environment>'),
             'zenplus.agent_id = ' + row.agent_id, 'zenplus.server_id = ' + row.server_id,
             'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = http://127.0.0.1:4318/v1/traces',
@@ -239,7 +243,7 @@ export function ApmAgentsTab() {
           {processes.isLoading ? <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted"><Loader2 className="h-4 w-4 animate-spin" /> Loading runtime inventory…</div>
             : processes.isError ? <div className="rounded-md border border-danger/30 bg-danger/10 p-3 text-sm text-danger">Could not load runtime inventory — {apiErrorMessage(processes.error)}</div>
               : rows.length === 0 ? <div className="py-10 text-center text-sm text-muted">No application runtimes have reported yet. Install the APM profile, approve the agent, and allow up to one minute for discovery.</div>
-                : <Table><THead><Tr><Th>Host</Th><Th>Application</Th><Th>Runtime</Th><Th>Instrumentation</Th><Th>Telemetry</Th><Th>Last seen</Th><Th className="text-right">Action</Th></Tr></THead><TBody>{rows.map((row) => {
+                : <Table><THead><Tr><Th>Host</Th><Th>Application</Th><Th>Runtime</Th><Th>Instrumentation</Th><Th>Telemetry</Th><Th>Application readiness</Th><Th>Last seen</Th><Th className="text-right">Action</Th></Tr></THead><TBody>{rows.map((row) => {
                   const isIIS = row.runtime === 'iis' && !!row.iis_app_pool
                   const isManagedServiceRuntime = ['dotnet', 'dotnet_framework', 'java', 'node'].includes(row.runtime) && !!row.windows_service
                   const capable = isIIS
@@ -258,7 +262,9 @@ export function ApmAgentsTab() {
                       <div className="text-xs text-muted">Agent {row.agent_status}{row.agent_version ? ` · v${row.agent_version}` : ''}</div>
                     </Td>
                     <Td><div className="font-medium text-text">{row.configured_service_name || row.service_name_guess || 'Unnamed process'}{row.configured_environment && ` · ${row.configured_environment}`}{row.supporting && ' · Supporting process'}</div>{row.iis_app_pool && <div className="text-xs text-muted">IIS pool · {row.iis_app_pool}</div>}{row.windows_service && <div className="text-xs text-muted">Windows service · {row.windows_service}</div>}{row.last_deployment_at && <div className="mt-1 text-xs font-medium text-primary">Deployment detected {relativeTime(row.last_deployment_at)}</div>}{row.last_command_error && <div className="mt-1 max-w-xs text-xs text-danger">{row.last_command_error}</div>}</Td>
-                    <Td><Badge variant="outline">{row.java_platform || row.runtime}{row.runtime_version ? ` ${row.runtime_version}` : ''}</Badge></Td><Td>{stateBadge(row)}</Td><Td><div>{telemetryBadge(row)}</div>{row.last_trace_at && <div className="mt-1 text-xs text-muted">Last {relativeTime(row.last_trace_at)}</div>}</Td><Td className="text-xs text-muted">{relativeTime(row.last_seen_at)}</Td>
+                    <Td><Badge variant="outline">{row.java_platform || row.runtime}{row.runtime_version ? ` ${row.runtime_version}` : ''}</Badge></Td><Td>{stateBadge(row)}</Td><Td><div>{telemetryBadge(row)}</div>{row.last_trace_at && <div className="mt-1 text-xs text-muted">Last {relativeTime(row.last_trace_at)}</div>}</Td>
+                    <Td><Badge variant={row.readiness === 'Ready' ? 'success' : 'warning'}>{row.readiness}</Badge><div className="mt-1 min-w-44 max-w-64 text-xs text-muted">{row.diagnosis}</div></Td>
+                    <Td className="text-xs text-muted">{relativeTime(row.last_seen_at)}</Td>
                     <Td className="text-right"><Button variant="ghost" size="sm" disabled={isCommandPending(row)} onClick={() => setManual(row)}>Map runtime</Button>{(isIIS || isManagedServiceRuntime) && <Button variant="outline" size="sm" disabled={!manageable || isCommandPending(row)} onClick={() => setSelected(row)}>{isCommandPending(row) ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Settings2 className="h-3.5 w-3.5" />}{actionLabel}</Button>}</Td>
                   </Tr>
                 })}</TBody></Table>}

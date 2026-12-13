@@ -92,7 +92,7 @@ export function ServiceDetailPage() {
     queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/deployments?${envQuery}&range=${range}`)).data,
     enabled: !!env, refetchInterval: 60_000,
   })
-  const hosts = useQuery<{ processes: Array<{ id: string; server_name: string; hostname: string; pid: number; runtime: string; instrumentation_state: string; last_seen_at: string; traces_15m: number }> }>({
+  const hosts = useQuery<{ processes: Array<{ id: string; server_name: string; hostname: string; pid: number; runtime: string; instrumentation_state: string; last_seen_at: string; traces_15m: number; readiness: string; telemetry_status: string }> }>({
     queryKey: ['apm', 'hosts', name, env],
     queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/hosts?${envQuery}`)).data,
     enabled: !!env && tab === 'overview',
@@ -319,7 +319,7 @@ export function ServiceDetailPage() {
                               <div className="font-mono text-xs text-muted">pid {p.pid}</div>
                             </Td>
                             <Td className="text-xs">{p.runtime}</Td>
-                            <Td className="text-xs capitalize">{p.instrumentation_state}</Td>
+                            <Td className="text-xs capitalize">{p.instrumentation_state}<div className="normal-case text-xs text-muted">{p.telemetry_status === 'shared' ? 'Shared service telemetry' : p.readiness}</div></Td>
                             <Td className="text-right text-xs text-muted">{p.last_seen_at ? relativeTime(p.last_seen_at) : '—'}</Td>
                           </Tr>
                         ))}

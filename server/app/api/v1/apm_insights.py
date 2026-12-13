@@ -141,6 +141,8 @@ class HostProcess(BaseModel):
     last_seen_at: Optional[str] = None
     last_trace_at: Optional[str] = None
     traces_15m: int = 0
+    readiness: str = ""
+    telemetry_status: str = ""
 
 
 class CardinalityKey(BaseModel):
@@ -448,6 +450,7 @@ async def service_hosts(
             instrumentation_state=r["instrumentation_state"] or "none",
             last_seen_at=_iso(r["last_seen_at"]),
             last_trace_at=_iso(r["last_trace_at"]) if r["last_trace_at"] else None,
+            readiness=r["readiness"], telemetry_status=r["telemetry_status"],
             traces_15m=r["traces_15m"] if r["telemetry_status"] == "receiving" else 0,
         ).model_dump()
         for r in rows

@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.apm import supporting_runtime
 from app.core import scoping
 from app.core.database import get_ch_client, get_db
 from app.core.security import get_current_user, require_permission
@@ -34,18 +35,22 @@ async def _registry(db, user, service_id=None):
     scope = await scoping.visible_tags(db, user)
     entries = (await db.execute(text("""
         SELECT s.id, s.name, e.name AS env, s.rum_application_id AS rum_app,
-               s.tags, s.team, s.owner, s.health, s.last_seen_at,
+               s.tags, s.team, s.owner, s.health, s.registry_refreshed_at,
+               CASE WHEN s.registry_refreshed_at IS NOT NULL THEN s.last_seen_at END AS last_seen_at,
                (SELECT count(*) FROM apm_slos sl WHERE sl.service_id=s.id) AS slos
         FROM apm_services s JOIN apm_environments e ON e.id=s.env_id
         WHERE (CAST(:id AS uuid) IS NULL OR s.id=CAST(:id AS uuid))
         ORDER BY lower(s.name), e.name
     """), {"id": service_id})).mappings().all()
-    return [dict(row) for row in entries if scoping.entity_visible(row["tags"], scope)]
+    return [{**row, "supporting": supporting_runtime({"configured_service_name": row["name"]})}
+            for row in entries if scoping.entity_visible(row["tags"], scope)]
 
 
 @router.get("/applications")
-async def applications(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    return {"applications": await _registry(db, user),
+async def applications(include_supporting: bool = False, db: AsyncSession = Depends(get_db),
+                       user: User = Depends(get_current_user)):
+    catalog = await _registry(db, user)
+    return {"applications": [s for s in catalog if include_supporting or not s["supporting"]],
             "restricted": await scoping.visible_tags(db, user) is not None}
 
 
@@ -209,7 +214,12 @@ async def application(service_id: uuid.UUID, db: AsyncSession = Depends(get_db),
         SELECT s.id,s.display_name AS name,s.status,s.tags FROM apm_application_servers m
         JOIN servers s ON s.id=m.server_id WHERE m.service_id=:id
     """), {"id": service_id})).mappings().all()
+    permissions = await scoping.get_role_permissions(db, user.role)
     for key, items in (("checks", checks), ("servers", servers)):
+        needed = "service_checks.view" if key == "checks" else "servers.view"
+        if scope is not None and needed not in permissions:
+            app[key] = []
+            continue
         app[key] = [dict(id=r["id"], name=r["name"], status=r["status"]) for r in items
                     if scoping.entity_visible(r["tags"], scope)]
     from app.api.v1.apm_jvm import jvm_snapshot

@@ -49,6 +49,9 @@ class SpanNode(BaseModel):
     name: str
     service_name: str
     span_kind: str
+    env: str = ""
+    server_id: str = ""
+    process_id: str = ""
     status_code: str
     status_message: str
     has_error: bool
@@ -161,7 +164,9 @@ def _build_trace_list(
 def _fetch_trace_spans(trace_id: str) -> list[dict]:
     sql = """
         SELECT
-            span_id, parent_span_id, name, service_name, span_kind_str,
+            span_id, parent_span_id, name, service_name, span_kind_str, env,
+            JSONExtractString(resource, 'zenplus.server_id') AS server_id,
+            trim(BOTH '"' FROM JSONExtractRaw(resource, 'process.pid')) AS process_id,
             status_code, status_message, has_error,
             toUnixTimestamp64Nano(timestamp) AS start_ns, duration_nano,
             http_method, http_route, http_status_code,
@@ -221,6 +226,8 @@ def _assemble_tree(spans: list[dict]) -> tuple[list[dict], float, list[str]]:
         ordered.append({
             "span_id": span["span_id"], "parent_span_id": span["parent_span_id"],
             "name": span["name"], "service_name": span["service_name"],
+            "env": span.get("env") or "", "server_id": span.get("server_id") or "",
+            "process_id": span.get("process_id") or "",
             "span_kind": span["span_kind_str"], "status_code": span["status_code"],
             "status_message": span["status_message"], "has_error": bool(span["has_error"]),
             "depth": depth,

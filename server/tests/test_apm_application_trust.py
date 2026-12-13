@@ -28,8 +28,8 @@ def runtime(db):
     server = db.scalar("INSERT INTO servers(display_name) VALUES('host') RETURNING id")
     agent = db.scalar("""INSERT INTO agents(server_id,agent_uid,hostname,status,last_heartbeat_at,apm_status)
         VALUES($1,'test','host','online',now(),'{"enabled": true, "gateway": {"healthy": true}}') RETURNING id""", server)
-    process = db.scalar("""INSERT INTO apm_agent_processes(agent_id,server_id,process_key,runtime,service_name_guess)
-        VALUES($1,$2,'pool-test','java','java') RETURNING id""", agent, server)
+    process = db.scalar("""INSERT INTO apm_agent_processes(agent_id,server_id,process_key,runtime,service_name_guess,pid)
+        VALUES($1,$2,'pool-test','java','java',1001) RETURNING id""", agent, server)
     return agent, server, process
 
 
@@ -72,7 +72,7 @@ def test_manual_mapping_and_reversible_links(pg_db, monkeypatch):
 
     def query(sql):
         assert "uniqExactIf(trace_id" in sql and "span_kind_str" in sql
-        return SimpleNamespace(result_rows=[(str(agent), str(server), "orders", "staging", None, 1, 20, 0)])
+        return SimpleNamespace(result_rows=[(str(agent), str(server), "orders", "staging", None, 1, 20, 0, 1001)])
 
     monkeypatch.setattr(agents, "get_ch_client", lambda: SimpleNamespace(query=query))
     with api_client(pg_db, role="admin", persist_user=True) as c:

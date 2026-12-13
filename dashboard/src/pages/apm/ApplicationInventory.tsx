@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/Button'
 import { toast } from '@/components/ui/Toast'
 
 type Target = { id: string; name: string; status?: string }
-type App = Target & { env: string; rum_app?: string; slos: number; tags: string[]; team?: string; owner?: string }
+type App = Target & { env: string; supporting: boolean; last_seen_at?: string; registry_refreshed_at?: string; rum_app?: string; slos: number; tags: string[]; team?: string; owner?: string }
 type Red = { label: string; requests: number; p95: number; error_pct: number }
 type Detail = App & {
   traces: number; spans: number; incoming: number; last_span?: string
@@ -69,21 +69,23 @@ function Breakdown({ title, rows }: { title: string; rows: Red[] }) {
 export function ApplicationInventory() {
   const [params,setParams] = useSearchParams()
   const manage = hasPermission(useAuth(s => s.user),'apm.manage')
-  const list = useQuery<{ applications: App[]; restricted: boolean }>({ queryKey: ['apm','applications'], queryFn: async () => (await api.get('/apm/applications')).data })
+  const [includeSupporting, setIncludeSupporting] = useState(false)
+  const list = useQuery<{ applications: App[]; restricted: boolean }>({ queryKey: ['apm','applications',includeSupporting], queryFn: async () => (await api.get('/apm/applications', { params: { include_supporting: includeSupporting } })).data })
   const apps = list.data?.applications ?? []
-  const id = params.get('application') || apps[0]?.id
+  const id = apps.find(x => x.id === params.get('application'))?.id || apps[0]?.id
   const detail = useQuery<Detail>({ queryKey: ['apm','applications',id], enabled: !!id,
     queryFn: async () => (await api.get('/apm/applications/' + id)).data, refetchInterval: 60_000 })
   const a = detail.data
   return <Card><CardHeader><CardTitle>Applications</CardTitle>
     <p className="text-xs text-muted">Each service and environment has its own ownership, monitoring evidence and relationships.</p>
+    <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={includeSupporting} onChange={event => setIncludeSupporting(event.target.checked)} />Include supporting processes</label>
   </CardHeader><CardContent className="grid gap-5 text-sm lg:grid-cols-[16rem_minmax(0,1fr)]">
     <div className="max-h-[65vh] space-y-1 overflow-auto">
       {list.isLoading ? 'Loading applications…' : !apps.length && !list.error ? 'No registered applications' : null}
       {apps.map(x => <button key={x.id} type="button" aria-pressed={id === x.id}
         className={'block w-full rounded p-2 text-left hover:bg-surface2 ' + (id === x.id ? 'bg-primary/10 text-primary' : '')}
         onClick={() => setParams({ tab: 'applications', application: x.id })}>
-        <span className="block truncate font-medium">{x.name}</span><span className="text-xs text-muted">{x.env} · {x.tags.join(', ') || 'untagged'}</span>
+        <span className="block truncate font-medium">{x.name}</span><span className="text-xs text-muted">{x.env}{x.supporting && ' · Supporting process'} · {x.tags.join(', ') || 'untagged'}</span>
       </button>)}
     </div>
     <div className="min-w-0 space-y-4">
@@ -92,6 +94,7 @@ export function ApplicationInventory() {
       {a && !detail.isError && <>
         <div><Link className="font-semibold text-primary" to={'/apm/services/' + encodeURIComponent(a.name) + '?env=' + encodeURIComponent(a.env)}>{a.name} · {a.env} ↗</Link>
           <p className="text-xs text-muted">{a.team || 'No team'} · {a.owner || 'No owner'} · {a.slos} SLOs · {a.last_span ? 'Last span ' + relativeTime(a.last_span) : 'No spans in 24h'}</p>
+          <p className="text-xs text-muted">Last incoming transaction {a.last_seen_at ? relativeTime(a.last_seen_at) : 'unverified'} · Registry refresh {a.registry_refreshed_at ? relativeTime(a.registry_refreshed_at) : 'pending'}</p>
         </div>
         <div className="grid gap-3 md:grid-cols-2">
           <div className="rounded border border-border p-3"><h4 className="text-xs text-muted">APM · 15m</h4>

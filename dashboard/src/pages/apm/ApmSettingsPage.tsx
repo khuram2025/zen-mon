@@ -744,7 +744,7 @@ function DataQualityCard() {
                         : 'border-danger/40 bg-danger/10 text-danger'}`}>
                       <span className={`h-1.5 w-1.5 rounded-full ${s.reporting ? 'bg-success' : 'bg-danger'}`} />
                       {s.name} · {s.env || 'unassigned'}
-                      <span className="text-muted">{s.transactions_15m} incoming · {s.spans_15m} spans in 15m</span>
+                      <span className="text-muted">{s.transactions_15m} incoming · {s.spans_15m} spans in 15m · Last incoming {s.last_seen_at ? relativeTime(s.last_seen_at) : 'unverified'}</span>
                     </span>
                   ))}
                 </div>

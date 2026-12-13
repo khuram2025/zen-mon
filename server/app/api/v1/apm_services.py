@@ -538,54 +538,69 @@ async def _decay_silent_services(db) -> int:
         UPDATE apm_services
         SET health = 'no_data', last_rps = 0, updated_at = NOW()
         WHERE health != 'no_data'
-          AND last_seen_at IS NOT NULL
-          AND last_seen_at < NOW() - make_interval(secs => :cutoff)
+          AND (registry_refreshed_at IS NULL OR last_seen_at IS NULL
+               OR last_seen_at < NOW() - make_interval(secs => :cutoff))
     """), {"cutoff": NO_DATA_AFTER_S})
     return res.rowcount or 0
 
 
+def _registry_rows(now_ms: int) -> list[dict]:
+    """RED rollups have bucket start times only. Read exact incoming event times separately."""
+    since_ms = now_ms - NO_DATA_AFTER_S * 1000
+    metrics = _query_services(since_ms, now_ms, None)
+    if not metrics:
+        return []
+    latest = _ch().query("""
+        SELECT service_name, env, toUnixTimestamp64Micro(max(timestamp))
+        FROM zenplus.apm_spans
+        WHERE timestamp >= fromUnixTimestamp64Milli({since:Int64})
+          AND timestamp < fromUnixTimestamp64Milli({until:Int64})
+          AND span_kind_str IN ('SERVER', 'CONSUMER')
+        GROUP BY service_name, env
+    """, parameters={"since": since_ms, "until": now_ms}).result_rows
+    seen = {(name, env): datetime.fromtimestamp(micros / 1_000_000, tz=timezone.utc)
+            for name, env, micros in latest}
+    return [{**row, "last_seen_at": seen[(row["name"], row["env"])]}
+            for row in metrics if (row["name"], row["env"]) in seen]
+
+
+async def _refresh_registry(db, rows):
+    if rows:
+        env_map = dict((await db.execute(text("SELECT name, id FROM apm_environments"))).all())
+        params = [{**s, "env_id": env_map[s["env"]]} for s in rows if s["env"] in env_map]
+        if params:
+            await db.execute(text("""
+                INSERT INTO apm_services
+                    (name, env_id, health, last_seen_at, last_rps, last_error_rate,
+                     last_p95_ms, last_apdex, registry_refreshed_at, updated_at)
+                VALUES (:name, :env_id, :health, :last_seen_at, :rps, :error_rate,
+                        :p95_ms, :apdex, NOW(), NOW())
+                ON CONFLICT (name, env_id) DO UPDATE SET
+                    health = EXCLUDED.health,
+                    last_seen_at = EXCLUDED.last_seen_at,
+                    last_rps = EXCLUDED.last_rps,
+                    last_error_rate = EXCLUDED.last_error_rate,
+                    last_p95_ms = EXCLUDED.last_p95_ms,
+                    last_apdex = EXCLUDED.last_apdex,
+                    registry_refreshed_at = NOW(), updated_at = NOW()
+                WHERE apm_services.registry_refreshed_at IS NULL
+                   OR apm_services.last_seen_at IS NULL
+                   OR EXCLUDED.last_seen_at >= apm_services.last_seen_at
+            """), params)
+    return await _decay_silent_services(db)
+
+
 async def apm_service_registry_loop(interval_s: int = 60):
-    """Upsert apm_services from recent entry-span RED; denormalise health."""
     await asyncio.sleep(15)
     while True:
         try:
             now = int(datetime.now(timezone.utc).timestamp() * 1000)
-            rows = await asyncio.to_thread(_query_services, now - 10 * 60_000, now, None)
+            rows = await asyncio.to_thread(_registry_rows, now)
             async with AsyncSessionLocal() as db:
-                decayed = await _decay_silent_services(db)
+                decayed = await _refresh_registry(db, rows)
+                await db.commit()
                 if decayed:
                     logger.warning("apm registry: %d service(s) stopped reporting -> no_data", decayed)
-                await db.commit()
-            if rows:
-                async with AsyncSessionLocal() as db:
-                    # env name -> id map
-                    env_map = {r[0]: r[1] for r in (await db.execute(
-                        text("SELECT name, id FROM apm_environments"))).all()}
-                    for s in rows:
-                        env_name = s["env"]
-                        env_id = env_map.get(env_name)
-                        if env_id is None:
-                            # ON CONFLICT (name, env_id) can't dedupe NULL env_id
-                            # (NULLS DISTINCT); skip unknown-env services here —
-                            # they still show in the live RED list/map from CH.
-                            continue
-                        await db.execute(text("""
-                            INSERT INTO apm_services
-                                (name, env_id, health, last_seen_at, last_rps,
-                                 last_error_rate, last_p95_ms, last_apdex, updated_at)
-                            VALUES (:n, :e, :h, NOW(), :rps, :er, :p95, :ap, NOW())
-                            ON CONFLICT (name, env_id) DO UPDATE SET
-                                health = EXCLUDED.health,
-                                last_seen_at = NOW(),
-                                last_rps = EXCLUDED.last_rps,
-                                last_error_rate = EXCLUDED.last_error_rate,
-                                last_p95_ms = EXCLUDED.last_p95_ms,
-                                last_apdex = EXCLUDED.last_apdex,
-                                updated_at = NOW()
-                        """), {"n": s["name"], "e": env_id, "h": s["health"],
-                               "rps": s["rps"], "er": s["error_rate"],
-                               "p95": s["p95_ms"], "ap": s["apdex"]})
-                    await db.commit()
         except Exception:
             logger.exception("apm service registry loop error")
         await asyncio.sleep(interval_s)

@@ -19,6 +19,9 @@ interface SpanNode {
   name: string
   service_name: string
   span_kind: string
+  env?: string
+  server_id?: string
+  process_id?: string
   status_code: string
   status_message: string
   has_error: boolean
@@ -236,6 +239,9 @@ export function TraceWaterfallPage() {
                 </div>
                 <div className="grid grid-cols-2 gap-y-1 text-xs">
                   <span className="text-muted">Service</span><span>{selected.service_name}</span>
+                  <span className="text-muted">Environment</span><span>{selected.env || 'Unverified'}</span>
+                  {selected.server_id && <><span className="text-muted">Server ID</span><span className="break-all">{selected.server_id}</span></>}
+                  {selected.process_id && <><span className="text-muted">Worker PID</span><span>{selected.process_id}</span></>}
                   <span className="text-muted">Kind</span><span>{selected.span_kind}</span>
                   <span className="text-muted">Status</span>
                   <span><Badge variant={selected.has_error ? 'danger' : 'success'}>{selected.status_code}</Badge></span>
@@ -244,7 +250,7 @@ export function TraceWaterfallPage() {
                   {selected.http_route && (<><span className="text-muted">HTTP</span><span>{selected.http_method} {selected.http_route} → {selected.http_status_code || '—'}</span></>)}
                   {selected.db_system && (<><span className="text-muted">DB</span><span>{selected.db_system} {selected.db_operation}</span></>)}
                 </div>
-                <Button variant="outline" size="sm" onClick={() => navigate(`/apm/services/${encodeURIComponent(selected.service_name)}?tab=profiling&trace=${trace.trace_id}`)}>
+                <Button variant="outline" size="sm" onClick={() => navigate(`/apm/services/${encodeURIComponent(selected.service_name)}?env=${encodeURIComponent(selected.env || '')}&tab=profiling&trace=${trace.trace_id}`)}>
                   <Flame className="mr-1 h-3.5 w-3.5" /> View linked profile
                 </Button>
                 {selected.db_statement && (
