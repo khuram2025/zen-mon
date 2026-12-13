@@ -82,7 +82,7 @@ class DiscoveryAccepted(BaseModel):
 
 class InstrumentationRequest(BaseModel):
     enabled: bool
-    restart: bool = True
+    restart: bool = False
     include_supporting: bool = False
     service_name: Optional[str] = Field(default=None, max_length=255)
     environment: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
@@ -382,6 +382,94 @@ def _reconcile_pending(item: dict, now: datetime) -> None:
         )
 
 
+def _readiness(row: dict) -> tuple[str, str]:
+    """One conservative decision with the next actionable check."""
+    state = row.get("instrumentation_state")
+    status = row["telemetry_status"]
+    if row.get("supporting"):
+        return "Supporting process", "Excluded from business application readiness."
+    if not row.get("heartbeat_fresh"):
+        return "Agent unavailable", "Check the agent service and its last heartbeat."
+    if not row.get("apm_enabled"):
+        return "APM disabled", "Enable APM on the selected agent."
+    if not row.get("gateway_healthy"):
+        return "Check gateway", "Check the local OTLP listener and gateway status."
+    if row.get("export_errors_1m"):
+        return "Export failed", "Check the gateway export errors, queue and appliance connectivity."
+    if state == "failed" or row.get("last_command_status") in {"expired", "failed"}:
+        return "Needs attention", "Review the last change and runtime prerequisites before retrying."
+    if state == "pending" or row.get("last_command_status") in {"queued", "sent", "running"}:
+        return "Change pending", "Check change history and confirm any required restart with the owner."
+    if status == "unmapped":
+        return "Mapping required", "Map the discovered runtime to its exact service and environment."
+    if status == "credential_missing":
+        return "Credential missing", "Check agent APM enrollment and the scoped ingest credential."
+    if status == "unknown":
+        return "Storage unknown", "Retry after checking telemetry storage availability."
+    if status == "shared":
+        return "Shared service telemetry", "Enable the process resource detector and verify process.pid for this instance."
+    if not row.get("discovery_fresh"):
+        return "Discovery stale", "Refresh runtime discovery and check for a process restart."
+    if status == "stale":
+        return "No recent spans", "Send a normal application request and check the current worker PID."
+    if status == "receiving" and not row["transactions_15m"]:
+        return "No incoming transactions", "Check server-side instrumentation and send an incoming request."
+    if state != "active" and not row.get("otel_detected") and row.get("mapping") != "manual":
+        return "Instrumentation unverified", "Confirm the profiler loaded after an approved restart."
+    if status == "receiving" and row["transactions_15m"]:
+        return "Ready", "Verified incoming transactions on the current worker in the last 15 minutes."
+    if (row.get("last_command_params") or {}).get("restart") is False:
+        return "Waiting for first trace", "Confirm the scheduled restart occurred, then exercise the application URL."
+    return "Waiting for first trace", (
+        "Check the local OTLP endpoint, service.name, environment, agent and server IDs, and process.pid. "
+        "Send an incoming request and check storage again."
+    )
+
+
+def _attribute(output: list[dict], trace_rows, available: bool) -> None:
+    """Do not copy service totals onto individual runtimes without a unique process match."""
+    from collections import Counter
+
+    def identity(p):
+        return (str(p["agent_id"]), str(p["server_id"]),
+                p["configured_service_name"], p["configured_environment"])
+
+    candidates = Counter((identity(p), p.get("pid")) for p in output)
+    observations = {}
+    shared = set()
+    for r in trace_rows:
+        key = tuple(str(x) for x in r[:4])
+        pid = int(r[8] or 0)
+        if pid <= 0 or candidates[(key, pid)] != 1:
+            if r[6]:
+                shared.add(key)
+            continue
+        observations[key, pid] = (r[4], int(r[5]), int(r[6]), int(r[7]))
+
+    for item in output:
+        key = identity(item)
+        last, traces, spans, incoming = observations.get((key, item.get("pid")), (None, 0, 0, 0))
+        if not all(key):
+            status = "unmapped"
+        elif not available:
+            status = "unknown"
+        elif not item.get("apm_credential_bound"):
+            status = "credential_missing"
+        elif spans:
+            status = "receiving"
+        elif key in shared:
+            status = "shared"
+        elif last:
+            status = "stale"
+        elif item.get("mapping") or item.get("instrumentation_state") in {"pending", "active"}:
+            status = "waiting_for_first_trace"
+        else:
+            status = "not_configured"
+        item.update(telemetry_status=status, last_trace_at=last, traces_15m=traces,
+                    spans_15m=spans, transactions_15m=incoming)
+        item["readiness"], item["diagnosis"] = _readiness(item)
+
+
 @admin_router.get("/agent-processes")
 async def list_agent_processes(
     server_id: Optional[uuid.UUID] = Query(default=None),
@@ -397,14 +485,18 @@ async def list_agent_processes(
                 SELECT p.*,
                        ROW_NUMBER() OVER (
                            PARTITION BY p.agent_id,
-                               COALESCE(NULLIF(p.iis_app_pool, ''),
-                                        NULLIF(p.windows_service, ''), p.process_key)
+                               p.server_id, COALESCE(NULLIF(p.iis_app_pool, ''), p.process_key)
                            ORDER BY p.last_seen_at DESC, p.updated_at DESC
                        ) AS row_rank
                 FROM apm_agent_processes p
                 WHERE p.last_seen_at >= NOW() - make_interval(hours => :active_hours)
             )
             SELECT p.*, a.hostname, a.status AS agent_status,
+                   a.status = 'online' AND a.last_heartbeat_at >= NOW() - INTERVAL '5 minutes' AS heartbeat_fresh,
+                   a.apm_status->'gateway'->'healthy' AS gateway_healthy,
+                   p.last_seen_at >= NOW() - INTERVAL '15 minutes' AS discovery_fresh,
+                   a.apm_status->'enabled' AS apm_enabled,
+                   a.apm_status->'export_errors_1m' AS export_errors_1m,
                    a.version AS agent_version, a.capabilities AS agent_capabilities,
                    EXISTS (
                        SELECT 1 FROM agent_apm_credentials credential
@@ -482,12 +574,13 @@ async def list_agent_processes(
                    uniqExactIf(trace_id, timestamp >= now() - INTERVAL 15 MINUTE) AS traces_15m,
                    countIf(timestamp >= now() - INTERVAL 15 MINUTE) AS spans_15m,
                    countIf(timestamp >= now() - INTERVAL 15 MINUTE
-                           AND span_kind_str IN ('SERVER', 'CONSUMER')) AS transactions_15m
+                           AND span_kind_str IN ('SERVER', 'CONSUMER')) AS transactions_15m,
+                   toUInt32OrZero(trim(BOTH '"' FROM JSONExtractRaw(resource, 'process.pid'))) AS worker_pid
             FROM zenplus.apm_spans
             WHERE timestamp >= now() - INTERVAL 24 HOUR AND timestamp <= now64(9)
               AND JSONExtractString(resource, 'zenplus.agent_id') != ''
               AND JSONExtractString(resource, 'zenplus.server_id') != ''
-            GROUP BY agent_id, server_id, service_name, env
+            GROUP BY agent_id, server_id, service_name, env, worker_pid
         """).result_rows
 
     available = True
@@ -497,10 +590,6 @@ async def list_agent_processes(
     except Exception:
         available = False
         logger.warning("APM first-trace health query failed", exc_info=True)
-    trace_health = {
-        (str(r[0]), str(r[1]), str(r[2]), str(r[3])): (r[4], int(r[5]), int(r[6]), int(r[7]))
-        for r in trace_rows
-    }
     by_pid = {(str(p.get("agent_id")), str(p.get("server_id")), p.get("pid")): p
               for p in output if p.get("pid")}
     for item in output:
@@ -518,37 +607,10 @@ async def list_agent_processes(
         service_name = str(command_params.get("service_name") or "").strip()
         environment = str(command_params.get("environment") or "").strip()
         _reconcile_pending(item, datetime.now(timezone.utc))
-        trace_key = (
-            str(item.get("agent_id") or ""),
-            str(item.get("server_id") or ""),
-            service_name,
-            environment,
-        )
-        last_trace, traces_15m, spans, transactions = trace_health.get(trace_key, (None, 0, 0, 0))
-        item["spans_15m"] = spans
-        item["transactions_15m"] = transactions
         item["configured_service_name"] = service_name
         item["configured_environment"] = environment
         item["supporting"] = supporting_runtime(item)
-        item["last_trace_at"] = last_trace
-        item["traces_15m"] = traces_15m
-        # A controller-owned credential and exact trace resource binding are
-        # both required.  Service/env names are not identities: cloned hosts
-        # commonly share values such as "DefaultAppPool".
-        if not service_name or not environment:
-            item["telemetry_status"] = "unmapped"
-        elif not available:
-            item["telemetry_status"] = "unknown"
-        elif not item.get("apm_credential_bound"):
-            item["telemetry_status"] = "credential_missing"
-        elif traces_15m:
-            item["telemetry_status"] = "receiving"
-        elif last_trace:
-            item["telemetry_status"] = "stale"
-        elif item.get("instrumentation_state") in {"pending", "active"}:
-            item["telemetry_status"] = "waiting_for_first_trace"
-        else:
-            item["telemetry_status"] = "not_configured"
+    _attribute(output, trace_rows, available)
     return output
 
 

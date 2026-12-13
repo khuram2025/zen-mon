@@ -638,10 +638,31 @@ async def revoke_enrollment_token(
 def supporting_runtime(row: dict) -> bool:
     for field in ("windows_service", "service_name_guess", "configured_service_name"):
         name = str(row.get(field) or "").strip().lower()
-        if name in {"msiserver", "msiexec", "msiexec.exe", "windows installer", "agent.listener",
+        if name in {"azure devops agent", "azure pipelines agent", "agent.listener.exe", "agent.worker.exe",
+                    "msiserver", "msiexec", "msiexec.exe", "windows installer", "agent.listener",
                     "agent.worker", "agentservice"} or name.startswith(("vstsagent.", "vsoagent.")):
             return True
     return False
+
+
+def _forwarder_issues(forwarders: list[dict]) -> list[str]:
+    active = [f for f in forwarders if f.get("enabled") and f.get("agent_status") != "disabled"]
+    current = [f for f in active if f.get("fresh")]
+    issues = []
+    for label, affected in (
+        ("Agent heartbeat stale or offline", [f for f in active if not f.get("fresh")]),
+        ("Gateway unhealthy", [f for f in current if f.get("gateway_healthy") is False]),
+        ("Gateway health unknown", [f for f in current if f.get("gateway_healthy") is None]),
+        ("Telemetry export failure", [f for f in current if f.get("export_errors_1m")]),
+        ("Application instrumentation failure", [f for f in current if f.get("failed")]),
+        ("No verified incoming application transactions in 15 minutes",
+         [f for f in active if not f.get("receiving_apps")]),
+    ):
+        if affected:
+            names = ", ".join(f.get("hostname") or "Unnamed agent" for f in affected[:5])
+            more = f" and {len(affected) - 5} more" if len(affected) > 5 else ""
+            issues.append(f"{label} — {names}{more}")
+    return issues
 
 
 @router.get("/data-quality")
@@ -700,7 +721,7 @@ async def data_quality(
         from app.core.database import get_ch_client
         return get_ch_client().query("""
             SELECT service_name, env, count(), countIf(span_kind_str IN ('SERVER', 'CONSUMER')),
-                   max(timestamp)
+                   max(timestamp), maxIfOrNull(timestamp, span_kind_str IN ('SERVER','CONSUMER'))
             FROM zenplus.apm_spans
             WHERE timestamp >= now() - INTERVAL 15 MINUTE AND timestamp <= now64(9)
             GROUP BY service_name, env ORDER BY count() DESC LIMIT 10000
@@ -708,18 +729,24 @@ async def data_quality(
 
     stored = await _asyncio.to_thread(recent_storage)
     counts = {(name, env): (n, incoming) for name, env, n, incoming, *_ in stored}
+    recent = {(name, env): last_incoming.replace(tzinfo=_tz.utc) for name, env, _, _, _, last_incoming in stored
+              if last_incoming}
     services = [
         {
             "name": r["name"], "env": r["env"], "health": r["health"],
             "spans_15m": counts.get((r["name"], r["env"]), (0, 0))[0],
             "transactions_15m": counts.get((r["name"], r["env"]), (0, 0))[1],
-            "last_seen_at": r["last_seen_at"].isoformat() if r["last_seen_at"] else None,
-            "silent_for_s": int(r["silent_s"]) if r["silent_s"] is not None else None,
+            "last_seen_at": recent.get((r["name"], r["env"]), r["last_seen_at"]),
+            "registry_refreshed_at": r["registry_refreshed_at"],
+            "silent_for_s": int((_dt.now(_tz.utc) - recent[(r["name"], r["env"])]).total_seconds())
+                            if (r["name"], r["env"]) in recent else
+                            int(r["silent_s"]) if r["silent_s"] is not None else None,
             "reporting": counts.get((r["name"], r["env"]), (0, 0))[1] > 0,
         }
         for r in (await db.execute(text("""
-            SELECT s.name, e.name AS env, s.health, last_seen_at,
-                   EXTRACT(EPOCH FROM (NOW() - last_seen_at)) AS silent_s
+            SELECT s.name, e.name AS env, s.health, s.registry_refreshed_at,
+                   CASE WHEN registry_refreshed_at IS NOT NULL THEN s.last_seen_at END AS last_seen_at,
+                   CASE WHEN registry_refreshed_at IS NOT NULL THEN EXTRACT(EPOCH FROM (NOW() - s.last_seen_at)) END AS silent_s
             FROM apm_services s LEFT JOIN apm_environments e ON s.env_id = e.id ORDER BY last_seen_at DESC NULLS LAST
         """))).mappings().all()
     ]
@@ -764,28 +791,19 @@ async def data_quality(
         issues.append("No spans stored in the last 15 minutes")
     elif not any(row[3] for row in stored):
         issues.append("No incoming requests or consumer transactions in the last 15 minutes")
-    missing = sum(1 for f in forwarders if f["enabled"] and f["agent_status"] != "disabled"
-                  and not f["receiving_apps"])
-    if missing:
-        issues.append(f"{missing} enabled agent(s) without verified application requests in 15 minutes")
+    issues.extend(_forwarder_issues(forwarders))
     if ingest["dropped"]:
         issues.append(f"{ingest['dropped']} span(s) dropped on ClickHouse flush failures")
     if ingest["skewed"]:
         issues.append(f"{ingest['skewed']} span(s) rejected for clock skew")
     if silent:
-        issues.append(f"{silent} registered service(s) not reporting")
-    failing_fwd = [f["hostname"] or "Unnamed agent" for f in forwarders
-                   if f["enabled"] and f["agent_status"] != "disabled" and (
-                       f.get("failed") or not f["gateway_healthy"] or (f.get("export_errors_1m") or 0) > 0)]
-    if failing_fwd:
-        issues.append(f"agent forwarder issues on: {', '.join(failing_fwd[:5])}")
-
+        issues.append(f"{silent} registered service(s) with no incoming transactions in 15 minutes")
     return {
         "ingest": ingest,
         "services": services,
         "agent_forwarders": forwarders,
         "stored": [{"service": name, "env": env, "spans": n, "transactions": incoming,
-                    "last_stored": last.isoformat()} for name, env, n, incoming, last in stored],
+                    "last_stored": last.isoformat()} for name, env, n, incoming, last, _ in stored],
         "health": "issues" if issues else "ok",
         "issues": issues,
     }
