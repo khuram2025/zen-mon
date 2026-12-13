@@ -13,6 +13,12 @@ export type RumSortOrder = 'asc' | 'desc'
 export type RumDetailKind = 'view' | 'session' | 'error' | 'resource' | 'action'
 
 export const RUM_SORTS: Record<RumTab, readonly string[]> = {
+  applications: [],
+  health: [],
+  releases: [],
+  alerts: [],
+  settings: [],
+  users: [],
   overview: [],
   'web-vitals': [],
   views: ['views', 'sessions', 'errors', 'error_session_rate', 'lcp_p75', 'inp_p75', 'cls_p75', 'fcp_p75', 'ttfb_p75', 'load_p75', 'last_seen'],
@@ -25,6 +31,12 @@ export const RUM_SORTS: Record<RumTab, readonly string[]> = {
 }
 
 export const RUM_DEFAULT_SORT: Record<RumTab, { sort: string; order: RumSortOrder }> = {
+  applications: { sort: '', order: 'desc' },
+  health: { sort: '', order: 'desc' },
+  releases: { sort: '', order: 'desc' },
+  alerts: { sort: '', order: 'desc' },
+  settings: { sort: '', order: 'desc' },
+  users: { sort: '', order: 'desc' },
   overview: { sort: '', order: 'desc' },
   'web-vitals': { sort: '', order: 'desc' },
   views: { sort: 'views', order: 'desc' },
@@ -47,7 +59,7 @@ function positiveInt(value: string | null, fallback: number, max: number): numbe
 
 export function useRumUrlState() {
   const [params, setParams] = useSearchParams()
-  const tab = oneOf(params.get('tab'), RUM_TABS, 'overview')
+  const tab = oneOf(params.get('tab'), RUM_TABS, params.has('application_id') || params.has('detail') || params.has('view_name') ? 'overview' : 'applications')
   const filters = useMemo<RumFilters>(() => ({
     application_id: params.get('application_id') || '',
     env: params.get('env') || '',
@@ -96,7 +108,7 @@ export function useRumUrlState() {
   }, [params, setParams])
 
   const setTab = useCallback((value: RumTab) => update((next) => {
-    if (value === 'overview') next.delete('tab')
+    if (value === 'overview' && next.has('application_id')) next.delete('tab')
     else next.set('tab', value)
     next.delete('page')
     next.delete('sort')
@@ -125,6 +137,12 @@ export function useRumUrlState() {
   }), [update])
 
   const setFilter = useCallback((key: keyof RumFilters, value: string) => update((next) => {
+    if (key === 'application_id' || key === 'env') {
+      for (const name of [...next.keys()]) {
+        if (!['tab', 'application_id', 'env', 'range', 'from', 'to', 'compare'].includes(name)) next.delete(name)
+      }
+      if (!next.has('tab') && (key === 'application_id' || next.has('application_id'))) next.set('tab', 'overview')
+    }
     if (value) next.set(key, value)
     else next.delete(key)
     next.delete('page')
@@ -133,6 +151,7 @@ export function useRumUrlState() {
   }), [update])
 
   const clearFilters = useCallback(() => update((next) => {
+    if (!next.has('tab')) next.set('tab', 'overview')
     RUM_FILTER_KEYS.forEach((key) => next.delete(key))
     next.delete('page')
     next.delete('detail')
@@ -180,7 +199,7 @@ export function useRumUrlState() {
 
   /** Switch section and select one row there (overview rows open in their explorer). */
   const openOnTab = useCallback((nextTab: RumTab, kind: RumDetailKind, id: string) => update((next) => {
-    if (nextTab === 'overview') next.delete('tab')
+    if (nextTab === 'overview' && next.has('application_id')) next.delete('tab')
     else next.set('tab', nextTab)
     ;['page', 'sort', 'order', 'quick', 'kind', 'failed', 'issue'].forEach((key) => next.delete(key))
     next.set('detail_kind', kind)
@@ -198,7 +217,7 @@ export function useRumUrlState() {
   }), [update])
 
   const drillTo = useCallback((nextTab: RumTab, nextFilters: Partial<RumFilters>) => update((next) => {
-    if (nextTab === 'overview') next.delete('tab')
+    if (nextTab === 'overview' && next.has('application_id')) next.delete('tab')
     else next.set('tab', nextTab)
     Object.entries(nextFilters).forEach(([key, value]) => {
       if (value) next.set(key, value)

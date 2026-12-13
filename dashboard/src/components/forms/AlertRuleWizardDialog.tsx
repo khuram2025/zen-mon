@@ -873,11 +873,11 @@ export function AlertRuleWizardDialog({
   const apmEntities: { id: string; name: string }[] = apmEntitiesResp?.monitors ?? apmEntitiesResp?.items ?? []
   const { data: rumScopeRows } = useQuery<any>({
     queryKey: ['apm', 'rum', 'views', 'alert-scope'],
-    queryFn: async () => (await api.get('/apm/rum/views?range=24h&page=1&page_size=100&sort=last_seen&order=desc')).data,
+    queryFn: async () => (await api.get('/apm/rum/experience?mode=catalog&range=24h')).data,
     enabled: open && isRumMetric,
   })
   const rumApplications: string[] = Array.from(new Set(
-    (rumScopeRows?.items || []).map((item: any) => `${item.application_id} @ ${item.env || 'unknown'}`),
+    [...(rumScopeRows?.items || []), ...(rumScopeRows?.keys || [])].flatMap((item: any) => [item.app, item.app + ' @ ' + (item.env || 'unknown')]),
   ))
 
   useLayoutEffect(() => {
