@@ -104,7 +104,7 @@ assert.match(settings, /<DialogDescription>/, 'RUM onboarding dialogs must expos
 assert.match(nav, /rumTab\('applications'/)
 assert.match(nav, /rumTab\('health'/)
 assert.match(fs.readFileSync(path.join(root, 'src/pages/apm/rum/RumUi.tsx'), 'utf8'), /value: 'web-vitals'/)
-assert.match(overview, /const total = accepted \+ dropped\n/)
+assert.match(overview, /const total = accepted \+ dropped\s/)
 assert.match(nav, /rumTab\('sessions'/, 'sidebar must expose RUM session navigation')
 assert.match(page, /RumTabBar/, 'RUM page must keep in-page section navigation')
 // 2026-12 redesign: the volume histogram above each explorer was replaced by

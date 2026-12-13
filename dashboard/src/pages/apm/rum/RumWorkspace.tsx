@@ -45,6 +45,7 @@ export function catalogFacets(data?: Data) {
 function problems(r: Row) {
   const issues = []
   if (!r.events) return [r.enabled === false ? 'Key disabled' : 'No events']
+  if (r.enabled === false) issues.push('Key disabled')
   if (r.drops) issues.push('SDK drops')
   if (r.errors / r.sessions >= .05) issues.push('JS errors')
   if (r.api_failed / r.api >= .05) issues.push('API failures')
@@ -229,7 +230,8 @@ function Segments({state,data}: {state:State; data:Data}) {
 export function Workspace({ state, data, funnel }: { state:State; data?:Data; funnel?:RumFunnelResults }) {
   const { tab, filters:{application_id:app,env} } = state
   const manage = hasPermission(useAuth(s => s.user),'apm.manage')
-  if (tab === 'alerts') return <AppAlerts state={state} />
+  if (tab === 'alerts') return <AppAlerts state={state} key={JSON.stringify([app,env])} />
+  if (tab === 'geo' && !app) return <p className={panel}>Choose an application to see named offices.</p>
   if (!data) return null
   const rows = data.items
   const policy = data.policy
@@ -237,14 +239,13 @@ export function Workspace({ state, data, funnel }: { state:State; data?:Data; fu
   const samples = total('sessions')
   const target = (n:number, d:number, goal:number) => (d ? 100*n/d >= goal ? 'Meeting' : 'Below' : 'No samples for') + ' target of ' + goal + '%'
   const notice = <p className="text-xs text-muted">Event-level data covers up to {data.raw_days} days. Comparisons use available samples only.</p>
-  if (tab === 'geo' && !app) return <p className={panel}>Choose an application to see named offices.</p>
   if (tab === 'applications') return <><Inventory state={state} data={data}/>{notice}</>
   if (['geo','users','releases'].includes(tab)) return <><Segments state={state} data={data}/>{notice}</>
   if (tab === 'resources') return <div className="grid gap-3 sm:grid-cols-2">
     <Summary title="Failed API requests · fetch and XHR" value={percent(total('api_failed'),total('api'))} note={total('api_failed')+' of '+total('api')+' records across all kinds'} />
     <Summary title="Failed static and other resources" value={percent(total('asset_failed'),total('assets'))} note={total('asset_failed')+' of '+total('assets')+' records · older SDKs may duplicate failures'} />
   </div>
-  if (!app) return tab === 'settings' || tab === 'geo' ? <p className={panel}>Choose an application to see its settings and offices.</p> : null
+  if (!app) return tab === 'settings' ? <p className={panel}>Choose an application to see its settings and offices.</p> : null
   if (tab === 'journeys' && funnel) return <Summary title={'Journey completion · '+funnel.funnel.name} value={percent(funnel.converted,funnel.entered)} note={target(funnel.converted,funnel.entered,policy.conversion)} />
   if (tab === 'settings' || tab === 'overview') return <>
     <div className="grid gap-3 sm:grid-cols-2">

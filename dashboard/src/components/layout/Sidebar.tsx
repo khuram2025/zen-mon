@@ -173,10 +173,11 @@ function StarButton({ to, starred, label, onToggle }: { to: string; starred: boo
 function scopedHref(to: string, pathname: string, params: URLSearchParams) {
   if (pathname !== '/apm/rum' || !to.startsWith('/apm/rum')) return to
   const next = new URLSearchParams(to.split('?')[1] || '')
-  const keys = ['range', 'from', 'to']
-  if (next.get('tab') !== 'overview') keys.push('env')
-  if (['sessions', 'health'].includes(next.get('tab') || '')) keys.push('application_id')
-  for (const key of keys) if (params.get(key)) next.set(key, params.get(key)!)
+  const tab = next.get('tab')
+  for (const [key, value] of params) {
+    if (/^(range|from|to)$/.test(key) || (key === 'env' && tab !== 'overview') ||
+        (key === 'application_id' && (tab === 'sessions' || tab === 'health'))) next.set(key, value)
+  }
   return '/apm/rum' + (next.size ? '?' + next : '')
 }
 
