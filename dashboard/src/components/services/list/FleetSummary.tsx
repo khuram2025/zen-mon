@@ -26,12 +26,19 @@ export function fleetUptimeStory(uptimeMap: Record<string, number | null>, downI
   const gap = entries.reduce((s, [, v]) => s + (100 - v), 0)
   if (downRows.length === 0 || gap <= 0) {
     const below = entries.filter(([, v]) => v < 99.95).length
-    return {
-      fleet,
-      sentence: below === 0
-        ? `All ${entries.length} monitors with data are at 99.95% or better.`
-        : `${below} of ${entries.length} monitors are below 99.95%; none is down now.`,
-    }
+    const n = entries.length
+    // A monitor that is Down now but has no confirmed 24 h figure is not in the
+    // average: say so rather than claiming nothing is down.
+    const unmeasuredDown = down.size - downRows.length
+    const tail = down.size === 0
+      ? ' None is down now.'
+      : unmeasuredDown > 0
+        ? ` ${unmeasuredDown} down monitor${unmeasuredDown === 1 ? ' has' : 's have'} no confirmed 24 h data yet.`
+        : ` ${down.size} ${down.size === 1 ? 'is' : 'are'} down now.`
+    const head = below === 0
+      ? `All ${n} monitor${n === 1 ? '' : 's'} with data ${n === 1 ? 'is' : 'are'} at 99.95% or better.`
+      : `${below} of ${n} monitor${n === 1 ? '' : 's'} with data ${below === 1 ? 'is' : 'are'} below 99.95%.`
+    return { fleet, sentence: head + tail }
   }
   const share = downRows.reduce((s, [, v]) => s + (100 - v), 0) / gap
   const who = downRows.length === 1 ? 'The down monitor causes' : `The ${downRows.length} down monitors cause`

@@ -171,6 +171,40 @@ export type IncidentsResult =
   | { supported: true; outages: Outage[]; total: number; response: IncidentsResponse }
   | { supported: false }
 
+export type IncidentWindowCounts = {
+  h1: number
+  d1: number
+  d7: number
+  d30: number
+  /** Average up time between consecutive listed incidents; null with fewer than two. */
+  mtbfSec: number | null
+}
+
+/**
+ * Incidents per window (24 h, 7 days, 30 days) from the appliance's paired
+ * 30-day incident list, the list the Incidents tab shows. An outage counts in
+ * a window it overlaps, so one long outage interrupted by monitoring gaps is
+ * one incident. Null when the list is unavailable or cut by its limit: callers
+ * then fall back to the SLA count.
+ */
+export function incidentWindowCounts(result: IncidentsResult | undefined, nowMs: number): IncidentWindowCounts | null {
+  if (!result || !result.supported || result.total > result.outages.length) return null
+  const overlapping = (ms: number) => result.outages.filter((o) => (o.end ?? nowMs) > nowMs - ms).length
+  const byStart = [...result.outages].sort((a, b) => a.start - b.start)
+  const between: number[] = []
+  for (let i = 1; i < byStart.length; i++) {
+    const prevEnd = byStart[i - 1].end
+    if (prevEnd != null) between.push(Math.max(0, byStart[i].start - prevEnd) / 1000)
+  }
+  return {
+    h1: overlapping(3_600_000),
+    d1: overlapping(86_400_000),
+    d7: overlapping(7 * 86_400_000),
+    d30: result.outages.length,
+    mtbfSec: between.length ? between.reduce((a, b) => a + b, 0) / between.length : null,
+  }
+}
+
 export function useServerIncidents(
   checkId: string,
   fromISO: string,

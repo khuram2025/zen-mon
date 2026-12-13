@@ -169,8 +169,10 @@ export function BoardHeader({
 
 export type StripDay = { key: string; pct: number | null; title: string; dim?: boolean }
 
-export function SummaryStrip({ sla24, sla7d, sla30d, loading, target, days, spanLabel, onSelectDay, ariaLabel }: {
+export function SummaryStrip({ sla24, sla7d, sla30d, incidentCounts, loading, target, days, spanLabel, onSelectDay, ariaLabel }: {
   sla24?: SlaStats
+  /** Paired incident counts per window; when absent the SLA count is shown. */
+  incidentCounts?: { d1: number; d7: number; d30: number } | null
   sla7d?: SlaStats
   sla30d?: SlaStats
   loading: boolean
@@ -180,10 +182,10 @@ export function SummaryStrip({ sla24, sla7d, sla30d, loading, target, days, span
   onSelectDay: (key: string) => void
   ariaLabel: string
 }) {
-  const win = (label: string, s?: SlaStats) => {
+  const win = (label: string, s?: SlaStats, paired?: number) => {
     const tone = targetTone(s?.uptime_pct, s?.target_pct ?? target.pct)
     const down = s?.total_downtime_sec || 0
-    const inc = s?.incident_count || 0
+    const inc = paired ?? (s?.incident_count || 0)
     const sub = !s ? (loading ? 'Loading…' : 'Unavailable')
       : s.uptime_pct == null ? 'no monitoring evidence'
         : down > 0 ? `${formatDur(down)} down · ${inc} incident${inc === 1 ? '' : 's'}`
@@ -225,9 +227,9 @@ export function SummaryStrip({ sla24, sla7d, sla30d, loading, target, days, span
 
   return (
     <section aria-label="Availability summary" className="flex flex-wrap gap-3">
-      {win('Last 24 hours', sla24)}
-      {win('Last 7 days', sla7d)}
-      {win('Last 30 days', sla30d)}
+      {win('Last 24 hours', sla24, incidentCounts?.d1)}
+      {win('Last 7 days', sla7d, incidentCounts?.d7)}
+      {win('Last 30 days', sla30d, incidentCounts?.d30)}
       {sloCard}
       <SvcCard className="flex min-w-0 flex-[2.2_1_22rem] flex-col gap-2 px-4 py-3.5">
         <div className="flex justify-between gap-2">
@@ -270,10 +272,12 @@ export function flappingStory(incidents7d: number, latest: Outage[], nowMs: numb
       ? `all returned ${http[0]!.got} instead of ${http[0]!.expected}`
       : causes.size === 1 ? `all failed with ${[...causes][0].toLowerCase()}` : 'had different causes'
     const recovered = three.filter((o) => o.end != null && o.endKind !== 'gap')
-    const mins = recovered.map((o) => Math.max(1, Math.round(((o.end as number) - o.start) / 60_000)))
-    const span = mins.length === 0 ? ''
-      : Math.min(...mins) === Math.max(...mins) ? ` and cleared on their own within ${mins[0]} minute${mins[0] === 1 ? '' : 's'}`
-        : ` and cleared on their own within ${Math.min(...mins)} to ${Math.max(...mins)} minutes`
+    const secs = recovered.map((o) => Math.max(1, ((o.end as number) - o.start) / 1000))
+    const lo = formatDur(Math.min(...secs))
+    const hi = formatDur(Math.max(...secs))
+    const span = secs.length === 0 ? ''
+      : lo === hi ? ` and cleared on their own within ${lo}`
+        : ` and cleared on their own within ${lo} to ${hi}`
     parts.push(`The latest ${three.length === 3 ? 'three' : 'two'} ${what}${recovered.length === three.length ? span : ''}.`)
   }
   const now = status === 'up' ? 'The check is up now' : status === 'down' ? 'The check is down now' : 'The check has no current result'

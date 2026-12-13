@@ -12,6 +12,7 @@
     "smoke:build": "vite build",
     "smoke": "npm run smoke:routes && npm run smoke:build",
     "test:service-availability": "node scripts/test-service-availability.mjs",
+    "test:services-board": "node scripts/test-services-board.mjs",
     "test:alert-wizard": "node scripts/test-alert-wizard-navigation.mjs",
     "test:list-ordering": "node scripts/test-list-ordering.mjs",
     "test:baseline-details": "node scripts/test-baseline-details.mjs",
