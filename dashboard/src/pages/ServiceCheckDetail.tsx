@@ -110,6 +110,7 @@ import {
   buildOutages,
   lastEventBefore,
   seedHistoryWithPrior,
+  incidentWindowCounts,
   useServerIncidents,
   type SeededEvent,
 } from '@/components/services/detail/incidents'
@@ -683,9 +684,12 @@ export function ServiceCheckDetailPage() {
   const spanLabel = days.length
     ? `${regionalDate(days[0].date, 'date', undefined, { month: 'short', day: 'numeric' })} to ${regionalDate(days[days.length - 1].date, 'date', undefined, { month: 'short', day: 'numeric' })}`
     : 'last 30 days'
-  const incidents7d = sla7dQ.data?.incident_count ?? 0
-  const incidents30d = sla30dQ.data?.incident_count ?? outages30.length
-  const flapping = !!sla7dQ.data && incidents7d >= FLAP_MIN_INCIDENTS
+  // Counts come from the paired incident list the Incidents tab shows, so one
+  // long outage broken up by monitoring gaps is one incident everywhere on the page.
+  const pairedCounts = incidentWindowCounts(incidents30Q.data, nowTick)
+  const incidents7d = pairedCounts?.d7 ?? sla7dQ.data?.incident_count ?? 0
+  const incidents30d = pairedCounts?.d30 ?? sla30dQ.data?.incident_count ?? outages30.length
+  const flapping = (!!pairedCounts || !!sla7dQ.data) && incidents7d >= FLAP_MIN_INCIDENTS
   const story = flapping ? flappingStory(incidents7d, recent30, nowTick, check.enabled ? check.status : 'unknown', sla30dQ.data?.error_budget_used_pct) : null
   const sites = sitesQ.data?.sites || []
   const latestSource = latestPoint?.source
@@ -721,10 +725,10 @@ export function ServiceCheckDetailPage() {
     : null
   const maxMs = sla ? (noLatency ? null : sla.max_response_ms) : null
   const windowRows = [
-    { key: '1h', label: 'Last 1h', sla: sla1hQ.data, selected: !isCustom && rangeIdx === 0 },
-    { key: '24h', label: 'Last 24h', sla: sla24Q.data, selected: !isCustom && rangeIdx === 1 },
-    { key: '7d', label: 'Last 7 days', sla: sla7dQ.data, selected: !isCustom && rangeIdx === 2 },
-    { key: '30d', label: 'Last 30 days', sla: sla30dQ.data, selected: !isCustom && rangeIdx === 3 },
+    { key: '1h', label: 'Last 1h', sla: sla1hQ.data, incidents: pairedCounts?.h1, selected: !isCustom && rangeIdx === 0 },
+    { key: '24h', label: 'Last 24h', sla: sla24Q.data, incidents: pairedCounts?.d1, selected: !isCustom && rangeIdx === 1 },
+    { key: '7d', label: 'Last 7 days', sla: sla7dQ.data, incidents: pairedCounts?.d7, selected: !isCustom && rangeIdx === 2 },
+    { key: '30d', label: 'Last 30 days', sla: sla30dQ.data, incidents: pairedCounts?.d30, selected: !isCustom && rangeIdx === 3 },
     ...(isCustom ? [{ key: 'custom', label: rangeLabel, sla, selected: true }] : []),
   ]
   const notes = monthNotes(days, outages30, monthHistoryQ.data?.data || [], nowHalfMinute)
@@ -839,6 +843,7 @@ export function ServiceCheckDetailPage() {
           sla24={sla24Q.data}
           sla7d={sla7dQ.data}
           sla30d={sla30dQ.data}
+          incidentCounts={pairedCounts}
           loading={sla24Q.isLoading || sla7dQ.isLoading || sla30dQ.isLoading}
           target={policyTarget}
           days={stripDays}
@@ -938,7 +943,7 @@ export function ServiceCheckDetailPage() {
               <AvailabilityByWindow
                 rows={windowRows}
                 target={target30}
-                insights={windowInsights(sla7dQ.data, sla30dQ.data, { sinceMs: check.status === 'down' ? (ongoing?.start ?? null) : (Number.isFinite(upSince) ? upSince : null), down: check.enabled && check.status === 'down' }, nowTick)}
+                insights={windowInsights(sla7dQ.data, sla30dQ.data, { sinceMs: check.status === 'down' ? (ongoing?.start ?? null) : (Number.isFinite(upSince) ? upSince : null), down: check.enabled && check.status === 'down' }, nowTick, pairedCounts)}
               />
             </section>
             <section className="flex flex-wrap items-start gap-3">

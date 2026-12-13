@@ -89,7 +89,14 @@ export function SloBudgetCard({ sla, rangeLabel, fallbackTarget, loading, error,
 
 /* ─── Availability by window ───────────────────────────────────────────── */
 
-export type WindowRow = { key: string; label: string; sla?: SlaStats; selected?: boolean }
+export type WindowRow = {
+  key: string
+  label: string
+  sla?: SlaStats
+  selected?: boolean
+  /** Incidents from the paired incident list (the Incidents tab); the SLA count otherwise. */
+  incidents?: number
+}
 export type Insight = { title: string; value?: string; text: string }
 
 export function AvailabilityByWindow({ rows, target, insights }: { rows: WindowRow[]; target: number; insights: Insight[] }) {
@@ -127,8 +134,11 @@ export function AvailabilityByWindow({ rows, target, insights }: { rows: WindowR
                         : <Pill tone="r">Misses by {Number((t - u).toFixed(2))}</Pill>}
                   </td>
                   <td className={cn(cell, MONO)}>{s ? formatDurMeasured(s.total_downtime_sec) : '…'}</td>
-                  <td className={cn(cell, MONO)}>{s ? s.incident_count : '…'}</td>
-                  <td className={cn(cell, MONO)}>{!s ? '…' : s.mttr_sec == null ? 'none' : formatDur(s.mttr_sec)}</td>
+                  <td className={cn(cell, MONO)}>{s ? (r.incidents ?? s.incident_count) : '…'}</td>
+                  <td className={cn(cell, MONO)}>{!s ? '…' : (() => {
+                    const mttr = r.incidents == null ? s.mttr_sec : r.incidents > 0 ? s.total_downtime_sec / r.incidents : null
+                    return mttr == null || mttr <= 0 ? 'none' : formatDur(mttr)
+                  })()}</td>
                 </tr>
               )
             })}
@@ -149,11 +159,17 @@ export function AvailabilityByWindow({ rows, target, insights }: { rows: WindowR
 }
 
 /** Trend, time between incidents and the current streak, from the fixed windows. */
-export function windowInsights(sla7d: SlaStats | undefined, sla30d: SlaStats | undefined, streak: { sinceMs: number | null; down: boolean }, nowMs: number): Insight[] {
+export function windowInsights(
+  sla7d: SlaStats | undefined,
+  sla30d: SlaStats | undefined,
+  streak: { sinceMs: number | null; down: boolean },
+  nowMs: number,
+  paired?: { d7: number; d30: number; mtbfSec: number | null } | null,
+): Insight[] {
   const out: Insight[] = []
   if (sla7d && sla30d) {
-    const inc7 = sla7d.incident_count
-    const inc30 = Math.max(inc7, sla30d.incident_count)
+    const inc7 = paired ? paired.d7 : sla7d.incident_count
+    const inc30 = Math.max(inc7, paired ? paired.d30 : sla30d.incident_count)
     const earlier = inc30 - inc7
     const avg7 = inc7 ? sla7d.total_downtime_sec / inc7 : null
     const avgEarlier = earlier ? Math.max(0, sla30d.total_downtime_sec - sla7d.total_downtime_sec) / earlier : null
@@ -170,8 +186,9 @@ export function windowInsights(sla7d: SlaStats | undefined, sla30d: SlaStats | u
       })
     }
   }
-  out.push(sla30d?.mtbf_sec != null
-    ? { title: 'Time between incidents', value: formatDur(sla30d.mtbf_sec), text: 'average up time between outages over 30 days' }
+  const mtbf = paired ? paired.mtbfSec : sla30d?.mtbf_sec
+  out.push(mtbf != null
+    ? { title: 'Time between incidents', value: formatDur(mtbf), text: 'average up time between outages over 30 days' }
     : { title: 'Time between incidents', value: 'No data', text: 'needs two or more incidents in 30 days' })
   out.push(streak.down
     ? { title: 'Current up streak', value: 'Down now', text: streak.sinceMs != null ? `since ${shortDay(streak.sinceMs)}, ${clockTime(streak.sinceMs).slice(0, 5)}` : 'the check is failing' }
