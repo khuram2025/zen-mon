@@ -101,6 +101,7 @@ def _aggregate_range(frm: int, to: int) -> int:
         INNER JOIN zenplus.apm_spans AS parent
           ON child.parent_span_id = parent.span_id
          AND child.trace_id = parent.trace_id
+         AND child.env = parent.env
         WHERE child.timestamp >= toDateTime(%(frm)s)
           AND child.timestamp <  toDateTime(%(to)s)
           AND parent.timestamp >= toDateTime(%(pfrm)s)

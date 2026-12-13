@@ -117,10 +117,11 @@ def _service_fleet(window_s: int) -> dict[str, dict]:
                    arrayElement(quantilesTDigestMerge(0.5,0.95,0.99)(duration_state),2) AS p95,
                    arrayElement(quantilesTDigestMerge(0.5,0.95,0.99)(duration_state),3) AS p99,
                    sum(satisfied_count)                                                 AS sat,
-                   sum(tolerating_count)                                                AS tol
+                   sum(tolerating_count)                                                AS tol,
+                   env
             FROM zenplus.{win.table}
             WHERE timestamp >= %(s)s AND span_kind IN {_ENTRY_KINDS}
-            GROUP BY service_name
+            GROUP BY service_name, env
             """,
             parameters={"s": win.start_str},
         ).result_rows
@@ -134,7 +135,7 @@ def _service_fleet(window_s: int) -> dict[str, dict]:
         if reqs <= 0:
             continue
         sat, tol = int(r[6] or 0), int(r[7] or 0)
-        out[str(r[0])] = {
+        out[f"{r[0]}{_RUM_SCOPE_SEPARATOR}{r[8] or 'unknown'}"] = {
             "apm_latency_p50": float(r[3] or 0),
             "apm_latency_p95": float(r[4] or 0),
             "apm_latency_p99": float(r[5] or 0),
@@ -426,7 +427,7 @@ def _services_in_scope(rule, fleet: dict[str, dict]) -> list[str]:
     if not rule.target:
         return list(fleet)
     t = rule.target.strip().lower()
-    return [s for s in fleet if s.lower() == t]
+    return [s for s in fleet if s.lower() == t or s.rpartition(_RUM_SCOPE_SEPARATOR)[0].lower() == t]
 
 
 def _rum_scopes_in_scope(rule, fleet: dict[str, dict]) -> list[str]:

@@ -419,10 +419,11 @@ export function ThroughputCell({ rps, count, maxRps }: { rps: number; count?: nu
   )
 }
 
-export function DeepLinks({ service, range, operation }: { service: string; range?: string; operation?: string }) {
+export function DeepLinks({ service, range, operation, env }: { env?: string; service: string; range?: string; operation?: string }) {
   const q = new URLSearchParams()
   q.set('mode', 'indexed')
   q.set('service', service)
+  if (env) q.set('env', env)
   if (range) q.set('range', range)
   if (operation) q.set('operation', operation)
   return (
@@ -435,7 +436,7 @@ export function DeepLinks({ service, range, operation }: { service: string; rang
         <GitBranch className="h-3 w-3" /> Traces
       </Link>
       <Link
-        to={`/apm/errors?service=${encodeURIComponent(service)}`}
+        to={`/apm/errors?service=${encodeURIComponent(service)}&env=${encodeURIComponent(env || '')}`}
         title="Errors"
         className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-1.5 text-xs font-medium text-muted hover:border-primary/40 hover:text-primary"
       >

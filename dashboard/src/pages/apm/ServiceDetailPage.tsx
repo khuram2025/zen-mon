@@ -60,39 +60,42 @@ export function ServiceDetailPage() {
     setParams(n, { replace: true })
   }
 
-  const summary = useQuery<ServiceRED>({ queryKey: ['apm', 'service', name, { range }], queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}?range=${range}`)).data, refetchInterval: 15000 })
-  const red = useQuery<REDPoint[]>({ queryKey: ['apm', 'service-red', name, { range }], queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/red?range=${range}`)).data, refetchInterval: 15_000 })
-  const ops = useQuery<Op[]>({ queryKey: ['apm', 'service-ops', name, { range }], queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/operations?range=${range}`)).data, refetchInterval: 15_000 })
-  const errs = useQuery<{ issues: any[] }>({ queryKey: ['apm', 'errors', { service: name }], queryFn: async () => (await api.get(`/apm/errors?range_=24h&service=${encodeURIComponent(name)}`)).data, enabled: tab === 'errors' })
-  const database = useQuery<{ queries: DatabaseQuery[] }>({ queryKey: ['apm', 'database', name, range], queryFn: async () => (await api.get(`/apm/database?service=${encodeURIComponent(name)}&range=${range}`)).data, enabled: tab === 'database' })
+  const requestedEnv = params.get('env') || ''
+  const summary = useQuery<ServiceRED>({ queryKey: ['apm', 'service', name, requestedEnv, { range }], queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}?range=${range}&env=${encodeURIComponent(requestedEnv)}`)).data, refetchInterval: 15000 })
+  const env = requestedEnv || summary.data?.envs[0] || ''
+  const envQuery = `env=${encodeURIComponent(env)}`
+  const red = useQuery<REDPoint[]>({ queryKey: ['apm', 'service-red', name, env, { range }], queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/red?${envQuery}&range=${range}`)).data, enabled: !!env, refetchInterval: 15_000 })
+  const ops = useQuery<Op[]>({ queryKey: ['apm', 'service-ops', name, env, { range }], queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/operations?${envQuery}&range=${range}`)).data, enabled: !!env, refetchInterval: 15_000 })
+  const errs = useQuery<{ issues: any[] }>({ queryKey: ['apm', 'errors', { service: name, env }], queryFn: async () => (await api.get(`/apm/errors?${envQuery}&range_=24h&service=${encodeURIComponent(name)}`)).data, enabled: !!env && tab === 'errors' })
+  const database = useQuery<{ queries: DatabaseQuery[] }>({ queryKey: ['apm', 'database', name, env, range], queryFn: async () => (await api.get(`/apm/database?${envQuery}&service=${encodeURIComponent(name)}&range=${range}`)).data, enabled: !!env && tab === 'database' })
   const profileTrace = params.get('trace') || ''
-  const profiles = useQuery<{ profiles: Profile[] }>({ queryKey: ['apm', 'profiles', name, range, profileTrace], queryFn: async () => (await api.get(`/apm/profiles?service=${encodeURIComponent(name)}&range=${range}${profileTrace ? `&trace_id=${profileTrace}` : ''}`)).data, enabled: tab === 'profiling' })
+  const profiles = useQuery<{ profiles: Profile[] }>({ queryKey: ['apm', 'profiles', name, env, range, profileTrace], queryFn: async () => (await api.get(`/apm/profiles?${envQuery}&service=${encodeURIComponent(name)}&range=${range}${profileTrace ? `&trace_id=${profileTrace}` : ''}`)).data, enabled: !!env && tab === 'profiling' })
   const prevWin = previousWindow(range)
   const prevSummary = useQuery<ServiceRED>({
-    queryKey: ['apm', 'service-prev', name, prevWin],
-    enabled: compare,
-    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}?from_ms=${prevWin.from_ms}&to_ms=${prevWin.to_ms}`)).data,
+    queryKey: ['apm', 'service-prev', name, env, prevWin],
+    enabled: !!env && compare,
+    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}?${envQuery}&from_ms=${prevWin.from_ms}&to_ms=${prevWin.to_ms}`)).data,
   })
   const prevRed = useQuery<REDPoint[]>({
-    queryKey: ['apm', 'service-red-prev', name, prevWin],
-    enabled: compare,
-    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/red?from_ms=${prevWin.from_ms}&to_ms=${prevWin.to_ms}`)).data,
+    queryKey: ['apm', 'service-red-prev', name, env, prevWin],
+    enabled: !!env && compare,
+    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/red?${envQuery}&from_ms=${prevWin.from_ms}&to_ms=${prevWin.to_ms}`)).data,
   })
   const heatmap = useQuery<{ buckets: string[]; points: Array<{ timestamp: string; counts: number[] }>; histogram: Array<{ bucket: string; count: number }> }>({
-    queryKey: ['apm', 'heatmap', name, { range }],
-    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/heatmap?range=${range}`)).data,
-    enabled: tab === 'overview' || tab === 'performance',
+    queryKey: ['apm', 'heatmap', name, env, { range }],
+    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/heatmap?${envQuery}&range=${range}`)).data,
+    enabled: !!env && (tab === 'overview' || tab === 'performance'),
     refetchInterval: 30_000,
   })
   const deploys = useQuery<{ items: Array<{ version: string; first_seen: string; source: string; traces: number }> }>({
-    queryKey: ['apm', 'deploys', name, { range }],
-    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/deployments?range=${range}`)).data,
-    refetchInterval: 60_000,
+    queryKey: ['apm', 'deploys', name, env, { range }],
+    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/deployments?${envQuery}&range=${range}`)).data,
+    enabled: !!env, refetchInterval: 60_000,
   })
   const hosts = useQuery<{ processes: Array<{ id: string; server_name: string; hostname: string; pid: number; runtime: string; instrumentation_state: string; last_seen_at: string; traces_15m: number }> }>({
-    queryKey: ['apm', 'hosts', name],
-    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/hosts`)).data,
-    enabled: tab === 'overview',
+    queryKey: ['apm', 'hosts', name, env],
+    queryFn: async () => (await api.get(`/apm/services/${encodeURIComponent(name)}/hosts?${envQuery}`)).data,
+    enabled: !!env && tab === 'overview',
   })
 
   const s = summary.data
@@ -125,9 +128,9 @@ export function ServiceDetailPage() {
     [deploys.data],
   )
   const maxOpReqs = Math.max(...(ops.data ?? []).map((o) => o.request_count), 1)
-  const tracesQ = `mode=indexed&service=${encodeURIComponent(name)}&range=${range}`
+  const tracesQ = `mode=indexed&${envQuery}&service=${encodeURIComponent(name)}&range=${range}`
   const goExemplar = (ts: string, metric: 'p95' | 'p50' | 'error' | 'rps' = 'p95', targetMs?: number) => {
-    void openExemplarTrace(navigate, name, range, ts, metric, targetMs)
+    void openExemplarTrace(navigate, name, range, ts, metric, targetMs, env)
   }
 
   return (
@@ -139,7 +142,7 @@ export function ServiceDetailPage() {
         <div className="min-w-0">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted">Service deep dive</div>
           <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold text-text">
-            {name}
+            {name} {env && <span className="text-muted">· {env}</span>}
             {s && <HealthBadge health={s.health} />}
           </h1>
         </div>
@@ -151,7 +154,7 @@ export function ServiceDetailPage() {
           <GitBranch className="h-3.5 w-3.5" /> Traces
         </button>
         <button
-          onClick={() => navigate(`/apm/errors?service=${encodeURIComponent(name)}`)}
+          onClick={() => navigate(`/apm/errors?${envQuery}&service=${encodeURIComponent(name)}`)}
           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-muted hover:text-text"
         >
           <Bug className="h-3.5 w-3.5" /> Errors
@@ -210,7 +213,7 @@ export function ServiceDetailPage() {
           {tab === 'overview' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                <ChartPanel title="Latency" hint="Click a point to open an exemplar trace. Amber lines are version changes." right={<DeepLinks service={name} range={range} />}>
+                <ChartPanel title="Latency" hint="Click a point to open an exemplar trace. Amber lines are version changes." right={<DeepLinks service={name} env={env} range={range} />}>
                   <ApmTimeChart
                     data={points}
                     series={[
@@ -282,7 +285,7 @@ export function ServiceDetailPage() {
                           <Tr
                             key={o.operation}
                             className="cursor-pointer"
-                            onClick={() => navigate(`/apm/traces?mode=indexed&service=${encodeURIComponent(name)}&operation=${encodeURIComponent(o.operation)}&range=${range}`)}
+                            onClick={() => navigate(`/apm/traces?mode=indexed&${envQuery}&service=${encodeURIComponent(name)}&operation=${encodeURIComponent(o.operation)}&range=${range}`)}
                           >
                             <Td className="font-mono text-xs text-text">{o.operation}</Td>
                             <Td className="text-right">
@@ -291,7 +294,7 @@ export function ServiceDetailPage() {
                             </Td>
                             <Td className="text-right"><ErrorRateCell rate={o.error_rate} /></Td>
                             <Td className="text-right"><LatencyCell ms={o.p95_ms} /></Td>
-                            <Td><DeepLinks service={name} range={range} operation={o.operation} /></Td>
+                            <Td><DeepLinks service={name} env={env} range={range} operation={o.operation} /></Td>
                           </Tr>
                         ))}
                         {(ops.data ?? []).length === 0 && <Tr><Td colSpan={5} className="py-6 text-center text-muted">No operations in range.</Td></Tr>}
@@ -387,7 +390,7 @@ export function ServiceDetailPage() {
           {tab === 'profiling' && <Profiling profiles={profiles.data?.profiles ?? []} loading={profiles.isLoading} onTrace={(id) => navigate(`/apm/traces/${id}`)} />}
         </>
       )}
-      <CreateMonitorDialog open={monitorOpen} onOpenChange={setMonitorOpen} service={name} suggestedThreshold={s?.p95_ms} />
+      <CreateMonitorDialog open={monitorOpen} onOpenChange={setMonitorOpen} service={env ? name + ' @ ' + env : name} suggestedThreshold={s?.p95_ms} />
     </div>
   )
 }

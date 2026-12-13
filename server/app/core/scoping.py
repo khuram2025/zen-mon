@@ -118,16 +118,6 @@ async def visible_server_ids(db: AsyncSession, scope: list[str]) -> set[str]:
     return {str(r) for r in rows}
 
 
-async def visible_apm_service_names(db: AsyncSession, scope: list[str]) -> set[str]:
-    """APM service names in scope. apm_services rows are (name, env) pairs;
-    a name is visible when any of its env rows carries a scope tag."""
-    rows = (await db.execute(
-        text(f"SELECT DISTINCT name FROM apm_services s WHERE {jsonb_tags_visible('s.tags')}"),
-        {SCOPE_PARAM: scope},
-    )).scalars().all()
-    return set(rows)
-
-
 # A UUID no row can carry. Filters treat an empty id list as "no filter", so a
 # scope that matches nothing must be expressed as a list that matches nothing.
 NO_MATCH_ID = "00000000-0000-0000-0000-000000000000"

@@ -40,6 +40,7 @@ ENTRY_KINDS = "('SERVER','CONSUMER')"
 
 class ServiceRED(BaseModel):
     name: str
+    env: str | None = None
     envs: list[str]
     health: str
     request_count: int
@@ -77,6 +78,7 @@ class OperationRED(BaseModel):
 
 
 class MapNode(BaseModel):
+    env: str
     name: str
     health: str
     rps: float
@@ -85,6 +87,7 @@ class MapNode(BaseModel):
 
 
 class MapEdge(BaseModel):
+    env: str
     client: str
     server: str
     calls: int
@@ -151,7 +154,7 @@ def _query_services(frm: int, to: int, env: Optional[str]) -> list[dict]:
     sql = f"""
         SELECT
             service_name,
-            groupUniqArray(env)                                              AS envs,
+            env,
             sum(request_count)                                               AS reqs,
             sum(error_count)                                                 AS errs,
             arrayElement(quantilesTDigestMerge(0.5,0.95,0.99)(duration_state),1) AS p50,
@@ -163,7 +166,7 @@ def _query_services(frm: int, to: int, env: Optional[str]) -> list[dict]:
         WHERE timestamp >= fromUnixTimestamp64Milli({{frm:Int64}})
           AND timestamp <  fromUnixTimestamp64Milli({{to:Int64}})
           AND span_kind IN {ENTRY_KINDS} {env_cond}
-        GROUP BY service_name
+        GROUP BY service_name, env
         ORDER BY reqs DESC
     """
     out = []
@@ -174,7 +177,7 @@ def _query_services(frm: int, to: int, env: Optional[str]) -> list[dict]:
         err_rate = (errs / reqs) if reqs else 0.0
         apdex = ((sat + tol / 2) / reqs) if reqs else 0.0
         out.append({
-            "name": r[0], "envs": list(r[1]), "request_count": reqs,
+            "name": r[0], "env": r[1], "envs": [r[1]], "request_count": reqs,
             "rps": round(reqs / win_s, 3), "error_rate": round(err_rate, 5),
             "p50_ms": round(p50, 2), "p95_ms": round(p95, 2), "p99_ms": round(p99, 2),
             "apdex": round(apdex, 3), "health": _health(err_rate, p95, reqs),
@@ -184,18 +187,12 @@ def _query_services(frm: int, to: int, env: Optional[str]) -> list[dict]:
 
 # ── endpoints ────────────────────────────────────────────────────────────────
 
-async def _service_tags_map(db: AsyncSession) -> dict[str, list[str]]:
-    """Display tags per service name, unioned across its (name, env) rows."""
-    rows = (await db.execute(text("SELECT name, tags FROM apm_services"))).all()
-    out: dict[str, list[str]] = {}
-    for name, tags in rows:
-        cur = out.setdefault(name, [])
-        have = {c.lower() for c in cur}
-        for t in tags if isinstance(tags, list) else []:
-            if isinstance(t, str) and t.strip() and t.lower() not in have:
-                cur.append(t)
-                have.add(t.lower())
-    return out
+async def _service_tags_map(db: AsyncSession) -> dict[tuple[str, str], list[str]]:
+    rows = (await db.execute(text("""
+        SELECT s.name, e.name, s.tags FROM apm_services s
+        JOIN apm_environments e ON e.id = s.env_id
+    """))).all()
+    return {(name, env): tags or [] for name, env, tags in rows}
 
 
 @router.get("/services", response_model=ServiceListResponse)
@@ -212,7 +209,7 @@ async def list_services(
 
     tags_map = await _service_tags_map(db)
     for s in rows:
-        s["tags"] = tags_map.get(s["name"], [])
+        s["tags"] = tags_map.get((s["name"], s["env"]), [])
     scope = await scoping.visible_tags(db, user)
     if scope is not None:
         rows = [s for s in rows if scoping.entity_visible(s["tags"], scope)]
@@ -248,11 +245,23 @@ async def list_services(
     )
 
 
-async def _require_service_in_scope(db: AsyncSession, user: User, name: str) -> None:
-    """404 (not 403) for out-of-scope services: ids must not be confirmable."""
+async def service_environment(db: AsyncSession, user: User, name: str, env: str | None) -> str:
+    """Resolve legacy name-only links only when there is a single visible identity."""
     scope = await scoping.visible_tags(db, user)
-    if scope is not None and name not in await scoping.visible_apm_service_names(db, scope):
-        raise HTTPException(status_code=404, detail="Service not found")
+    if env and scope is None:
+        return env
+    rows = (await db.execute(text("""
+        SELECT e.name, s.tags FROM apm_services s
+        JOIN apm_environments e ON e.id = s.env_id WHERE s.name = :name
+    """), {"name": name})).all()
+    choices = {e for e, tags in rows if scoping.entity_visible(tags or [], scope)}
+    if env and env in choices:
+        return env
+    if env or not choices:
+        raise HTTPException(404, "Service not found")
+    if len(choices) != 1:
+        raise HTTPException(409, "Select an environment in the service catalog")
+    return choices.pop()
 
 
 @router.get("/services/{name}", response_model=ServiceRED)
@@ -263,14 +272,14 @@ async def get_service(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _require_service_in_scope(db, user, name)
+    env = await service_environment(db, user, name, env)
     frm, to = _window(from_ms, to_ms, range_)
     rows = await asyncio.to_thread(_query_services, frm, to, env)
-    tags = (await _service_tags_map(db)).get(name, [])
+    tags = (await _service_tags_map(db)).get((name, env), [])
     match = next((s for s in rows if s["name"] == name), None)
     if not match:
         # service exists but no entry-span RED in window -> empty shell
-        return ServiceRED(name=name, envs=[env] if env else [], health="no_data",
+        return ServiceRED(name=name, env=env, envs=[env], health="no_data",
                           request_count=0, rps=0, error_rate=0, p50_ms=0, p95_ms=0,
                           p99_ms=0, apdex=0, tags=tags)
     return ServiceRED(**{**match, "tags": tags})
@@ -286,19 +295,18 @@ class ServiceMetaUpdate(BaseModel):
 async def update_service_meta(
     name: str,
     payload: ServiceMetaUpdate,
+    env: str | None = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission("apm.manage")),
 ):
-    """Classification metadata for an APM service. Applies to every (name,
-    env) row so a service keeps one identity across environments. Tags are
-    canonicalized against the registry, same contract as devices/servers."""
-    exists = (await db.execute(
-        text("SELECT 1 FROM apm_services WHERE name = :n LIMIT 1"), {"n": name},
-    )).first()
-    if not exists:
-        raise HTTPException(status_code=404, detail="Service not found")
-
-    sets, params = [], {"n": name}
+    env = await service_environment(db, user, name, env)
+    identity = (await db.execute(text("""
+        SELECT s.id FROM apm_services s JOIN apm_environments e ON s.env_id = e.id
+        WHERE s.name = :n AND e.name = :env
+    """), {"n": name, "env": env})).first()
+    if not identity:
+        raise HTTPException(404, "Service not found")
+    sets, params = [], {"id": identity[0]}
     if payload.tags is not None:
         import json as _json
         sets.append("tags = CAST(:tags AS jsonb)")
@@ -309,13 +317,13 @@ async def update_service_meta(
         sets.append("owner = :owner"); params["owner"] = payload.owner.strip() or None
     if sets:
         await db.execute(
-            text(f"UPDATE apm_services SET {', '.join(sets)}, updated_at = NOW() WHERE name = :n"),
+            text(f"UPDATE apm_services SET {', '.join(sets)}, updated_at = NOW() WHERE id = :id"),
             params,
         )
         await db.commit()
     row = (await db.execute(text(
-        "SELECT name, tags, team, owner FROM apm_services WHERE name = :n LIMIT 1"
-    ), {"n": name})).mappings().first()
+        "SELECT name, tags, team, owner FROM apm_services WHERE id = :id"
+    ), {"id": identity[0]})).mappings().first()
     return {"name": row["name"], "tags": row["tags"] or [],
             "team": row["team"], "owner": row["owner"]}
 
@@ -328,7 +336,7 @@ async def service_red_timeseries(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _require_service_in_scope(db, user, name)
+    env = await service_environment(db, user, name, env)
     frm, to = _window(from_ms, to_ms, range_)
     params = {"frm": frm, "to": to, "svc": name}
     env_cond = ""
@@ -375,7 +383,7 @@ async def service_operations(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _require_service_in_scope(db, user, name)
+    env = await service_environment(db, user, name, env)
     frm, to = _window(from_ms, to_ms, range_)
     win_s = _covered_seconds(frm, to)
     params = {"frm": frm, "to": to, "svc": name}
@@ -420,8 +428,9 @@ async def service_map(
     nodes = await asyncio.to_thread(_query_services, frm, to, env)
     _map_scope = await scoping.visible_tags(db, user)
     if _map_scope is not None:
-        _visible = await scoping.visible_apm_service_names(db, _map_scope)
-        nodes = [n for n in nodes if n["name"] in _visible]
+        _visible = {k for k, tags in (await _service_tags_map(db)).items()
+                    if scoping.entity_visible(tags, _map_scope)}
+        nodes = [n for n in nodes if (n["name"], n["env"]) in _visible]
 
     def edges():
         """Edges from the pre-aggregated graph, plus a live tail.
@@ -444,18 +453,18 @@ async def service_map(
         # Aggregated rows are bucket-start stamped and cover BUCKET..BUCKET+5m.
         aggregated_to = min(to, watermark + 300_000) if watermark else frm
 
-        agg: dict[tuple[str, str], list[float]] = {}
+        agg: dict[tuple[str, str, str], list[float]] = {}
         if aggregated_to > frm:
             params["agg_to"] = aggregated_to
             for r in _ch().query(f"""
                 SELECT client_service, server_service,
-                       sum(request_count), sum(error_count), sum(duration_sum_ms)
+                       sum(request_count), sum(error_count), sum(duration_sum_ms), env
                 FROM zenplus.apm_service_graph
                 WHERE timestamp >= fromUnixTimestamp64Milli({{frm:Int64}})
                   AND timestamp <  fromUnixTimestamp64Milli({{agg_to:Int64}}) {env_cond}
-                GROUP BY client_service, server_service
+                GROUP BY client_service, server_service, env
             """, parameters=params).result_rows:
-                agg[(r[0], r[1])] = [float(r[2] or 0), float(r[3] or 0), float(r[4] or 0)]
+                agg[(r[0], r[1], r[5])] = [float(r[2] or 0), float(r[3] or 0), float(r[4] or 0)]
 
         # Live tail: raw join, but only over the un-aggregated window.
         tail_from = max(frm, aggregated_to)
@@ -467,28 +476,28 @@ async def service_map(
             for r in _ch().query(f"""
                 SELECT parent.service_name AS client, child.service_name AS server,
                        count(), countIf(child.has_error = 1),
-                       sum(child.duration_nano) / 1e6
+                       sum(child.duration_nano) / 1e6, child.env
                 FROM zenplus.apm_spans AS child
                 INNER JOIN zenplus.apm_spans AS parent
-                  ON child.parent_span_id = parent.span_id AND child.trace_id = parent.trace_id
+                  ON child.parent_span_id = parent.span_id AND child.trace_id = parent.trace_id AND child.env = parent.env
                 WHERE child.timestamp >= fromUnixTimestamp64Milli({{frm:Int64}})
                   AND child.timestamp <  fromUnixTimestamp64Milli({{to:Int64}})
                   AND parent.timestamp >= fromUnixTimestamp64Milli({{frm:Int64}}) - 300000
                   AND parent.service_name != child.service_name {tail_env}
-                GROUP BY client, server
+                GROUP BY client, server, child.env
             """, parameters=tail_params).result_rows:
-                slot = agg.setdefault((r[0], r[1]), [0.0, 0.0, 0.0])
+                slot = agg.setdefault((r[0], r[1], r[5]), [0.0, 0.0, 0.0])
                 slot[0] += float(r[2] or 0)
                 slot[1] += float(r[3] or 0)
                 slot[2] += float(r[4] or 0)
 
         out = []
-        for (client, server), (calls, errs, dur_sum) in agg.items():
+        for (client, server, edge_env), (calls, errs, dur_sum) in agg.items():
             n = int(calls)
             if n <= 0:
                 continue
             out.append(MapEdge(
-                client=client, server=server, calls=n,
+                client=client, server=server, env=edge_env, calls=n,
                 error_rate=round(errs / n, 5),
                 avg_ms=round(dur_sum / n, 2),
             ))
@@ -499,17 +508,17 @@ async def service_map(
     if _map_scope is not None:
         # A scoped map shows only the user's services; edges touching a
         # hidden service would leak its name.
-        edge_list = [e for e in edge_list if e.client in _visible and e.server in _visible]
-    node_names = {n["name"] for n in nodes}
+        edge_list = [e for e in edge_list if (e.client, e.env) in _visible and (e.server, e.env) in _visible]
+    node_names = {(n["name"], n["env"]) for n in nodes}
     # include client/server-only services that have no entry-span RED as bare nodes
     for e in edge_list:
         for svc in (e.client, e.server):
-            if svc not in node_names:
-                node_names.add(svc)
-                nodes.append({"name": svc, "health": "no_data", "rps": 0,
+            if (svc, e.env) not in node_names:
+                node_names.add((svc, e.env))
+                nodes.append({"name": svc, "env": e.env, "health": "no_data", "rps": 0,
                               "error_rate": 0, "p95_ms": 0})
     return ServiceMapResponse(
-        nodes=[MapNode(name=n["name"], health=n["health"], rps=n.get("rps", 0),
+        nodes=[MapNode(name=n["name"], env=n["env"], health=n["health"], rps=n.get("rps", 0),
                        error_rate=n.get("error_rate", 0), p95_ms=n.get("p95_ms", 0)) for n in nodes],
         edges=edge_list,
     )
@@ -553,7 +562,7 @@ async def apm_service_registry_loop(interval_s: int = 60):
                     env_map = {r[0]: r[1] for r in (await db.execute(
                         text("SELECT name, id FROM apm_environments"))).all()}
                     for s in rows:
-                        env_name = s["envs"][0] if s["envs"] else None
+                        env_name = s["env"]
                         env_id = env_map.get(env_name)
                         if env_id is None:
                             # ON CONFLICT (name, env_id) can't dedupe NULL env_id

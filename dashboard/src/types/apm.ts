@@ -42,6 +42,7 @@ export interface OperationRED {
 }
 
 export interface MapNode {
+  env: string
   name: string
   health: string
   rps: number
@@ -51,6 +52,7 @@ export interface MapNode {
 
 /** Per-edge latency is a mean: the graph rollup stores sum+count, not a digest. */
 export interface MapEdge {
+  env: string
   client: string
   server: string
   calls: number

@@ -321,7 +321,7 @@ def decode_otlp_traces_json(payload: dict, default_env: str | None) -> tuple[lis
             v = a.get("value") or {}
             all_res[a.get("key")] = next(iter(v.values()), None) if v else None
         service_name = res_s.get("service.name") or all_res.get("service.name") or "unknown"
-        env = res_s.get("deployment.environment") or default_env or "unknown"
+        env = res_s.get("deployment.environment.name") or res_s.get("deployment.environment") or default_env or "unknown"
         service_version = res_s.get("service.version") or ""
         fp = _resource_fingerprint(all_res)
         res_json = json.dumps(all_res, separators=(",", ":"))

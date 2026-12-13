@@ -164,6 +164,7 @@ async def ingest_profile(
 @router.get("/api/v1/apm/profiles")
 async def list_profiles(
     service: str,
+    env: str | None = None,
     range_: str = Query(default="1h", alias="range"),
     trace_id: str | None = None,
     _user=Depends(get_current_user),
@@ -171,11 +172,14 @@ async def list_profiles(
     frm, to = _window(range_)
     params: dict = {"frm": frm, "to": to, "service": service}
     trace_filter = ""
+    if env:
+        params["env"] = env
+        trace_filter = "AND env = {env:String}"
     if trace_id:
         if not _TRACE_ID.fullmatch(trace_id):
             raise HTTPException(400, "trace_id must be 32 hexadecimal characters")
         params["trace"] = trace_id.lower()
-        trace_filter = "AND trace_id = {trace:String}"
+        trace_filter += " AND trace_id = {trace:String}"
     rows = await asyncio.to_thread(lambda: _ch().query(f"""
         SELECT profile_id, timestamp, profile_type, service_version, duration_nano,
                sample_count, encoding, if(encoding = 'collapsed', profile_data, ''), trace_id, span_id

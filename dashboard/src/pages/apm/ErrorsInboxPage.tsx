@@ -47,6 +47,7 @@ export function ErrorsInboxPage() {
   const qc = useQueryClient()
   const [range, setRange] = useApmRange('24h')
   const status = params.get('status') ?? 'unresolved'
+  const env = params.get('env') || ''
   const service = params.get('service') || ''
   const search = params.get('q') || ''
 
@@ -57,10 +58,11 @@ export function ErrorsInboxPage() {
   }
 
   const q = useQuery<ErrorListResponse>({
-    queryKey: ['apm', 'errors', { range, status, service }],
+    queryKey: ['apm', 'errors', { range, status, service, env }],
     queryFn: async () => {
       const qp = new URLSearchParams({ range_: range })
       if (status && status !== 'all') qp.set('status', status)
+      if (env) qp.set('env', env)
       if (service) qp.set('service', service)
       return (await api.get(`/apm/errors?${qp}`)).data
     },
