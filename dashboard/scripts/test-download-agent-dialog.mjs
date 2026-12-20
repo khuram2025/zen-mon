@@ -104,6 +104,8 @@ try {
   assert.equal(code.textContent, linuxInstallCommand('https://zenplus.example.com'))
   assert.ok(text().includes('v1.14.4'))
   assert.ok(text().includes('Pending'), 'explains the authorization step')
+  assert.ok(text().includes('stable ring updates automatically'))
+  assert.ok(text().includes('Choose pinned'))
   const link = [...document.querySelectorAll('a')].find((a) => a.textContent.includes('.tar.gz'))
   assert.equal(link.getAttribute('href'), '/api/v1/agents/packages/linux/latest')
 
