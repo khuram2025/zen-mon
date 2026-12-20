@@ -20,7 +20,7 @@ const processExecCapability = "process_exec_v1"
 func platformCapabilities(goos string) []string {
 	switch goos {
 	case "linux":
-		return []string{systemdServicesCapability}
+		return []string{systemdServicesCapability, "linux_self_update_v1"}
 	case "windows":
 		return []string{processExecCapability, collectors.FileCheckCapability, collectors.FileCheckV2Capability, collectors.PatchInventoryCapability,
 			collectors.FileIntegrityCapability}

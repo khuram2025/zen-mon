@@ -48,7 +48,7 @@ func TestShutdownEvidenceIsSpooledAsItsOwnBatch(t *testing.T) {
 }
 
 func TestOnlyLinuxAdvertisesSystemdServices(t *testing.T) {
-	if got := platformCapabilities("linux"); len(got) != 1 || got[0] != systemdServicesCapability {
+	if got := platformCapabilities("linux"); len(got) != 2 || got[0] != systemdServicesCapability || got[1] != "linux_self_update_v1" {
 		t.Fatalf("linux capabilities = %v", got)
 	}
 	if got := platformCapabilities("windows"); len(got) != 5 || got[0] != processExecCapability || got[1] != collectors.FileCheckCapability ||

@@ -1,8 +1,4 @@
-"""Agent Fleet "Upgrade" queues self-updates only for agents that can apply one.
-
-Only the Windows agent updates itself; a Linux agent is upgraded by running
-the install command again, so queueing it would only fail on the host.
-"""
+"""Bulk upgrades must respect platform, signature and agent capability."""
 import asyncio
 import uuid
 from types import SimpleNamespace
@@ -34,8 +30,12 @@ class FakeDB:
     async def execute(self, statement, params=None):
         sql = str(statement)
         self.calls.append((sql, params or {}))
-        if "COALESCE(platform, 'windows') <> 'windows'" in sql:
-            return _Result(self.linux_rows)
+        if "FROM agent_packages" in sql:
+            return _Result([dict(platform=platform, flavor="full", version="1.19.6", signed=True)
+                            for platform in ("windows", "linux")])
+        if "FROM agents WHERE" in sql:
+            linux = {row["id"]: row for row in self.linux_rows}
+            return _Result([linux.get(i, dict(id=i, platform="windows")) for i in params["ids"]])
         return _Result([])
 
     async def commit(self):
@@ -44,14 +44,14 @@ class FakeDB:
 
 def test_linux_agents_are_skipped_with_a_reason():
     win, lin = uuid.uuid4(), uuid.uuid4()
-    db = FakeDB([{"id": lin, "hostname": "web-01"}])
+    db = FakeDB([{"id": lin, "hostname": "web-01", "platform": "linux"}])
     body = AgentBulkAction(agent_ids=[win, lin], action="trigger_upgrade")
     result = asyncio.run(fleet_bulk_action(body, db=db, user=SimpleNamespace(id=uuid.uuid4())))
 
     assert result["affected"] == 1
     assert result["skipped"] == [{
         "agent_id": str(lin), "hostname": "web-01",
-        "reason": "Linux agents are upgraded by re-running the install command",
+        "reason": "Install the Linux agent once from this appliance and verify authorization and systemd",
     }]
     queued = [params["aid"] for sql, params in db.calls if "'upgrade_agent'" in sql]
     assert queued == [win]

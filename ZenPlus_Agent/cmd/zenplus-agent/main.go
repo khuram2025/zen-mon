@@ -12,6 +12,7 @@ import (
 	"zenplus-agent/internal/agent"
 	"zenplus-agent/internal/config"
 	"zenplus-agent/internal/model"
+	"zenplus-agent/internal/selfupdate"
 )
 
 func main() {
@@ -76,6 +77,8 @@ func run() error {
 		}
 		fmt.Printf("registration_state=%s agent_id=%s server_id=%s\n", result.AuthorizationState, result.Identity.AgentID, result.Identity.ServerID)
 		return nil
+	case "finish-linux-update":
+		return selfupdate.FinishLinuxUpdate(os.Args[2:], model.AgentVersion)
 	case "version":
 		fmt.Println(model.AgentVersion)
 		return nil

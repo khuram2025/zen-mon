@@ -42,6 +42,25 @@ def publish(source_dir: Path, store: Path) -> list[str]:
         if not pkg.is_file() or pkg.is_symlink() or not NAME_RE.fullmatch(pkg.name):
             continue
         dest = store / pkg.name
+        signature = source_dir / (pkg.name + ".sig")
+        if signature.is_file():
+            if signature.is_symlink() or signature.stat().st_size != 64:
+                raise OSError("invalid Linux agent signature file")
+            if dest.exists() and _sha256(dest) != _sha256(pkg):
+                raise OSError("refusing to replace a different signed agent build")
+            store.mkdir(mode=0o755, parents=True, exist_ok=True)
+            sig_dest = store / signature.name
+            if sig_dest.exists() and sig_dest.read_bytes() != signature.read_bytes():
+                raise OSError("different Linux agent signature already published")
+            if not sig_dest.exists():
+                fd, tmp = tempfile.mkstemp(prefix=".signature-", dir=store)
+                try:
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(signature.read_bytes())
+                    os.chmod(tmp, 0o644)
+                    os.replace(tmp, sig_dest)
+                finally:
+                    Path(tmp).unlink(missing_ok=True)
         if dest.exists():
             if _sha256(dest) == _sha256(pkg):
                 messages.append(f"{pkg.name}: already published")
@@ -72,6 +91,7 @@ def main() -> int:
             print(f"[linux-agent] {line}")
     except OSError as exc:
         print(f"[linux-agent] not published: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

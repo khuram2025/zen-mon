@@ -36,6 +36,7 @@ type Manifest struct {
 	BuiltAtUTC           time.Time `json:"built_at_utc,omitempty"`
 	DownloadURL          string    `json:"download_url"`
 	ReleaseNotesURL      string    `json:"release_notes_url,omitempty"`
+	Signature            string    `json:"signature,omitempty"`
 	SignatureStatus      string    `json:"signature_status,omitempty"`
 	SigningSubject       string    `json:"signing_subject,omitempty"`
 	RequiresAuthenticode bool      `json:"requires_authenticode,omitempty"`
@@ -60,6 +61,10 @@ var ErrFlavorUnavailable = errors.New("no package of the installed flavour is pu
 // InstalledFlavor reports which package flavour the running binaries belong
 // to. The full package installs the APM bundle next to the agent.
 func InstalledFlavor() string {
+	// The appliance stores its single Linux package in the full slot.
+	if runtime.GOOS == "linux" {
+		return FlavorFull
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return FlavorFull
@@ -218,6 +223,9 @@ func FetchPublishedManifest(ctx context.Context, c *client.Client, channel, flav
 	if controllerErr == nil {
 		return controllerManifest, nil
 	}
+	if runtime.GOOS == "linux" {
+		return Manifest{}, controllerErr
+	}
 	publicManifest, publicErr := FetchPublicManifest(ctx, c, channel, flavor)
 	if publicErr == nil {
 		return publicManifest, nil
@@ -363,6 +371,16 @@ func ApplyWithOptions(ctx context.Context, c *client.Client, m Manifest, current
 		mu.Unlock()
 	}()
 
+	if runtime.GOOS == "linux" {
+		var err error
+		c, err = c.ControllerOnly()
+		if err != nil {
+			return err
+		}
+		if err = verifyLinuxOffer(m); err != nil {
+			return err
+		}
+	}
 	logf("self-update: downloading %s (%s)", m.FileName, m.LatestVersion)
 	pkgPath, err := PreparePackage(ctx, c, m)
 	if err != nil {
@@ -458,9 +476,19 @@ var ErrVersionUnavailable = errors.New("the requested agent version is not publi
 // latest release is that version (older controllers ignore the version
 // query and answer with their latest package, which is then rejected).
 func FetchPublishedVersion(ctx context.Context, c *client.Client, channel, flavor, version string) (Manifest, error) {
+	if runtime.GOOS == "linux" {
+		var err error
+		c, err = c.ControllerOnly()
+		if err != nil {
+			return Manifest{}, err
+		}
+	}
 	m, controllerErr := fetchControllerManifest(ctx, c, channel, flavor, version)
 	if controllerErr == nil && m.LatestVersion == version {
 		return m, nil
+	}
+	if runtime.GOOS == "linux" {
+		return Manifest{}, fmt.Errorf("%w on appliance: %s", ErrVersionUnavailable, version)
 	}
 	public, publicErr := FetchPublicManifest(ctx, c, channel, flavor)
 	if publicErr == nil && public.LatestVersion == version {

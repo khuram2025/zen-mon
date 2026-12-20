@@ -969,6 +969,7 @@ func sendHeartbeat(ctx context.Context, cfg config.Config, store *spool.Store, u
 		return nil, err
 	}
 	status.LastHeartbeatError = ""
+	selfupdate.ConfirmHeartbeat(model.AgentVersion)
 	if !resp.ServerTime.IsZero() {
 		skew := now.Sub(resp.ServerTime)
 		status.ClockSkewSeconds = skew.Seconds()
@@ -1003,7 +1004,13 @@ func capabilitiesForConfig(cfg config.Config, privileged bool) []string {
 		}
 		capabilities = append(capabilities, capability)
 	}
-	return append(capabilities, platformCapabilities(hostOS)...)
+	for _, capability := range platformCapabilities(hostOS) {
+		if capability == "linux_self_update_v1" && !selfupdate.ManagedLinux() {
+			continue
+		}
+		capabilities = append(capabilities, capability)
+	}
+	return capabilities
 }
 
 func probeLocalAPM(cfg config.Config) *model.AgentAPMHeartbeat {
