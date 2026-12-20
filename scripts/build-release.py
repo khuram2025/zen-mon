@@ -1001,7 +1001,8 @@ def build_package(version: str, changelog: str, severity: str,
         print(f"[3b/7] ClickHouse {clickhouse_target['from_series']} -> {clickhouse_target['series']}: "
               f"{clickhouse_target['local_ref']} ({clickhouse_target['archive_size'] / 1024 / 1024:.0f} MB, verified)")
 
-    if version == node_security.RELEASE:
+    carry_node_fix = _version_key(version) >= _version_key(node_security.RELEASE)
+    if carry_node_fix:
         node_security.stage(build_dir)
 
     # 4. Copy requirements.txt
@@ -1047,7 +1048,7 @@ def build_package(version: str, changelog: str, severity: str,
     # The preflight also dry-runs the offline Python install (pip), so it
     # gets more than the version gate alone needs.
     steps = [{"type": "run_hook", "script": "code/scripts/ota-preflight.py", "timeout": 120}]
-    if version == node_security.RELEASE:
+    if carry_node_fix:
         steps.append(node_security.CHECK)
     # Record the systemd units this package installs as they are now, so a
     # rollback can restore exactly that state (ota-reconcile-storage-rollback.sh).
@@ -1060,7 +1061,7 @@ def build_package(version: str, changelog: str, severity: str,
         "zenplus-ncm-backup.timer", "zenplus-ncm-delivery.timer", "zenplus-ncm-backup.service", "zenplus-ncm-delivery.service", "zenplus-ncm-worker.service"]})
     steps.append({"type": "run_hook", "script": "code/scripts/ota-create-backup.py", "timeout": 600})
 
-    if version == node_security.RELEASE:
+    if carry_node_fix:
         steps.append(node_security.APPLY)
 
     # Heal the OS prerequisites every appliance needs but older installers

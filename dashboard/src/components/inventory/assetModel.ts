@@ -368,7 +368,7 @@ export type SecurityAgentReason = 'no_software_list' | 'list_truncated' | 'norma
 
 /**
  * Why the answer is unknown, in words. None of them promises that the server will report: a server whose agent
- * does not send software lists (Linux today) stays unknown, so the sentences name what is missing.
+ * does not send software lists stays unknown, so the sentences name what is missing.
  */
 export const SECURITY_AGENT_REASON: Record<SecurityAgentReason, string> = {
   no_software_list: 'No software list has been reported for this server',

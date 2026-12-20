@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-const AgentVersion = "1.19.3"
+const AgentVersion = "1.19.4"
 
 var AgentCapabilities = []string{
 	"event_details_v1",

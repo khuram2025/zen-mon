@@ -894,7 +894,7 @@ function SoftwareSection({ server, swQ }: { server: ServerItem; swQ: SwQuery }) 
           {agentTruncated && (
             <p className="flex items-start gap-2">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-              <span>The agent reported its first 1,000 software titles only; titles beyond that are not listed.</span>
+              <span>The agent reached its inventory limit. Some packages may be missing or out of date.</span>
             </p>
           )}
           {responseTruncated && (
@@ -955,7 +955,7 @@ function SoftwareSection({ server, swQ }: { server: ServerItem; swQ: SwQuery }) 
                   title={items.length ? 'No packages match this filter' : 'No software inventory yet'}
                   hint={items.length
                     ? 'Clear the filter to see the full inventory.'
-                    : 'The Windows agent uploads the software list with its periodic inventory snapshot (every 6 hours by default). Linux servers and servers without the agent do not report software yet.'}
+                    : 'Software inventory runs every 6 hours by default. On Linux, install agent 1.19.4 or later and enable inventory to report packages and versions.'}
                   action={items.length ? (
                     <Button size="sm" variant="outline" onClick={() => { setQ(''); pager.reset() }}>Clear filter</Button>
                   ) : undefined}

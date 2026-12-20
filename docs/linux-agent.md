@@ -30,6 +30,21 @@ Volumes are real and network filesystems only: pseudo filesystem types
 and container trees (/proc, /sys, /dev, /run/docker, /var/lib/docker, /snap…)
 and mounts without capacity are left out (`internal/collectors/filesystems.go`).
 
+### Software inventory from 1.19.4
+
+Enable Inventory in the agent policy. On the first collection and every six
+hours by default, the agent reads installed package names, versions and
+available architectures from dpkg, RPM, pacman or the apk database. No
+repositories are contacted. The catalog keeps one entry per package name.
+A truncated list (5,000 entries or the upload limit) preserves prior rows.
+A failed query, unsupported database or empty result sends a collector error
+and leaves previous inventory intact. Applications outside these databases,
+such as manually extracted runtimes and container contents, need separate checks.
+
+Existing Linux hosts need the installer rerun from their upgraded appliance.
+Check the agent version and the Software list in server details after the
+first inventory. An appliance upgrade alone publishes the installer.
+
 ## Build and delivery
 
 - The package is `zenplus-agent-<AgentVersion>.tar.gz` (the `zenplus-agent`

@@ -1647,7 +1647,7 @@ function layoutAt(url, permissions, summary) {
     // Nothing yet: onboarding, with links only where the user may follow them.
     const none = { ...summary, assets: { total: 0, server: 0, device: 0, linked_devices: 0 }, coverage: { ...summary.coverage, fresh: 0, aging: 0, stale: 0, never: 0, fresh_pct: null }, health: Object.fromEntries(F.HEALTH_PREDICATES.map((k) => [k, 0])) }
     const first = page(h(m.InventoryOverviewPage), seeded(none))
-    assert(first.includes('Install the Windows agent') && first.includes('Add network devices') && first.includes('Inventory fills in automatically'))
+    assert(first.includes('Install the Windows or Linux agent') && first.includes('Add network devices') && first.includes('Inventory fills in automatically'))
     assert(!first.includes('data-kpi'), 'no empty KPI cards before there is anything to count')
     assert(anchors(first).some((l) => l.href === '/server-agents') && anchors(first).some((l) => l.href === '/discovery'))
     setUser(USER(['inventory.view']))

@@ -595,12 +595,7 @@ export function publisherNote(resp: PublishersResponse | undefined): string | nu
 
 /* ── Wording ─────────────────────────────────────────────────────────────── */
 
-/**
- * The empty catalog of an appliance with no software list yet. Only the Windows agent reports installed software
- * (a server's list arrives with its first inventory report); a Linux server, or a server without the agent, does
- * not report software in this release (UI-02, UP-17, DT-09).
- */
-export const NO_SOFTWARE_TEXT = "A server's software list arrives with the Windows agent's first inventory report. Linux servers and servers without the agent do not report software yet."
+export const NO_SOFTWARE_TEXT = "Enable inventory on the Windows agent or Linux agent 1.19.4 or later. Linux reports installed packages from dpkg, RPM, apk or pacman."
 
 /** The empty catalog while the backend has rows it has not keyed yet: not an empty estate. */
 export const NORMALISING_EMPTY_TEXT = 'Normalising existing software lists; this page fills in over the next minutes'

@@ -451,6 +451,23 @@ async def test_the_truncation_flag_is_stamped_before_the_rows_are_written(count,
 
 
 @pytest.mark.asyncio
+async def test_linux_snapshot_can_exceed_the_legacy_windows_cap():
+    packages = [{"package_name": f"lib{i:04d}", "source": "dpkg", "architecture": "amd64",
+                 "version": "2:1.4-1ubuntu1"} for i in range(1200)]
+    db = await run_recorded({"software": packages, "software_truncated": False})
+    assert len(db.upserts) == 1200
+    assert db.where("SET software_truncated")[0][1]["truncated"] is False
+    assert db.prunes
+    # A short, byte-limited batch never deletes unrelated packages.
+    db = await run_recorded({"software": packages[:10], "software_truncated": True})
+    assert db.where("SET software_truncated")[0][1]["truncated"] is True
+    assert not db.prunes
+    # The Linux flag cannot make a legacy Windows list look complete.
+    db = await run_recorded({"software": named(1000), "software_truncated": False})
+    assert db.where("SET software_truncated")[0][1]["truncated"] is True
+
+
+@pytest.mark.asyncio
 async def test_a_capped_list_in_the_agents_order_looks_for_rows_before_its_last_name():
     db = await run_recorded({"software": named(1000)})
     [(select, _)] = db.where("SELECT package_name FROM server_software_inventory")

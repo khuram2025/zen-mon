@@ -740,9 +740,9 @@ function catalogPage(url, { permissions = VIEW, catalog = CATALOG, publishers = 
   const empty = { ...CATALOG, items: [], total: 0, hidden_products: 0, hidden_installs: 0, unmatched_titles: 0 }
   const noData = catalogPage('/inventory/software', { catalog: empty })
   assert(noData.includes('No software inventory yet'), 'no data yet')
-  // UI-02, UP-17, DT-09: only the Windows agent reports software; the page must not promise Linux packages.
-  assert(strip(noData).includes("A server's software list arrives with the Windows agent's first inventory report. Linux servers and servers without the agent do not report software yet."))
-  assert(!/Linux servers report|the same way|fills in by itself/.test(strip(noData)), 'no claim that Linux servers report packages')
+  // Explain which Linux agent and package databases support inventory.
+  assert(strip(noData).includes("Enable inventory on the Windows agent or Linux agent 1.19.4 or later. Linux reports installed packages from dpkg, RPM, apk or pacman."))
+  assert(!strip(noData).includes('Linux servers and servers without the agent do not report software'))
   // X2: rows the normaliser has not keyed yet are not an empty estate.
   const NORM = { normalising: true, pending_software_rows: 1200, pending_identity_rows: 0 }
   const building = catalogPage('/inventory/software', { catalog: { ...empty, data_status: NORM } })

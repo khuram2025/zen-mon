@@ -584,7 +584,7 @@ export function OnboardingCards() {
         </p>
       </div>
       <ul role="list" className="grid gap-3 md:grid-cols-3">
-        {step(<Bot className="h-5 w-5" />, 'Install the Windows agent', 'Servers report their operating system, installed software and hardware through the agent.', can('servers.view') ? '/server-agents' : null, 'Open Agent Fleet', 'Needs the servers.view permission')}
+        {step(<Bot className="h-5 w-5" />, 'Install the Windows or Linux agent', 'Servers report their operating system, installed software and hardware through the agent.', can('servers.view') ? '/server-agents' : null, 'Open Agent Fleet', 'Needs the servers.view permission')}
         {step(<Radar className="h-5 w-5" />, 'Add network devices', 'Discovery finds switches, firewalls and load balancers and reads their model and firmware over SNMP.', can('discovery.view') ? '/discovery' : null, 'Open Discovery', 'Needs the discovery.view permission')}
         {step(<Sparkles className="h-5 w-5" />, 'Inventory fills in automatically', 'Once a source reports, OS releases, software titles, hardware models and every change appear here within minutes.', null, '', 'No action needed')}
       </ul>
