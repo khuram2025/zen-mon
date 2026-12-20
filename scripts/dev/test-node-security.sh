@@ -25,6 +25,9 @@ python3 -I node-apply.py
 test ! -e /usr/bin/node
 dpkg -i /fixture/base.deb
 test "$(node --version)" = v26.15.0
+dpkg --audit
+dpkg --verify nodejs | head -10
+apt-get -s --no-download --no-remove --only-upgrade install /fixture/hooks/*.deb
 python3 -I node-check.py
 test "$(node --version)" = v26.15.0
 node -e 'setInterval(()=>{},1000)' &

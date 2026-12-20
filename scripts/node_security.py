@@ -120,14 +120,23 @@ def check_npm(directory=Path("/usr/lib/node_modules/npm")):
         raise RuntimeError("Unmanaged npm files or symlinks need review")
 
 
+def verify_files():
+    # Ubuntu minimal images can exclude documentation through dpkg path-exclude.
+    # Do not exempt changed files or any runtime path.
+    for line in run("/usr/bin/dpkg", "--verify", "nodejs").splitlines():
+        if not re.fullmatch(r"missing\s+/usr/share/(?:doc|man)/.+", line):
+            raise RuntimeError("Node package files differ from the distribution")
+
+
 def patch(deb, apply):
     if not candidate(packages()):
         print("No in-scope NodeSource 26 upgrade required")
         return
     verify_deb(deb.read_bytes())
     if (not NODE.is_file() or NODE.is_symlink() or run("/usr/bin/dpkg-divert", "--list", str(NODE))
-            or run("/usr/bin/dpkg", "--audit") or run("/usr/bin/dpkg", "--verify", "nodejs")):
+            or run("/usr/bin/dpkg", "--audit")):
         raise RuntimeError("Package drift or incomplete transaction. Inspect before retrying")
+    verify_files()
     check_npm()
     check_idle()
     plan = run("/usr/bin/apt-get", "-s", "--no-download", "--no-remove", "--only-upgrade",
@@ -145,10 +154,10 @@ def patch(deb, apply):
             check_idle()
             run("/usr/bin/dpkg", "--refuse-downgrade", "--install", str(deb))
         if (packages().get("nodejs") != (TARGET, "amd64", "install ok installed")
-                or run("/usr/bin/dpkg", "--verify", "nodejs")
                 or run(str(NODE), "--version") != "v26.15.1"):
             raise RuntimeError("Node post-install verification failed")
         check_idle()
+        verify_files()
         print("Verified NodeSource Node.js 26.15.1")
 
 
