@@ -216,21 +216,6 @@ export function AgentFleetPage() {
   const [bulkProfile, setBulkProfile] = useState<MonitoringProfile>('infrastructure')
   const [bulkRemoveInstrumentation, setBulkRemoveInstrumentation] = useState(false)
   const [confirmProfile, setConfirmProfile] = useState(false)
-  // Upgrades install a package this appliance serves, so offer exactly the
-  // published Windows versions, newest first.
-  const { data: packageList } = useQuery<{ items: { platform: string; version: string }[] }>({
-    queryKey: ['agent-packages'],
-    queryFn: async () => (await api.get('/agent-fleet/packages')).data,
-    enabled: bulkAction === 'trigger_upgrade',
-  })
-  const publishedVersions = Array.from(new Set(
-    (packageList?.items ?? []).filter((p) => p.platform === 'windows').map((p) => p.version),
-  )).sort(compareVersionsDesc)
-  useEffect(() => {
-    if (bulkAction === 'trigger_upgrade' && publishedVersions.length > 0 && !publishedVersions.includes(bulkVersion)) {
-      setBulkVersion(publishedVersions[0])
-    }
-  }, [bulkAction, publishedVersions.join(','), bulkVersion])
   const [confirmDisable, setConfirmDisable] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<AgentItem | null>(null)
   const [cloneDecision, setCloneDecision] = useState<{ agent: AgentItem; action: 'replace_original' | 'block' } | null>(null)
@@ -297,6 +282,30 @@ export function AgentFleetPage() {
   })
 
   const items = useStableListRows(data?.items || [], row => row.id, selected.size > 0, JSON.stringify([q, status, platform, ring, authFilter, coverage, page, sort, order]))
+  // Upgrades install a package this appliance serves, so offer exactly the
+  // published versions for the selection, newest first.
+  const { data: packageList } = useQuery<{ items: { platform: string; version: string; signed?: boolean; channel: string; arch: string; flavor: string }[] }>({
+    queryKey: ['agent-packages'],
+    queryFn: async () => (await api.get('/agent-fleet/packages')).data,
+    enabled: bulkAction === 'trigger_upgrade',
+  })
+  const targets = items.filter(agent => selected.has(agent.id))
+  const linuxTargets = targets.filter(agent => agent.platform === 'linux')
+  const needsBootstrap = linuxTargets.filter(agent => !agent.capabilities?.includes('linux_self_update_v1'))
+  const publishedVersions = Array.from(new Set(
+    (packageList?.items ?? []).filter(p =>
+      p.channel === 'stable' && p.arch === 'amd64' && targets.some(agent =>
+        agent.platform === p.platform && (p.platform === 'linux'
+          ? p.signed && p.flavor === 'full'
+          : p.platform === 'windows' && (agent.package_flavor || 'full') === p.flavor)
+      )).map((p) => p.version),
+  )).sort(compareVersionsDesc)
+  useEffect(() => {
+    if (bulkAction === 'trigger_upgrade' && publishedVersions.length > 0 && !publishedVersions.includes(bulkVersion)) {
+      setBulkVersion(publishedVersions[0])
+    }
+  }, [bulkAction, publishedVersions.join(','), bulkVersion])
+
   const total = data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const hasFilters = q !== '' || status !== 'all' || platform !== 'all'
@@ -503,7 +512,7 @@ export function AgentFleetPage() {
   const applyDisabled =
     bulk.isPending || selected.size === 0
     || (bulkAction === 'change_policy' && !bulkPolicy)
-    || (bulkAction === 'trigger_upgrade' && !bulkVersion.trim())
+    || (bulkAction === 'trigger_upgrade' && !publishedVersions.includes(bulkVersion))
 
   return (
     <div className="space-y-4">
@@ -660,6 +669,12 @@ export function AgentFleetPage() {
                   </SelectContent>
                 </Select>
               )}
+              {linuxTargets.length > 0 && (bulkAction === 'trigger_upgrade' || bulkAction === 'change_update_ring') && (
+                <span className="text-xs text-muted">
+                  Linux stable updates automatically. Pinned requires a manual upgrade.
+                  {needsBootstrap.length > 0 && ' Rerun the Linux installer once on older agents.'}
+                </span>
+              )}
               {bulkAction === 'trigger_upgrade' && (
                 publishedVersions.length > 0 ? (
                   <Select value={bulkVersion} onValueChange={setBulkVersion}>
@@ -674,7 +689,7 @@ export function AgentFleetPage() {
                   </Select>
                 ) : (
                   <span className="text-xs text-muted">
-                    No Windows agent package is published on this appliance.
+                    No matching package is published on this appliance.
                   </span>
                 )
               )}
@@ -854,6 +869,13 @@ export function AgentFleetPage() {
                       <Td className="text-xs">{agent.policy_name || '—'}</Td>
                       <Td>
                         <Badge variant="outline" className="capitalize">{agent.update_ring}</Badge>
+                        {agent.platform === 'linux' && (
+                          <div className="mt-1 text-xs text-muted">
+                            {!agent.capabilities?.includes('linux_self_update_v1')
+                              ? 'Installer required'
+                              : agent.update_ring === 'stable' ? 'Automatic' : 'Manual'}
+                          </div>
+                        )}
                       </Td>
                       <Td className="text-xs text-muted">{relativeTime(agent.last_heartbeat_at)}</Td>
                       <Td>

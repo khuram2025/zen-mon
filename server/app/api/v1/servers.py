@@ -33,6 +33,7 @@ from app.core import scoping
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.services import agent_collection, event_log_policy, license_capacity, package_digest
+from app.services import linux_upgrades
 from app.services.baseline_report import VALID_RESULTS_SQL, scope_params
 from app.services.agent_package_names import (
     FLAVOR_FULL,
@@ -3313,7 +3314,7 @@ async def sync_agent_packages(db: AsyncSession) -> dict:
         (r["platform"], r["arch"], r["version"], r["channel"], r["flavor"]): r
         for r in (await db.execute(
             text("""SELECT platform, arch, version, channel, flavor, file_name,
-                           file_size, sha256
+                           file_size, sha256, signature
                     FROM agent_packages""")
         )).mappings().all()
     }
@@ -3368,6 +3369,18 @@ async def sync_agent_packages(db: AsyncSession) -> dict:
                     platform, flavor, version, fname, existing["sha256"], digest,
                 )
                 continue
+            signature = None
+            if platform == "linux":
+                signature = await asyncio.to_thread(
+                    linux_upgrades.read_signature, pdir / fname, version, fsize, digest)
+                if existing and existing.get("signature") != signature:
+                    repaired.append(f"{platform}/{fname}.sig")
+                    await db.execute(
+                        text("""UPDATE agent_packages SET signature = :sig
+                                WHERE platform = :pl AND arch = 'amd64' AND version = :v
+                                  AND channel = 'stable' AND flavor = :fl AND sha256 = :sha"""),
+                        params | {"sig": signature, "sha": digest},
+                    )
             if (existing and existing["file_size"] == fsize
                     and existing["file_name"] == fname
                     and existing["sha256"] == digest):
@@ -3386,8 +3399,8 @@ async def sync_agent_packages(db: AsyncSession) -> dict:
             accepted = (await db.execute(
                 text("""INSERT INTO agent_packages
                           (platform, arch, version, channel, flavor, file_name, file_size,
-                           sha256, download_path, is_latest)
-                        VALUES (:pl, 'amd64', :v, 'stable', :fl, :fn, :fs, :sha, :dp, :latest)
+                           sha256, download_path, is_latest, signature)
+                        VALUES (:pl, 'amd64', :v, 'stable', :fl, :fn, :fs, :sha, :dp, :latest, :sig)
                         ON CONFLICT (platform, arch, version, channel, flavor) DO UPDATE SET
                           file_name = EXCLUDED.file_name,
                           file_size = EXCLUDED.file_size,
@@ -3395,7 +3408,7 @@ async def sync_agent_packages(db: AsyncSession) -> dict:
                           is_latest = EXCLUDED.is_latest
                         WHERE agent_packages.sha256 = EXCLUDED.sha256
                         RETURNING id"""),
-                params | {"fn": fname, "fs": fsize, "sha": digest,
+                params | {"sig": signature, "fn": fname, "fs": fsize, "sha": digest,
                           "dp": package_download_path(platform, flavor), "latest": is_latest},
             )).first()
             if accepted:
@@ -3444,7 +3457,7 @@ async def list_agent_packages(
     await sync_agent_packages(db)
     rows = (await db.execute(
         text("""SELECT id, platform, arch, version, channel, flavor, file_name, file_size,
-                       sha256, is_latest, released_at
+                       sha256, is_latest, released_at, signature IS NOT NULL AS signed
                 FROM agent_packages ORDER BY platform, flavor, released_at DESC"""),
     )).mappings().all()
     return {"items": [dict(r) | {"id": str(r["id"])} for r in rows]}
@@ -4213,20 +4226,26 @@ async def fleet_bulk_action(
                     "Copy its packages to the artifact store first.",
                 )
             data.target_version = data.target_version.strip().lstrip("vV")
-        # Only the Windows agent updates itself. A Linux agent is upgraded by
-        # re-running the install command; queueing it would only fail there.
-        manual = (await db.execute(
-            text("""SELECT id, hostname FROM agents
-                    WHERE id = ANY(:ids) AND COALESCE(platform, 'windows') <> 'windows'"""),
+        packages = (await db.execute(
+            text("""SELECT platform, flavor, version, signature IS NOT NULL AS signed
+                    FROM agent_packages WHERE arch = 'amd64' AND channel = 'stable'
+                    AND (version = :target OR (CAST(:target AS TEXT) IS NULL AND is_latest))"""),
+            {"target": data.target_version},
+        )).mappings().all()
+        agents = (await db.execute(
+            text("""SELECT id, hostname, platform, status, capabilities, package_flavor,
+                           current_version, version, authorized_at, revoked_at
+                    FROM agents WHERE id = ANY(:ids)"""),
             {"ids": ids},
         )).mappings().all()
-        for agent in manual:
-            skipped.append({
-                "agent_id": str(agent["id"]), "hostname": agent["hostname"],
-                "reason": "Linux agents are upgraded by re-running the install command",
-            })
-        manual_ids = {agent["id"] for agent in manual}
-        ids = [aid for aid in ids if aid not in manual_ids]
+        ids = []
+        for agent in agents:
+            reason = linux_upgrades.skip_reason(agent, packages)
+            if reason:
+                skipped.append({"agent_id": str(agent["id"]), "hostname": agent["hostname"],
+                                "reason": reason})
+            else:
+                ids.append(agent["id"])
         affected = len(ids)
         await db.execute(
             text("""UPDATE agents SET desired_version = COALESCE(:v, desired_version), updated_at = NOW()

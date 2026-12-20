@@ -137,3 +137,26 @@ def test_release_builder_ships_the_hook():
     assert '"linux_agent_package": linux_agent' in source
     verifier = (SCRIPTS / "verify-ota-release.py").read_text()
     assert "Linux agent publish step is missing" in verifier
+
+
+def test_signed_agent_hook_and_signature_contract(hook, tmp_path, monkeypatch):
+    from app.services import linux_upgrades
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    import hashlib
+
+    builder = _load("signed_linux_package", SCRIPTS / "linux_agent_package.py")
+    source = _release(tmp_path)
+    archive = next(source.glob("*.tar.gz"))
+    private = Ed25519PrivateKey.generate()
+    monkeypatch.setattr(linux_upgrades, "KEY", private.public_key())
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    size = archive.stat().st_size
+    metadata = dict(version="1.14.4", file_size=size, sha256=digest)
+    sig = private.sign(builder.signature_message(metadata))
+    (source / (archive.name + ".sig")).write_bytes(sig)
+    store = tmp_path / "store"
+    hook.publish(source, store)
+    hook.publish(source, store)
+    assert linux_upgrades.read_signature(store / archive.name, "1.14.4", size, digest)
+    assert not linux_upgrades.read_signature(store / archive.name, "1.14.5", size, digest)
+    assert not linux_upgrades.read_signature(store / archive.name, "1.14.4", size, "0"*64)

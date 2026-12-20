@@ -368,3 +368,34 @@ def test_fleet_upgrade_is_offered_once_per_heartbeat(pg_db, as_agent, version):
         assert beat()["desired_version"] == target
         assert beat(target)["desired_version"] is None
         assert db.scalar("SELECT desired_version FROM agents WHERE id=$1", aid) is None
+
+
+def test_linux_automatic_offer_and_operator_pin(pg_db, as_agent):
+    db = pg_db
+    _, aid = add_agent_server(db, platform="linux")
+    target = "1.19.6"
+    db.execute("INSERT INTO agent_packages (platform, arch, version, channel, file_name, file_size, "
+               "sha256, download_path, is_latest) VALUES ('linux','amd64',$1,'stable','a.tar.gz',1,"
+               "repeat('a',64),'/agent',true)", target)
+    with api_client(db, role="admin", persist_user=True, username="linux-upgrade") as c:
+        def beat(current="1.19.5", capable=True):
+            response = c.post("/api/v1/agents/heartbeat", headers={"X-Agent-Id": aid}, json={
+                "version": current, "capabilities": ["linux_self_update_v1"] if capable else []})
+            assert response.status_code == 200, response.text
+            return response.json()["desired_version"]
+
+        assert beat() is None  # no signature
+        db.execute("UPDATE agent_packages SET signature='fixture' WHERE platform='linux'")
+        assert beat(capable=False) is None
+        assert beat() == target
+        assert beat(target) is None
+        assert beat("1.20.0") is None
+        db.execute("UPDATE agents SET update_ring='pinned' WHERE id=$1", aid)
+        assert beat() is None
+        result = c.post("/api/v1/agent-fleet/bulk", json={
+            "agent_ids": [aid], "action": "trigger_upgrade", "target_version": target})
+        assert result.status_code == 200 and result.json()["affected"] == 1, result.text
+        assert beat() is None  # explicit command gets first delivery
+        assert db.scalar("SELECT desired_version FROM agents WHERE id=$1", aid) == target
+        assert beat(target) is None
+        assert db.scalar("SELECT desired_version FROM agents WHERE id=$1", aid) is None

@@ -250,8 +250,11 @@ function LinuxAgent({ version }: { version?: string }) {
 
       <div className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs leading-relaxed text-muted">
         The server appears in <strong className="text-text">Agent Fleet</strong> as Pending
-        authorization; authorize it there to start monitoring. Upgrade by running the same
-        command again. Remove with{' '}
+        authorization. Authorize it there to start monitoring. If the fleet shows
+        <strong className="text-text"> Installer required</strong>, run this command once to enable upgrades.
+        The stable ring updates automatically from signed appliance packages. Choose pinned
+        to require an operator to trigger each upgrade. Only the agent service restarts.
+        Remove with{' '}
         <code className="text-text">sudo /opt/zenplus-agent/zenplus-agent uninstall-service</code>.
       </div>
     </div>

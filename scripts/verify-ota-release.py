@@ -322,7 +322,15 @@ def main() -> None:
             member = members.get(path)
             if member is None:
                 raise RuntimeError(f"declared Linux agent package missing from archive: {path}")
-            if linux_members != [path]:
+            expected = [path]
+            if path + ".sig" in members:
+                expected.append(path + ".sig")
+                message = (f"zenplus-linux-amd64-v1\n{linux_agent['version']}\n"
+                           f"{linux_agent['file_size']}\n{linux_agent['sha256']}\n")
+                public_key.verify(read_member(tar, path + ".sig"), message.encode("ascii"))
+            elif tuple(map(int, manifest["version"].split("."))) >= (1, 25, 71):
+                raise RuntimeError("Linux agent signature missing")
+            if sorted(linux_members) != expected:
                 raise RuntimeError(f"unexpected Linux agent members: {linux_members}")
             digest = hashlib.sha256(read_member(tar, path)).hexdigest()
             if digest != linux_agent.get("sha256") or member.size != linux_agent.get("file_size"):

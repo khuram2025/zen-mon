@@ -62,6 +62,7 @@ from app.schemas.agent import (
 from app.services import license_capacity, package_digest
 from app.services import (collection_coverage, event_log_policy, file_integrity, patch_inventory,
                           process_executions, storage_backpressure)
+from app.services import linux_upgrades
 from app.services.agent_package_names import (
     FLAVOR_FULL,
     FLAVOR_PATTERN,
@@ -1056,6 +1057,17 @@ async def heartbeat(
     # Keep the database target for retries, but let the matching command own
     # this heartbeat. Use the same eligibility rules as commands_poll.
     desired = fresh_agent.get("desired_version")
+    if not desired and not has_cmd and linux_upgrades.automatic(fresh_agent):
+        # A computed offer leaves the operator's durable target alone. Pinning
+        # stops future automatic offers, including after a failed download.
+        latest = (await db.execute(
+            text("""SELECT version FROM agent_packages
+                    WHERE platform = 'linux' AND arch = 'amd64' AND flavor = 'full'
+                      AND channel = 'stable' AND is_latest AND signature IS NOT NULL
+                    ORDER BY released_at DESC LIMIT 1""")
+        )).scalar()
+        if linux_upgrades.newer(latest, fresh_agent.get("current_version")):
+            desired = latest
     if has_cmd and desired:
         explicit_upgrade = (await db.execute(
             text("""SELECT EXISTS (

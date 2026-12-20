@@ -47,10 +47,17 @@ Install this archive by hand:
 If the appliance certificate is issued by a private or self-signed CA, add
 --controller-ca-file /path/to/ca.pem. TLS verification is never turned off.
 
-The host then appears in Agent Fleet as Pending authorization. Upgrade by
-running the same commands with a newer archive; the agent keeps its identity.
+The host then appears in Agent Fleet as Pending authorization. The stable
+ring automatically follows signed appliance releases. Use pinned for manual
+upgrades. Rerun the installer once on pre-updater hosts to keep their identity.
 Remove with: sudo /opt/zenplus-agent/zenplus-agent uninstall-service
 """
+
+
+def signature_message(package: dict) -> bytes:
+    """Versioned, domain-separated contract with the Linux self-updater."""
+    return (f"zenplus-linux-amd64-v1\n{package['version']}\n"
+            f"{package['file_size']}\n{package['sha256']}\n").encode("ascii")
 
 
 def package_name(version: str) -> str:

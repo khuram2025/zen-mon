@@ -229,7 +229,7 @@ func (c *Client) Download(ctx context.Context, endpoint string, destPath string,
 	}
 	dl := &http.Client{
 		Timeout: 15 * time.Minute, Transport: c.httpClient.Transport,
-		CheckRedirect: c.checkRedirect,
+		CheckRedirect: c.httpClient.CheckRedirect,
 	}
 	resp, err := dl.Do(req)
 	if err != nil {
@@ -260,6 +260,20 @@ func (c *Client) Download(ctx context.Context, endpoint string, destPath string,
 		return err
 	}
 	return f.Close()
+}
+
+// ControllerOnly returns a TLS-verified client that never follows redirects.
+func (c *Client) ControllerOnly() (*Client, error) {
+	u, err := url.Parse(c.baseURL)
+	t, ok := c.httpClient.Transport.(*http.Transport)
+	if err != nil || u.Scheme != "https" || u.Host == "" || !ok || (t.TLSClientConfig != nil && t.TLSClientConfig.InsecureSkipVerify) {
+		return nil, fmt.Errorf("agent upgrades require a verified HTTPS appliance")
+	}
+	clone := *c
+	h := *c.httpClient
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	clone.httpClient = &h
+	return &clone, nil
 }
 
 func (c *Client) checkRedirect(req *http.Request, _ []*http.Request) error {

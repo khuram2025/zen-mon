@@ -41,9 +41,38 @@ A failed query, unsupported database or empty result sends a collector error
 and leaves previous inventory intact. Applications outside these databases,
 such as manually extracted runtimes and container contents, need separate checks.
 
-Existing Linux hosts need the installer rerun from their upgraded appliance.
-Check the agent version and the Software list in server details after the
-first inventory. An appliance upgrade alone publishes the installer.
+### Appliance-managed upgrades from 1.25.71
+
+For hosts on 1.19.4 or earlier, rerun **Agent Fleet → Download agent → Linux**
+once from the upgraded appliance. Retain the controller URL, CA, configuration
+and identity. Older agents have no Linux installation handler. The first
+public updater is 1.19.6. Check for **Automatic** on the stable ring or
+**Manual** on other rings. **Installer required** means the host has yet to
+advertise the updater capability. Use the default root-owned systemd service
+at /opt/zenplus-agent on amd64, with verified HTTPS.
+
+The stable ring automatically follows the latest signed Linux package on the
+appliance. Set the ring to **pinned** before installing the new agent to
+require explicit approval for each update. Canary and beta rings also require
+manual upgrade until a matching channel is supported. To upgrade manually,
+select hosts in Agent Fleet, choose **Trigger upgrade** and a newer signed
+Linux version. Incompatible hosts are skipped with a reason. Pinning does
+not cancel an explicit upgrade already requested. A service restart briefly
+interrupts monitoring. There is no host reboot.
+
+The agent checks an Ed25519 signature from the release builder binding the
+platform, architecture, version, size and SHA-256. Downloads use only the
+enrolled appliance. A separate transient systemd unit keeps the previous
+binary, replaces the executable atomically and requires a successful
+heartbeat from the new service PID within 150 seconds. Failure restores the
+old binary and restarts the service. An automatic retry waits one hour.
+Check the version and update badge, heartbeat, metrics and Software tab.
+Inspect journalctl -u zenplus-agent-upgrade on the host if needed.
+
+If a host loses power during replacement, inspect /opt/zenplus-agent/.upgrade
+and confirm the running version and registration before recovery. The updater
+refuses to overwrite a leftover staging directory. Back up the directory
+before restoring the previous binary or clearing a stale lock.
 
 ## Build and delivery
 

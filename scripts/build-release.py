@@ -978,6 +978,8 @@ def build_package(version: str, changelog: str, severity: str,
             try:
                 linux_agent = linux_agent_package.build_package(
                     ZENPLUS_DIR / "ZenPlus_Agent", agent_version, build_dir, GO_BIN)
+                signature = sign_manifest(linux_agent_package.signature_message(linux_agent), PRIVATE_KEY_PATH)
+                (build_dir / linux_agent_package.OUTPUT_DIR / (linux_agent["file_name"] + ".sig")).write_bytes(signature)
             except RuntimeError as exc:
                 print(f"  ERROR: {exc}")
                 sys.exit(1)
