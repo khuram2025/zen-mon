@@ -82,7 +82,7 @@ dynamic device groups; `app.services.server_inventory_facts`):
 | --- | --- | --- |
 | Services | `server_service_inventory` | Every service (not only watched ones), by service name or display name: Windows services, or systemd services from Linux agents that collect them (`nginx` for `nginx.service`, the unit's description as display name); refreshed when anything changes and at least every 10 minutes |
 | Running services | same | Services whose state is running |
-| Installed software | `server_software_inventory` | Installed programs / packages from the agent's inventory (every 6 hours; Windows agents only, Linux servers report none) |
+| Installed software | `server_software_inventory` | Installed programs / packages from the agent's inventory (every 6 hours on Windows and Linux agent 1.19.4+) |
 | Software publishers | same | Their publishers |
 | Watched processes running | `server_process_inventory` | Processes on the agent policy's watch list that are running |
 
@@ -107,7 +107,7 @@ reported.
 * **Services**: Windows agents report Windows services; Linux agents report
   systemd services once they run an agent version that collects them (older
   Linux agents report none: "not reported"). **Software** comes from Windows
-  agents only.
+  agents and Linux agents starting with 1.19.4.
 * **Processes**: the agent reports only its busiest processes plus the watched
   ones, so a general "process X is running" test would depend on load. Only
   watched processes are offered; add a process to the agent policy's watch list

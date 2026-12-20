@@ -595,7 +595,7 @@ function softwareTab({ permissions = ['servers.view', 'inventory.view'], data = 
   if (data) qc.setQueryData(['servers', SERVER.id, 'software'], data)
   return renderAt(qc, '/servers/srv-1?sub=software', h(m.SystemTab, { server: SERVER, sub: 'software', setSub() {} }))
 }
-const BANNER_AGENT = 'The agent reported its first 1,000 software titles only; titles beyond that are not listed'
+const BANNER_AGENT = 'The agent reached its inventory limit. Some packages may be missing or out of date'
 
 {
   const html = softwareTab()

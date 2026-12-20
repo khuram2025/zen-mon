@@ -1105,6 +1105,17 @@ async def _upsert_inventory(
     plan: Optional[_SoftwarePlan] = None
     if isinstance(software, list) and software:
         plan = await _plan_software_safely(server_id, software)
+        # Linux 1.19.4+ reports completeness explicitly. Legacy Windows
+        # snapshots still use the 1,000-row inference. Never trust a
+        # completeness flag past the server bound or on malformed data.
+        if plan is not None and inv.get("software_truncated") is True:
+            plan = plan._replace(truncated=True, boundary=None)
+        elif (plan is not None and inv.get("software_truncated") is False
+              and len(software) <= SOFTWARE_LIST_SERVER_CAP
+              and all(isinstance(row, dict) and row.get("source") in ("dpkg", "rpm", "apk", "pacman")
+                      and isinstance(row.get("package_name"), str) and row["package_name"].strip()
+                      and isinstance(row.get("version"), str) and row["version"].strip() for row in software)):
+            plan = plan._replace(truncated=False, boundary=None)
     # A software list that held no usable entry counts as empty, and a list that
     # reached the agent's cap is incomplete: neither proves everything is gone.
     software_rows = plan.rows if plan is not None else []

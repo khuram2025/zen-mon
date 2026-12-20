@@ -623,6 +623,58 @@ func RegisterNow(ctx context.Context, configPath string) (enroll.Result, error) 
 	return enrollment, nil
 }
 
+// Only agents that explicitly report list completeness can safely shorten
+// their software list. Preserve all other metrics and event cursors.
+func marshalCollection(batch model.Batch, limit int) ([]byte, error) {
+	data, err := json.Marshal(batch)
+	if err != nil || limit <= 0 || len(data) <= limit {
+		return data, err
+	}
+	rows, ok := batch.Inventory["software"].([]map[string]any)
+	if _, marked := batch.Inventory["software_truncated"].(bool); !marked || !ok || len(rows) == 0 {
+		return data, nil
+	}
+	inv := make(map[string]any, len(batch.Inventory))
+	for k, v := range batch.Inventory {
+		inv[k] = v
+	}
+	batch.Inventory = inv
+	inv["software_truncated"] = true
+	inv["software"] = rows[:0]
+	empty, err := json.Marshal(batch)
+	if err != nil {
+		return nil, err
+	}
+	remaining := limit - len(empty)
+	n := 0
+	for _, row := range rows {
+		b, err := json.Marshal(row)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			remaining--
+		}
+		remaining -= len(b)
+		if remaining < 0 {
+			break
+		}
+		n++
+	}
+	if n == 0 {
+		delete(inv, "software")
+		delete(inv, "software_truncated")
+		if batch.Health.CollectorErrors == nil {
+			batch.Health.CollectorErrors = map[string]string{}
+		}
+		batch.Health.CollectorErrors["software_inventory"] = "no room for packages in collection payload"
+		batch.Health.Status = "degraded"
+	} else {
+		inv["software"] = rows[:n]
+	}
+	return json.Marshal(batch)
+}
+
 func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, store *spool.Store, status *model.Status, enrollment enroll.Result, logf func(string, ...any)) {
 	timeout := config.Duration(cfg.CollectorTimeoutSeconds, 20*time.Second)
 	collectCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -677,7 +729,7 @@ func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, 
 		Events:        result.Events,
 		Health:        health,
 	}
-	payload, err := json.Marshal(batch)
+	payload, err := marshalCollection(batch, cfg.Limits.MaxPayloadBytes)
 	if err != nil {
 		logf("collection marshal failed: %v", err)
 		return

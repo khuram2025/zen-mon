@@ -910,6 +910,14 @@ func collectInventory(ctx context.Context, r *Result, patches config.PatchInvent
 		r.Inventory["os"] = osInfo
 	}
 	collectHardwareInventory(ctx, r)
+	if runtime.GOOS == "linux" {
+		if software, truncated, err := installedLinuxPackages(ctx); err != nil {
+			r.Errors["software_inventory"] = err.Error()
+		} else {
+			r.Inventory["software"] = software
+			r.Inventory["software_truncated"] = truncated
+		}
+	}
 	if runtime.GOOS == "windows" {
 		software, err := collectInstalledSoftware(ctx)
 		if err != nil {

@@ -13,16 +13,16 @@ What a server's agent reports, as conditions can test it:
   display name (``SQL Server (MSSQLSERVER)``).
 * ``software`` / ``software_publishers``: installed software and its publishers
   (``server_software_inventory``, the agent's inventory snapshot every 6 hours;
-  Windows uninstall entries). The Linux agent sends no software list, so the
-  fact is "not reported" there. A very long list may be capped by the agent
+  Windows uninstall entries or Linux packages since agent 1.19.4). Older
+  Linux agents send no software list. A long list may be capped by the agent
   (``servers.software_truncated``).
 * ``watched_processes``: processes on the agent policy's watch list that are
   running. The agent reports only its top processes by CPU and memory plus the
   watched ones, so "any process" cannot be tested reliably; put a process on
   the policy's watch list to test it.
 
-A server with nothing reported for a fact (no agent, a Linux server for
-services, inventory not collected yet) has the fact *missing*: every test fails
+A server with nothing reported for a fact (no agent, an older Linux agent,
+inventory not collected yet) has the fact *missing*: every test fails
 except "is not reported". Unknown never means "does not have it".
 
 A list the agent has not refreshed for :data:`STALE_AFTER_HOURS` is missing too.
@@ -52,7 +52,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "running_services": ("Running services", "Services whose state is running, by name or display name (Windows "
                          "services, or systemd services from Linux agents that collect them)."),
     "software": ("Installed software", "Installed programs from the agent's inventory (every 6 hours). Windows "
-                 "agents only; Linux servers report no software list."),
+                 "programs and packages reported by Linux agents starting with 1.19.4."),
     "software_publishers": ("Software publishers", "Publishers of the installed software (Microsoft Corporation, "
                             "Oracle ...)."),
     "watched_processes": ("Watched processes running", "Processes on the agent policy's watch list that are running. "
