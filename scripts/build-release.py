@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import migration_order  # noqa: E402
 import linux_agent_package  # noqa: E402
 import clickhouse_image  # noqa: E402
+import node_security  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from updater.code_inventory import write_payload_manifest  # noqa: E402
@@ -813,6 +814,7 @@ def build_package(version: str, changelog: str, severity: str,
     # 2. Build dashboard
     if not skip_dashboard:
         print("[2/7] Building dashboard ...")
+        node_security.check_builder(subprocess.check_output(["node", "--version"], text=True).strip())
         dash_dir = ZENPLUS_DIR / "dashboard"
         # A lockfile change is not part of the release unless the build uses
         # it. Reinstall deterministically so a long-lived appliance cannot
@@ -999,6 +1001,9 @@ def build_package(version: str, changelog: str, severity: str,
         print(f"[3b/7] ClickHouse {clickhouse_target['from_series']} -> {clickhouse_target['series']}: "
               f"{clickhouse_target['local_ref']} ({clickhouse_target['archive_size'] / 1024 / 1024:.0f} MB, verified)")
 
+    if version == node_security.RELEASE:
+        node_security.stage(build_dir)
+
     # 4. Copy requirements.txt
     print("[4/7] Copying pip requirements ...")
     req_file = ZENPLUS_DIR / "server" / "requirements.txt"
@@ -1042,6 +1047,8 @@ def build_package(version: str, changelog: str, severity: str,
     # The preflight also dry-runs the offline Python install (pip), so it
     # gets more than the version gate alone needs.
     steps = [{"type": "run_hook", "script": "code/scripts/ota-preflight.py", "timeout": 120}]
+    if version == node_security.RELEASE:
+        steps.append(node_security.CHECK)
     # Record the systemd units this package installs as they are now, so a
     # rollback can restore exactly that state (ota-reconcile-storage-rollback.sh).
     # Before stop_services: the snapshot must capture which units were running.
@@ -1052,6 +1059,9 @@ def build_package(version: str, changelog: str, severity: str,
     steps.append({"type": "stop_services", "services": ["zenplus-api", "zenplus-poller", "zenplus-netflow-collector", "zenplus-syslog",
         "zenplus-ncm-backup.timer", "zenplus-ncm-delivery.timer", "zenplus-ncm-backup.service", "zenplus-ncm-delivery.service", "zenplus-ncm-worker.service"]})
     steps.append({"type": "run_hook", "script": "code/scripts/ota-create-backup.py", "timeout": 600})
+
+    if version == node_security.RELEASE:
+        steps.append(node_security.APPLY)
 
     # Heal the OS prerequisites every appliance needs but older installers
     # missed. A hook (not apt_install, which always ran apt-get update and

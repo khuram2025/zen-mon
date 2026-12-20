@@ -391,6 +391,14 @@ install_prerequisites() {
         log "Node.js already installed ($(node -v))"
     fi
 
+    # Refuse prereleases and Node 26 before the CVE-2026-143945 fix.
+    local runtime
+    runtime="$(node --version)"
+    [[ "$runtime" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || err "Use a stable Node.js release"
+    if [[ "$runtime" == v26.* ]] && dpkg --compare-versions "${runtime#v}" lt 26.15.1; then
+        err "CVE-2026-143945: upgrade Node.js 26 to 26.15.1 or later before installing"
+    fi
+
     # Enable ICMP for non-root
     sysctl -w net.ipv4.ping_group_range="0 2147483647" > /dev/null 2>&1
     echo 'net.ipv4.ping_group_range = 0 2147483647' > /etc/sysctl.d/99-zenplus-ping.conf

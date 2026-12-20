@@ -37,12 +37,12 @@ PACKAGE_PATTERNS = (
     "postgresql-[0-9]*", "redis-server", "nginx", "nginx-core",
     "docker-ce", "docker.io", "containerd", "containerd.io",
     "docker-compose-plugin", "docker-compose-v2", "openssl", "libssl3", "libssl3t64",
-    "python3", "openssh-server", "systemd", "libc6",
+    "python3", "openssh-server", "systemd", "libc6", "nodejs", "nsolid", "libnode[0-9]*",
 )
 EXACT_PACKAGES = re.compile(
     r"^(postgresql-\d+|redis-server|nginx|nginx-core|docker-ce|docker\.io|containerd(\.io)?"
     r"|docker-compose-(plugin|v2)|openssl|libssl3(t64)?|python3|openssh-server|systemd|libc6"
-    r"|linux-image-.+)$"
+    r"|nodejs|nsolid|libnode\d+|linux-image-.+)$"
 )
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[^\]]*\])?==([^\s;#]+)\s*$")
 

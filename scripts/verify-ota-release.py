@@ -203,6 +203,9 @@ def main() -> None:
         steps = manifest.get("steps", [])
         if not steps or steps[0].get("script") != "code/scripts/ota-preflight.py":
             raise RuntimeError("required version preflight must be the first update step")
+        from scripts import node_security
+        if args.version == node_security.RELEASE:
+            node_security.verify_release(steps, inventory)
         schema_indices = [i for i, step in enumerate(steps)
                           if step.get("script") == "code/scripts/sync-schema.py"]
         start_indices = [i for i, step in enumerate(steps) if step.get("type") == "start_services"]
