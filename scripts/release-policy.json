@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "minimum_supported_upgrade_base": "1.25.74",
+  "minimum_supported_upgrade_base": "1.25.75",
   "required_checkpoints": [
     {
       "version": "1.24.36",
@@ -13,6 +13,10 @@
     {
       "version": "1.25.74",
       "reason": "Install the unified platform maintenance release with the audited restart fix before the next database step."
+    },
+    {
+      "version": "1.25.75",
+      "reason": "Require the ClickHouse 25.8 LTS database and recovery checkpoint before 26.3 LTS."
     }
   ],
   "blocked_prerequisite_versions": [
