@@ -364,10 +364,46 @@ def wait_operation(op_id: str, done: str, budget_s: int, what: str) -> None:
     raise UpgradeError(f"{what} did not finish within {budget_s} s")
 
 
-def backup(name: str) -> None:
+def secondary_scope() -> dict:
+    """Only qualify independent local MergeTree databases for full backup."""
+    result = {}
+    for database, table, engine in rows(
+            "SELECT database, name, engine FROM system.tables WHERE NOT is_temporary "
+            "AND database NOT IN ('system','information_schema','INFORMATION_SCHEMA','zenplus') "
+            "ORDER BY database, name"):
+        if (not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", database)
+                or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", table)
+                or engine != "MergeTree"):
+            raise UpgradeError("An additional database requires a separate recovery rehearsal")
+        data = result.setdefault(database, {"tables": {}, "bytes": 0})
+        count = int(query(f"SELECT count() FROM `{database}`.`{table}`").strip())
+        data["tables"][table] = count
+    for db, data in result.items():
+        data["bytes"] = int(query("SELECT sum(bytes_on_disk) FROM system.parts WHERE active "
+                                   f"AND database = '{db}'").strip() or 0)
+    return result
+
+
+def database_list(extra: dict) -> str:
+    if any(not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", db) or db == DATABASE for db in extra):
+        raise UpgradeError("Invalid database in backup record")
+    return ", ".join([f"DATABASE {DATABASE}"] + [f"DATABASE `{db}`" for db in sorted(extra)])
+
+
+def verify_secondary(before: dict) -> None:
+    if not before:
+        return
+    after = secondary_scope()
+    if ({db: data["tables"] for db, data in before.items()}
+            != {db: data["tables"] for db, data in after.items()}):
+        raise UpgradeError("Additional database tables or row counts changed")
+    log(f"verified {len(after)} additional database(s) and their row counts")
+
+
+def backup(name: str, extra: dict | None = None) -> None:
     # No server-side limit: the 1.25.42 hook passed 120 s, which the async
     # backup inherited and which cancelled it on a large appliance.
-    found = rows(f"BACKUP DATABASE {DATABASE} TO Disk('backups', '{name}') ASYNC", max_execution_time=0)
+    found = rows(f"BACKUP {database_list(extra or {})} TO Disk('backups', '{name}') ASYNC", max_execution_time=0)
     if not found:
         raise UpgradeError("ClickHouse did not start the backup")
     wait_operation(found[0][0], "BACKUP_CREATED", BACKUP_BUDGET_S, "backup")
@@ -450,11 +486,16 @@ def restore_backup(state: dict) -> dict:
     recreate()
     wait_healthy(REVERT_WAIT_S)
     query(f"DROP DATABASE IF EXISTS {DATABASE} SYNC")
-    found = rows(f"RESTORE DATABASE {DATABASE} FROM Disk('backups', '{name}') ASYNC", max_execution_time=0)
+    extra = state.get("secondary") or {}
+    if extra:
+        found = rows(f"RESTORE {database_list(extra)} FROM Disk('backups', '{name}') ASYNC", max_execution_time=0)
+    else:
+        found = rows(f"RESTORE DATABASE {DATABASE} FROM Disk('backups', '{name}') ASYNC", max_execution_time=0)
     if not found:
         raise UpgradeError("ClickHouse did not start the restore")
     wait_operation(found[0][0], "RESTORED", RESTORE_BUDGET_S, "restore")
     verify(state["snapshot"], "restored backup")
+    verify_secondary(extra)
     return save_state(state, status="restored", version=server_version())
 
 
@@ -695,7 +736,11 @@ def upgrade() -> int:
     # Preflight: room for the safety copy and the image. Small data gets a full
     # BACKUP (restorable automatically); large data a FREEZE snapshot, because
     # copying it cannot finish inside the update window.
+    secondary = secondary_scope()
     before = snapshot()
+    before["bytes"] += sum(data["bytes"] for data in secondary.values())
+    if secondary and before["bytes"] > SNAPSHOT_ABOVE_BYTES:
+        raise UpgradeError("Additional databases require full backup, not a single-database FREEZE")
     before["unreadable"] = readability(before["tables"])
     if before["unreadable"]:
         log(f"already unreadable on {running} (reported, not blamed on the upgrade): "
@@ -744,7 +789,10 @@ def upgrade() -> int:
     if kind == "backup":
         name = f"{BACKUP_PREFIX}/{running}-to-{series}-{stamp}"
         try:
-            backup(name)
+            if secondary:
+                backup(name, secondary)
+            else:
+                backup(name)
         except UpgradeError:
             remove_backup(backups_dir, name)
             raise
@@ -763,7 +811,7 @@ def upgrade() -> int:
     state = save_state({}, status="upgrading", update_id=update_id(), target=series,
                        from_version=running, from_image=container_image_id(),
                        previous_override=previous, new_override=new_override,
-                       backup_kind=kind, backup=name, snapshot_name=snapshot_name,
+                       backup_kind=kind, backup=name, snapshot_name=snapshot_name, secondary=secondary,
                        backups_dir=str(backups_dir), snapshot=before, started_at=now(),
                        warnings=summary({f"unreadable {k}": v for k, v in before["unreadable"].items()}) or None)
     write_root_file(override, new_override)
@@ -773,6 +821,7 @@ def upgrade() -> int:
         if series_of(version) != series_of(series + ".0"):
             raise UpgradeError(f"running {version}, expected {series}")
         verify(before, f"ClickHouse {version}")
+        verify_secondary(secondary)
     except (UpgradeError, subprocess.SubprocessError, OSError) as exc:
         state = revert(state, str(exc))
         raise UpgradeError(f"upgrade to {series} failed and was undone ({state['status']}): {exc}")

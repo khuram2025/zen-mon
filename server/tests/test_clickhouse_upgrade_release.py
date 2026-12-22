@@ -487,6 +487,7 @@ def _upgrade_harness(monkeypatch, tmp_path, hook, **overrides):
                                   "local_ref": "zenplus-local/clickhouse-server:25.3-alpine-x"}))
     changed = []
     fakes = {
+        "secondary_scope": lambda: {},
         "TARGET_FILE": target, "container_image_id": lambda: "sha256:old",
         "server_version": lambda: "24.10.2.80", "override_path": lambda: tmp_path / "override.yml",
         "damaged_parts": lambda: {}, "stuck_mutations": lambda: [],
@@ -525,3 +526,40 @@ def test_stuck_mutations_refuse_before_any_change(monkeypatch, tmp_path):
     with pytest.raises(hook.UpgradeError, match="mutation.*Nothing was changed"):
         hook.upgrade()
     assert changed == []
+
+
+def test_secondary_backup_scope_and_counts(monkeypatch):
+    hook = load("upgrade_clickhouse", HOOK)
+    monkeypatch.setattr(hook, "rows", lambda sql: [("northstar", "requests", "MergeTree")])
+    monkeypatch.setattr(hook, "query", lambda sql: "4" if "count()" in sql else "28")
+    before = hook.secondary_scope()
+    assert before == {"northstar": {"tables": {"requests": 4}, "bytes": 28}}
+    assert hook.database_list(before) == "DATABASE zenplus, DATABASE `northstar`"
+    hook.verify_secondary(before)
+    monkeypatch.setattr(hook, "query", lambda sql: "3")
+    with pytest.raises(hook.UpgradeError, match="row counts changed"):
+        hook.verify_secondary(before)
+    monkeypatch.setattr(hook, "rows", lambda sql: [("other", "object", "View")])
+    with pytest.raises(hook.UpgradeError, match="rehearsal"):
+        hook.secondary_scope()
+    with pytest.raises(hook.UpgradeError, match="Invalid"):
+        hook.database_list({"invalid-name": {}})
+
+
+def test_database_window_before_services_stop(monkeypatch, tmp_path):
+    from updater import platform_update
+    gate = load("ota_maintenance_preflight", SCRIPTS / "ota-preflight.py")
+    manifest = {"clickhouse_upgrade": {"series": "25.8"}}
+    restart, receipt = tmp_path / "restart", tmp_path / "receipt"
+    monkeypatch.setattr(platform_update, "RECEIPT", receipt)
+    monkeypatch.setattr(platform_update, "in_window", lambda: False)
+    assert gate.check_database_window({}, restart)
+    assert not gate.check_database_window(manifest, restart)
+    monkeypatch.setattr(platform_update, "in_window", lambda: True)
+    assert gate.check_database_window(manifest, restart)
+    restart.touch()
+    assert not gate.check_database_window(manifest, restart)
+    restart.unlink()
+    for state in ("in_progress", "repair_required", "verified"):
+        receipt.write_text(json.dumps({"state": state}))
+        assert gate.check_database_window(manifest, restart) == (state == "verified")

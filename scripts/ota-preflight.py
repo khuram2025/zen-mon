@@ -51,6 +51,25 @@ def check_python_packages(installed):
     return True
 
 
+def check_database_window(manifest, restart=Path("/run/reboot-required")):
+    """Do not start a database outage during an unfinished platform update."""
+    if not manifest.get("clickhouse_upgrade"):
+        return True
+    from updater import platform_update
+    if restart.exists():
+        print("Reboot manually after platform maintenance before installing ClickHouse.", file=sys.stderr)
+        return False
+    if platform_update.RECEIPT.exists():
+        receipt = json.loads(platform_update.RECEIPT.read_bytes())
+        if receipt.get("state") in ("in_progress", "repair_required"):
+            print("Resolve incomplete platform maintenance before installing ClickHouse.", file=sys.stderr)
+            return False
+    if not platform_update.in_window():
+        print("Install ClickHouse manually in Updates or configure a maintenance window.", file=sys.stderr)
+        return False
+    return True
+
+
 def main():
     installed = Path(os.environ.get("ZENPLUS_DIR", "/opt/zenplus"))
     manifest = json.loads((PAYLOAD.parent / "manifest.json").read_text())
@@ -58,6 +77,8 @@ def main():
     validate_transition(manifest, current)
     if (PAYLOAD / ".version").read_text().splitlines()[0].strip() != manifest["version"]:
         raise ValueError("Signed manifest and payload version mismatch")
+    if not check_database_window(manifest):
+        return 1
     # The API of this release refuses placeholder secrets. Refuse an appliance
     # that still has a placeholder datastore password (nothing changed yet, so
     # no rollback is needed) and replace a weak JWT secret before any service
