@@ -151,6 +151,29 @@ def rollout_allows(appliance, release, rollout):
     return bucket < rollout.target_pct
 
 
+def database_hold(appliance, release, now=None):
+    """Require a check-in from the installed step before each database outage."""
+    if release.version not in ("1.25.75", "1.25.76", "1.25.77"):
+        return None
+    refresh = "Run Check for updates after platform maintenance to refresh restart status."
+    meta = getattr(appliance, "metadata", None)
+    if not isinstance(meta, dict) or meta.get("components_version") != appliance.current_version:
+        return refresh
+    components = meta.get("components")
+    reboot = components.get("reboot") if isinstance(components, dict) else None
+    required = reboot.get("required") if isinstance(reboot, dict) else None
+    if required is True:
+        return "Restart manually in Settings > Storage, then check for updates before upgrading ClickHouse."
+    if required is not False:
+        return refresh
+    try:
+        at = datetime.fromisoformat(meta["components_reported_at"])
+        age = ((now or datetime.now(timezone.utc)) - at).total_seconds()
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return refresh
+    return None if 0 <= age < 86400 else refresh
+
+
 def get_zenplus_update(appliance):
     from ota.models import Release, UpdateHistory
 
@@ -186,4 +209,10 @@ def get_zenplus_update(appliance):
         if history.filter(status__in=["failed", "rolled_back"]).count() >= 3:
             appliance.upgrade_hold = f"Installation of v{release.version} is on hold after three failed attempts."
             return None  # never route around a failed prerequisite
+    # Gate only the next hop. Older clients still need the OS and restart fix.
+    if path:
+        hold = database_hold(appliance, path[0])
+        if hold:
+            appliance.upgrade_hold = hold
+            return None
     return path[0] if path else None
