@@ -15,7 +15,7 @@ def test_window_is_opt_in_and_bounded():
         assert hook.allowed(job, True, start, end, clock) is allowed
         assert not hook.allowed(job, False, start, end, clock)
         assert not hook.allowed("0::/other", True, start, end, clock)
-    operator = "0::/system.slice/zenplus-updater-install@" + "f"*64 + "-1.25.73.service\n"
+    operator = "0::/system.slice/zenplus-updater-install@" + "f"*64 + "-1.25.74.service\n"
     assert hook.allowed(operator, False, "", "", "12:00")
     assert not hook.allowed(operator.replace("f"*64, "invalid"), True, "10:00", "20:00", "12:00")
 
@@ -70,3 +70,24 @@ def test_fail_closed_on_bad_vendor_source_or_file(tmp_path):
     path.write_bytes(b"bad")
     with pytest.raises(ValueError):
         hook.validate_file(path, "systemd", build.policy()["systemd"])
+
+
+def test_hook_import_leaves_signed_payload_unchanged(tmp_path):
+    import subprocess
+    import sys
+
+    # Run in a fresh process with bytecode enabled, even on CI with -B.
+    code = tmp_path / "code/updater"
+    code.mkdir(parents=True)
+    (code / "unified_os.py").write_text("print('imported')", encoding="utf8")
+    (tmp_path / "manifest.json").write_text('{"version": "invalid"}', encoding="utf8")
+    before = sorted(code.rglob("*"))
+    for apply in (False, True):
+        run = subprocess.run([sys.executable, "-I", "-c", (
+            "import runpy,sys,pathlib; sys.dont_write_bytecode=False; "
+            "hook=runpy.run_path(sys.argv[1]); "
+            f"hook['execute'](pathlib.Path(sys.argv[2]), {apply})"
+        ), str(build.ROOT / "platform_update.py"), str(tmp_path)], capture_output=True, text=True)
+        assert run.returncode != 0 and "Unexpected platform policy" in run.stderr
+        assert "imported" in run.stdout
+        assert sorted(code.rglob("*")) == before
