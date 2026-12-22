@@ -24,13 +24,14 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.security import require_admin_user
 from app.models.user import User
 from app.services import controller_recovery, storage_service
-from app.services.audit_service import write_audit_log
+from app.services.audit_service import AuditUnavailable, write_audit_log
 
 router = APIRouter(prefix="/system/restart", tags=["System"])
 
@@ -98,20 +99,25 @@ async def restart_appliance(
     if not body.confirm:
         raise HTTPException(400, "Confirm the restart.")
     from app.api.v1.system_updates import _checkin_is_running, _updater_service_is_running
-    if _updater_service_is_running() or _checkin_is_running():
+    if await asyncio.to_thread(_updater_service_is_running) or await asyncio.to_thread(_checkin_is_running):
         raise HTTPException(409, BUSY["update"])
-    if await asyncio.to_thread(_scheduled):
-        raise HTTPException(409, BUSY["already-scheduled"])
-    if await storage_service.backup_operation_running(db):
-        raise HTTPException(409, BUSY["backup"])
-    await db.rollback()  # release the backup-operations lock before the restart starts
-
     status = await asyncio.to_thread(restart_status)
-    await write_audit_log(db, actor=user, action="system.appliance_restart", resource_type="appliance",
-                          resource_id="restart", required=True,
-                          metadata={"reboot_required": status["required"],
-                                    "pending_updates": status["pending_updates"]})
-    await db.commit()
+    if status["scheduled"]:
+        raise HTTPException(409, BUSY["already-scheduled"])
+
+    # Rollback expires the authenticated ORM actor even with expire_on_commit=False.
+    # Commit the mandatory audit and release the backup lock in one transaction.
+    try:
+        if await storage_service.backup_operation_running(db):
+            raise HTTPException(409, BUSY["backup"])
+        await write_audit_log(db, actor=user, action="system.appliance_restart", resource_type="appliance",
+                              resource_id="restart", required=True,
+                              metadata={"reboot_required": status["required"],
+                                        "pending_updates": status["pending_updates"]})
+        await db.commit()
+    except (AuditUnavailable, SQLAlchemyError):
+        await db.rollback()
+        raise HTTPException(503, "Restart cancelled. Check database connectivity and audit logging.") from None
 
     try:
         result = await asyncio.to_thread(storage_service._run_helper, "reboot", timeout=30)

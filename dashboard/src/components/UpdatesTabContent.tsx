@@ -75,6 +75,8 @@ interface OsBaseline {
   blocked?: string[]
   security?: OsPackage[]
   updates?: OsPackage[]
+  vendor?: OsPackage[]
+  maintenance?: { release: string; state: string; blocked: string[]; applied: string[] }
 }
 
 function OsUpdatePanel({ data }: { data: OsBaseline }) {
@@ -103,9 +105,19 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
           {!!data.blocked?.length && (
             <p className="text-xs text-amber-400">OS group deferred. Review package holds or architecture for {data.blocked.join(', ')}.</p>
           )}
-          {(['security', 'updates'] as const).map(key => {
+          {data.maintenance && (
+            <div className="space-y-1 text-xs">
+              <p>Platform maintenance {data.maintenance.release} · {data.maintenance.applied.length} package changes</p>
+              {!['verified', 'current'].includes(data.maintenance.state) && (
+                <p className="text-amber-400" role="alert">
+                  Review required · {data.maintenance.state.replaceAll('_', ' ')} {data.maintenance.blocked.join(', ')}
+                </p>
+              )}
+            </div>
+          )}
+          {(['security', 'updates', 'vendor'] as const).map(key => {
             const rows = data[key] ?? []
-            const label = key === 'security' ? 'Security' : 'Routine'
+            const label = key === 'security' ? 'Security' : key === 'vendor' ? 'Docker and Chrome' : 'Routine'
             return rows.length === 0 ? (
               <p key={key} className="text-xs">{label} · No pending packages in this snapshot</p>
             ) : (
@@ -122,7 +134,7 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
               </details>
             )
           })}
-          <p className="text-2xs text-muted">Only approved packages are upgraded. Pending items need a future release or review. Third-party repositories are outside this snapshot.</p>
+          <p className="text-2xs text-muted">Only approved packages are upgraded. Pending items need a future release or review. Vendor checks cover installed Docker, containerd and Chrome packages.</p>
         </>
       )}
     </section>

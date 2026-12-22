@@ -209,6 +209,9 @@ def main() -> None:
         from scripts import unified_release
         if tuple(map(int, args.version.split('.'))) >= unified_release.RELEASE:
             unified_release.verify_release(manifest, inventory)
+        from scripts import platform_release
+        if args.version == platform_release.VERSION:
+            platform_release.verify(manifest, inventory)
         schema_indices = [i for i, step in enumerate(steps)
                           if step.get("script") == "code/scripts/sync-schema.py"]
         start_indices = [i for i, step in enumerate(steps) if step.get("type") == "start_services"]

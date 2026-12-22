@@ -1,5 +1,6 @@
 *.gitattributes text eol=lf
 *.sh text eol=lf
+scripts/zenplus-storage-helper text eol=lf
 *.py text eol=lf
 *.sql text eol=lf
 *.go text eol=lf

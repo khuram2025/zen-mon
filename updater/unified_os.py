@@ -122,33 +122,49 @@ def facts(directory):
 
 
 def report():
-    _, info, _ = facts(Path(__file__).resolve().parent / "noble")
+    directory = Path(__file__).resolve().parent / "noble"
+    _, info, installed = facts(directory)
     info["applied"] = []
     if RECEIPT.is_file():
         receipt = json.loads(RECEIPT.read_bytes())
         if receipt.get("catalog") == info["catalog"]:
             info["applied"] = receipt["applied"]
             info["release"] = receipt["release"]
+    platform_result = STATE / "platform-result.json"
+    if platform_result.is_file():
+        result = json.loads(platform_result.read_bytes())
+        info["maintenance"] = {k: result[k] for k in ("release", "state", "blocked", "applied")}
+    vendor = []
+    if installed and (directory / "platform.json").is_file():
+        import apt_pkg
+        packages = json.loads((directory / "platform.json").read_bytes())
+        for (name, arch), (old, _) in installed.items():
+            if name not in packages or not (name.startswith("docker-") or name in ("containerd.io", "google-chrome-stable")):
+                continue
+            target = packages[name]["version"]
+            if apt_pkg.version_compare(old, target) < 0:
+                vendor.append(dict(name=name, architecture=arch, installed=old, required=target))
+    info["vendor"] = vendor
     security, updates = info["security"], info["updates"]
     info.update(security_count=len(security), updates_count=len(updates))
     if info["state"] == "eligible":
         if info["blocked"]:
             info["state"] = "blocked"
-        elif security or updates:
+        elif security or updates or vendor:
             info["state"] = "updates_needed"
         elif info["reboot_required"]:
             info["state"] = "reboot_required"
         else:
             info["state"] = "meets_baseline"
     status = {"expired": "unknown", "reboot_required": "updates_needed"}.get(info["state"], info["state"])
-    reason = (f"Ubuntu snapshot: {len(security)} security, {len(updates)} routine pending, "
+    reason = (f"Snapshot: {len(security)} security, {len(updates)} routine, {len(vendor)} vendor pending, "
               f"reboot {'required' if info['reboot_required'] else 'not requested'}")
     if info["state"] == "unknown":
         reason = "Ubuntu package comparison unavailable"
     if info["state"] in ("unsupported", "expired"):
         reason = "OS baseline " + info["state"] + ". A fresh matching signed catalog is required"
     info["portal"] = dict(status=status, baseline=info["baseline"], reason=reason,
-                          packages=(security+updates)[:100])
+                          packages=(security+vendor+updates)[:100])
     return info
 
 
