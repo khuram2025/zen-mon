@@ -58,7 +58,79 @@ interface SchemaHealth {
   summary: string
 }
 
+interface OsPackage {
+  name: string
+  installed: string
+  required: string
+  architecture: string
+}
+
+interface OsBaseline {
+  state: string
+  baseline?: string
+  kernel?: string
+  checked_at?: string
+  reboot_required: boolean
+  applied?: string[]
+  blocked?: string[]
+  security?: OsPackage[]
+  updates?: OsPackage[]
+}
+
+function OsUpdatePanel({ data }: { data: OsBaseline }) {
+  const assessed = Boolean(data.security && data.updates && !['expired', 'unsupported', 'unknown'].includes(data.state))
+  return (
+    <section className="space-y-3 rounded-xl border border-white/10 p-5" aria-label="OS and security">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">OS and security</h3>
+        {data.checked_at && <span className="text-2xs text-muted">Checked {fmtDate(data.checked_at)}</span>}
+      </div>
+      <p className="text-xs text-muted">Ubuntu snapshot {data.baseline ?? 'unavailable'} · Running kernel {data.kernel ?? 'unknown'}</p>
+      {data.reboot_required && (
+        <p className="text-sm text-amber-400" role="alert">
+          Reboot required. Schedule a maintenance window, reboot the appliance and check this page again.
+        </p>
+      )}
+      {!assessed ? (
+        <p className="text-sm text-amber-400">
+          {data.state === 'expired' ? 'The snapshot is out of date. Check for a newer signed release.'
+            : data.state === 'unsupported' ? 'This OS or architecture needs a different baseline.'
+            : 'Unable to verify the installed OS packages.'}
+        </p>
+      ) : (
+        <>
+          <p className="text-xs">Applied by this release · {data.applied?.join(', ') || 'No package changes recorded'}</p>
+          {!!data.blocked?.length && (
+            <p className="text-xs text-amber-400">OS group deferred. Review package holds or architecture for {data.blocked.join(', ')}.</p>
+          )}
+          {(['security', 'updates'] as const).map(key => {
+            const rows = data[key] ?? []
+            const label = key === 'security' ? 'Security' : 'Routine'
+            return rows.length === 0 ? (
+              <p key={key} className="text-xs">{label} · No pending packages in this snapshot</p>
+            ) : (
+              <details key={key} className="text-xs">
+                <summary className="cursor-pointer text-amber-400">{label} · {rows.length} pending</summary>
+                <div className="mt-2 max-h-60 overflow-auto">
+                  <table className="w-full text-left text-2xs">
+                    <thead><tr><th>Package</th><th>Installed</th><th>Snapshot</th></tr></thead>
+                    <tbody>{rows.map(p => (
+                      <tr key={p.name + p.architecture}><td>{p.name} ({p.architecture})</td><td>{p.installed}</td><td>{p.required}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+              </details>
+            )
+          })}
+          <p className="text-2xs text-muted">Only approved packages are upgraded. Pending items need a future release or review. Third-party repositories are outside this snapshot.</p>
+        </>
+      )}
+    </section>
+  )
+}
+
 interface UpdateStatus {
+  os_baseline?: OsBaseline | null
   current_version: string
   schema_health: SchemaHealth | null
   installed_at: string
@@ -395,6 +467,8 @@ export function UpdatesTabContent() {
           </div>
         </div>
       )}
+
+      {status?.os_baseline && <OsUpdatePanel data={status.os_baseline} />}
 
       {/* Schema drift. A version number on its own is not proof the appliance
           can run that version — this appliance reported a successful update

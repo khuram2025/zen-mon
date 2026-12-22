@@ -107,6 +107,14 @@ def assess():
 
 
 def collect_os_patch_check():
+    unified = Path(__file__).resolve().with_name("unified_os.py")
+    if unified.is_file():
+        try:
+            data = subprocess.run(["/usr/bin/python3", "-I", "-B", str(unified), "--report"],
+                                  capture_output=True, text=True, check=True, timeout=15)
+            return json.loads(data.stdout)["portal"]
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            return result("unknown", "OS package assessment unavailable")
     record = snapshot_assessment()
     if record is not None:
         return record
