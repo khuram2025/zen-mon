@@ -1,0 +1,245 @@
+#!/usr/bin/python3 -I
+"""Signed 1.25.73 offline maintenance hooks. Never reboot the host."""
+import configparser
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+STATE = Path("/var/lib/zenplus-updater")
+PLAN = STATE / "platform-plan.json"
+RECEIPT = STATE / "platform-result.json"
+CHROME = "google-chrome-stable"
+CACHE = STATE / "vendor"
+SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root",
+            "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "l"}
+APT = ["/usr/bin/apt-get", "-o", "Dir::Etc::sourcelist=/dev/null", "-o", "Dir::Etc::sourceparts=-",
+       "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
+       "-o", "Dpkg::Options::=--force-confold", "-o", "Acquire::Retries=0",
+       "--no-remove", "--no-install-recommends"]
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def allowed(cgroup, enabled, start, end, clock):
+    if re.search(r"/zenplus-updater-install@[a-f0-9]{64}-[0-9.]+\.service(?:\n|$)", cgroup):
+        return True
+    if not enabled or not re.search(r"/zenplus-updater\.service(?:\n|$)", cgroup):
+        return False
+    if start == end or not all(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", s) for s in (start, end)):
+        return False
+    return start <= clock < end if start < end else clock >= start or clock < end
+
+
+def in_window():
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read("/opt/zenplus/updater/config/agent.conf")
+    return allowed(Path("/proc/self/cgroup").read_text(), cfg.getboolean("update", "auto_update", fallback=False),
+                   cfg.get("update", "maintenance_window_start", fallback=""),
+                   cfg.get("update", "maintenance_window_end", fallback=""),
+                   datetime.now().strftime("%H:%M"))
+
+
+def choose(rows, installed, compare):
+    selected, blocked = {}, []
+    for (n, arch), (old, status) in installed.items():
+        if n not in rows:
+            continue
+        row = rows[n]
+        if compare(old, row["version"]) >= 0:
+            continue
+        # Noble splits the native firmware package into an all-architecture
+        # metapackage and 18 data packages. Only this tested transition is valid.
+        firmware_split = (n, arch, row["arch"], old) == (
+            "linux-firmware", "amd64", "all", row["old"])
+        if ((arch != row["arch"] and not firmware_split) or status != "install ok installed"
+                or (row["old"] and compare(old, row["old"]) < 0)):
+            blocked.append(n)
+        else:
+            selected[n] = old
+    for name, row in rows.items():
+        if row["old"] is not None or any(n == name for n, _ in installed):
+            continue
+        if name.startswith("linux-firmware-"):
+            parent = "linux-firmware"
+        elif name.startswith("linux-headers-"):
+            parent = "linux-headers-generic"
+        elif name.startswith(("linux-modules-", "linux-image-")):
+            parent = "linux-image-generic"
+        else:
+            raise ValueError("New package outside the approved dependency set")
+        if parent in selected:
+            selected[name] = None
+    return dict(sorted(selected.items())), sorted(set(blocked))
+
+
+def command(*args, timeout=90):
+    return subprocess.run(args, check=True, capture_output=True, env=SAFE_ENV, timeout=timeout,
+                          text=True, errors="replace").stdout
+
+
+def validate_file(path, name, row):
+    if path.is_symlink() or path.stat().st_size != row["size"] or digest(path) != row["sha256"]:
+        raise ValueError("Package integrity mismatch: " + name)
+    control = command("/usr/bin/dpkg-deb", "-f", str(path), "Package", "Architecture", "Version")
+    if dict(l.split(": ", 1) for l in control.splitlines()) != {
+            "Package": name, "Architecture": row["arch"], "Version": row["version"]}:
+        raise ValueError("Wrong package identity: " + name)
+
+
+def chrome_file(row, fetch):
+    # Only an already installed browser qualifies. Do not republish Google's binary.
+    if not row["url"].startswith("https://dl.google.com/linux/chrome-stable/deb/pool/main/g/google-chrome-stable/"):
+        raise ValueError("Unexpected Chrome URL")
+    CACHE.mkdir(mode=0o700, exist_ok=True)
+    if CACHE.is_symlink() or CACHE.stat().st_uid or CACHE.stat().st_mode & 0o077:
+        raise ValueError("Unsafe vendor cache")
+    target = CACHE / (row["sha256"] + ".deb")
+    if fetch and not target.exists():
+        with tempfile.NamedTemporaryFile(dir=CACHE) as tmp:
+            command("/usr/bin/curl", "-q", "--proto", "=https", "--fail", "--silent",
+                    "--max-time", "180", "--connect-timeout", "15", "--max-filesize", str(row["size"]),
+                    "-o", tmp.name, row["url"], timeout=190)
+            validate_file(Path(tmp.name), CHROME, row)
+            os.link(tmp.name, target)
+    return target
+
+
+def check_services():
+    command("/usr/bin/systemctl", "is-active", "--quiet", "docker")
+    command("/usr/bin/pg_isready", "-q")
+    for _ in range(36):
+        try:
+            if command("/usr/bin/docker", "exec", "zenplus-clickhouse", "clickhouse-client",
+                       "--query", "SELECT 1", timeout=5).strip() == "1":
+                return
+        except subprocess.SubprocessError:
+            pass
+        time.sleep(2)
+    raise RuntimeError("ClickHouse health check failed")
+
+
+def simulate(root, rows, selected, fetch, verify):
+    paths = []
+    for name in sorted(selected):
+        row = rows[name]
+        file = chrome_file(row, fetch) if name == CHROME else root / "z-platform" / (name + ".deb")
+        validate_file(file, name, row)
+        paths.append(str(file))
+    result = command(*APT, "-s", "install", *paths)
+    verify(result, {n: rows[n]["version"] for n in selected})
+    return paths
+
+
+def execute(root, apply):
+    # Imported only from the already verified signed bundle.
+    sys.path.insert(0, str(root / "code/updater"))
+    import unified_os as oslayer
+    manifest = json.loads((root / "manifest.json").read_bytes())
+    directory = root / "code/updater/noble"
+    if (manifest["version"] != "1.25.73"
+            or digest(directory / "platform.json") != manifest["platform"]["policy_sha256"]):
+        raise ValueError("Unexpected platform policy")
+    rows = json.loads((directory / "platform.json").read_bytes())
+    _, info, installed = oslayer.facts(directory)
+    state = info["state"]
+    selected, blocked = {}, []
+    if state == "eligible":
+        import apt_pkg
+        selected, blocked = choose(rows, installed, apt_pkg.version_compare)
+        if blocked:
+            state = "blocked"
+        elif not selected:
+            state = "current"
+        elif not in_window():
+            state = "maintenance_required"
+        elif any(shutil.disk_usage(d).free < mb * 1024**2 for d, mb in
+                 [("/", 8192), ("/boot", 512), ("/var", 2048)]):
+            state = "storage_required"
+        elif not Path("/boot/vmlinuz-" + os.uname().release).exists():
+            state = "unverified_boot"
+        elif Path("/var/lib/dkms").is_dir() and any(Path("/var/lib/dkms").iterdir()):
+            state = "driver_review"
+        elif command("/usr/bin/dpkg", "--audit").strip():
+            state = "repair_required"
+        elif set(command("/usr/bin/docker", "ps", "--format", "{{.Names}}").split()) - {
+                "zenplus-clickhouse", "zenplus-keeper"}:
+            state = "workload_review"
+    paths = []
+    prior = json.loads(PLAN.read_bytes()) if apply else {}
+    chrome_pending = False
+    if state == "eligible":
+        check_services()
+        if CHROME in selected:
+            if not apply:
+                try:
+                    chrome_file(rows[CHROME], True)
+                except subprocess.SubprocessError:
+                    chrome_pending = True
+            else:
+                chrome_pending = prior.get("chrome_pending", False)
+            if chrome_pending:
+                selected.pop(CHROME)
+        if selected:
+            paths = simulate(root, rows, selected, False, oslayer.verify_simulation)
+        else:
+            state = "vendor_download_required"
+    record = dict(release=manifest["version"], update_id=manifest["update_id"],
+                  state=state, selected=selected, blocked=blocked, chrome_pending=chrome_pending)
+    if not apply:
+        oslayer.save(PLAN, record, 0o600)
+        print("Platform plan", state, len(selected), "packages")
+        return
+    if prior != record:
+        raise ValueError("Platform eligibility or inventory changed since simulation")
+    if not paths:
+        oslayer.save(RECEIPT, dict(record, applied=[]), 0o644)
+        PLAN.unlink()
+        print("Platform maintenance", state)
+        return
+    expected = dict(installed)
+    for name in selected:
+        row = rows[name]
+        if name == "linux-firmware" and row["arch"] == "all":
+            expected.pop((name, "amd64"), None)
+        expected[name, row["arch"]] = row["version"], "install ok installed"
+    oslayer.save(RECEIPT, dict(record, state="in_progress", applied=[]), 0o644)
+    try:
+        # No repository candidates are visible. APT orders pre-dependencies
+        # and enforces its native locks, removal, downgrade and hold guards.
+        with tempfile.NamedTemporaryFile(dir=STATE, delete=False, prefix="platform-", suffix=".log") as log:
+            subprocess.run([*APT, "-y", "install", *paths], stdout=log, stderr=subprocess.STDOUT,
+                           env=SAFE_ENV, check=True, timeout=850)
+        if command("/usr/bin/dpkg", "--audit").strip() or oslayer.inventory() != expected:
+            raise RuntimeError("Platform inventory verification failed")
+        if "linux-image-generic" in selected:
+            for label in ("vmlinuz", "initrd.img"):
+                if not Path("/boot/" + label + "-6.8.0-163-generic").is_file():
+                    raise RuntimeError("Kernel boot files incomplete")
+            if "6.8.0-163-generic" not in Path("/boot/grub/grub.cfg").read_text():
+                raise RuntimeError("Kernel missing from boot menu")
+        check_services()
+    except Exception:
+        oslayer.save(RECEIPT, dict(record, state="repair_required", applied=[]), 0o644)
+        raise
+    outcome = "vendor_download_required" if chrome_pending else "verified"
+    oslayer.save(RECEIPT, dict(record, state=outcome, applied=sorted(selected)), 0o644)
+    PLAN.unlink()
+    print("Verified", len(selected), "maintenance packages. Reboot remains manual")
+
+
+if __name__ == "__main__":
+    path = Path(__file__).resolve()
+    if os.geteuid() or len(sys.argv) != 1 or path.name not in ("platform-plan.py", "platform-apply.py"):
+        raise SystemExit("Requires the signed platform release")
+    execute(path.parents[1], path.name == "platform-apply.py")
