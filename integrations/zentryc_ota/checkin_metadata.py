@@ -16,6 +16,7 @@ and nothing here can fail the check-in. Pure Python, no Django imports.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 
 # Top-level keys written by updater/components.py collect_components().
@@ -86,9 +87,14 @@ def store_components(meta, data, now=None):
     (``request.data``: the view's serializer drops undeclared fields).
     """
     try:
+        # Invalidate the eligibility marker even if this report is incomplete.
+        meta.pop("components_version", None)
         report = clean_components(data.get("components") if hasattr(data, "get") else None)
         if report is None:
             return False
+        version = data.get("current_version")
+        if isinstance(version, str) and re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", version):
+            meta["components_version"] = version
         meta["components"] = report
         meta["components_reported_at"] = (now or datetime.now(timezone.utc)).isoformat()
         return True
