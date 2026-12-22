@@ -147,3 +147,37 @@ async def test_restart_is_audited_then_scheduled_then_held_as_planned(api, monke
     assert order == ["audit", ("helper", ("reboot",)), ("planned", "planned restart")]
     assert api.write_audit_log.call_args.kwargs["required"] is True
     assert api.write_audit_log.call_args.kwargs["action"] == "system.appliance_restart"
+
+
+@pytest.mark.asyncio
+async def test_audit_actor_survives_until_commit_and_only_then_can_reboot(api, monkeypatch):
+    session, actor = db(), NS(id=42)
+    calls = []
+    session.rollback.side_effect = lambda: delattr(actor, "id")
+    session.commit.side_effect = lambda: calls.append("commit")
+    api.write_audit_log.side_effect = lambda *a, **k: calls.append(k["actor"].id)
+    monkeypatch.setattr(api.storage_service, "_run_helper",
+                        lambda *a, **k: calls.append("helper") or NS(returncode=0))
+    await api.restart_appliance(api.RestartRequest(confirm=True), actor, session)
+    assert calls == [42, "commit", "helper"]
+    session.rollback.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["backup_check", "audit", "commit"])
+async def test_no_restart_on_database_or_audit_failure(api, monkeypatch, failure):
+    session = db()
+    if failure == "backup_check":
+        api.storage_service.backup_operation_running.side_effect = api.SQLAlchemyError("check")
+    elif failure == "audit":
+        api.write_audit_log.side_effect = api.AuditUnavailable("audit")
+    else:
+        session.commit.side_effect = api.SQLAlchemyError("commit")
+    helper = Mock()
+    monkeypatch.setattr(api.storage_service, "_run_helper", helper)
+    with pytest.raises(api.HTTPException) as error:
+        await api.restart_appliance(api.RestartRequest(confirm=True), NS(), session)
+    assert error.value.status_code == 503
+    session.rollback.assert_awaited_once()
+    helper.assert_not_called()
+    api.controller_recovery.transition.assert_not_called()
