@@ -108,9 +108,9 @@ def test_a_compose_failure_restores_the_previous_state(tmp_path):
 
 def test_image_build_can_pin_a_pulled_image_before_any_container(tmp_path):
     bin_dir, log = fake_docker(tmp_path, container=None)
-    state, override = run(tmp_path, bin_dir, "--from-image", "clickhouse/clickhouse-server:24-alpine")
+    state, override = run(tmp_path, bin_dir, "--from-image", "clickhouse/clickhouse-server:26.8-alpine")
     assert state["status"] == "pinned" and DIGEST in override.read_text()
-    assert "image inspect --format {{json .RepoDigests}} clickhouse/clickhouse-server:24-alpine" in log.read_text()
+    assert "image inspect --format {{json .RepoDigests}} clickhouse/clickhouse-server:26.8-alpine" in log.read_text()
 
 
 def test_every_release_pins_before_hooks_that_may_recreate_clickhouse():
@@ -121,6 +121,6 @@ def test_every_release_pins_before_hooks_that_may_recreate_clickhouse():
     assert os.access(SCRIPT, os.X_OK)
     assert SCRIPT.read_text().startswith("#!/usr/bin/python3\n")
     # The signed compose file keeps the tag; the pin lives only in the override.
-    assert "image: clickhouse/clickhouse-server:24-alpine" in (ROOT / "docker-compose.yml").read_text()
+    assert "image: clickhouse/clickhouse-server:26.8-alpine" in (ROOT / "docker-compose.yml").read_text()
     assert "sed -i" not in (ROOT / "appliance" / "vmware" / "provision.sh").read_text().split(
         "Pin the packaged ClickHouse image")[1].split("systemctl start postgresql")[0]

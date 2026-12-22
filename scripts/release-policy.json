@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "minimum_supported_upgrade_base": "1.25.75",
+  "minimum_supported_upgrade_base": "1.25.76",
   "required_checkpoints": [
     {
       "version": "1.24.36",
@@ -17,6 +17,10 @@
     {
       "version": "1.25.75",
       "reason": "Require the ClickHouse 25.8 LTS database and recovery checkpoint before 26.3 LTS."
+    },
+    {
+      "version": "1.25.76",
+      "reason": "Require ClickHouse 26.3 LTS before the final 26.8 LTS migration."
     }
   ],
   "blocked_prerequisite_versions": [
