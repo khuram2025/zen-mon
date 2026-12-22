@@ -159,7 +159,7 @@ def test_future_releases_cannot_bypass_windows_catalog_bridge(target):
             validate_policy(ROOT, target, minimum)
 
 
-@pytest.mark.parametrize("target", ["1.25.45", "1.25.73"])
+@pytest.mark.parametrize("target", ["1.25.45", "1.25.74"])
 def test_releases_after_the_clickhouse_step_must_pass_through_it(target):
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
@@ -260,11 +260,11 @@ runpy.run_path({str(package/'code/scripts/ota-preflight.py')!r}, run_name='__mai
     assert "requires 1.23.9" in result.stderr
 
 
-@pytest.mark.parametrize("target", ["1.25.74", "2.0.0"])
+@pytest.mark.parametrize("target", ["1.25.75", "2.0.0"])
 def test_platform_maintenance_checkpoint(target):
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
-    assert validate_policy(ROOT, target, None) == "1.25.73"
-    for minimum in ("1.25.44", "1.25.72"):
+    assert validate_policy(ROOT, target, None) == "1.25.74"
+    for minimum in ("1.25.44", "1.25.72", "1.25.73"):
         with pytest.raises(ValueError, match="bridge floor"):
             validate_policy(ROOT, target, minimum)

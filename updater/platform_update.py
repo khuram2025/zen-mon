@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Signed 1.25.73 offline maintenance hooks. Never reboot the host."""
+"""Signed 1.25.74 offline maintenance hooks. Never reboot the host."""
 import configparser
 from datetime import datetime
 import hashlib
@@ -142,12 +142,14 @@ def simulate(root, rows, selected, fetch, verify):
 
 
 def execute(root, apply):
-    # Imported only from the already verified signed bundle.
+    # apply_code rechecks the exact signed inventory after both hooks.
+    # The hook runs in a separate Python process without the updater's -B.
+    sys.dont_write_bytecode = True
     sys.path.insert(0, str(root / "code/updater"))
     import unified_os as oslayer
     manifest = json.loads((root / "manifest.json").read_bytes())
     directory = root / "code/updater/noble"
-    if (manifest["version"] != "1.25.73"
+    if (manifest["version"] != "1.25.74"
             or digest(directory / "platform.json") != manifest["platform"]["policy_sha256"]):
         raise ValueError("Unexpected platform policy")
     rows = json.loads((directory / "platform.json").read_bytes())

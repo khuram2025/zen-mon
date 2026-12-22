@@ -25,7 +25,7 @@
       ],
       "digest": "sha256:07c3dac14693962503aec9fd466f9a0c195af364ce447667a7c2b49c8e630327",
       "image_id": "sha256:eb6f811377c9da6f83a494c6f8f62cd921db45b6ded8b06d91df5db391797708",
-      "release": "1.25.74"
+      "release": "1.25.75"
     },
     {
       "series": "26.3",

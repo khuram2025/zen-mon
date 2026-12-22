@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "minimum_supported_upgrade_base": "1.25.73",
+  "minimum_supported_upgrade_base": "1.25.74",
   "required_checkpoints": [
     {
       "version": "1.24.36",
@@ -11,7 +11,7 @@
       "reason": "ClickHouse 24.x -> 25.3 LTS (first step of docs/clickhouse-upgrade-plan.md; replaces the retired 1.25.41-1.25.43): the 25.8 step accepts only 25.3, so every appliance must install this release before anything newer."
     },
     {
-      "version": "1.25.73",
+      "version": "1.25.74",
       "reason": "Install the unified platform maintenance release with the audited restart fix before the next database step."
     }
   ],
