@@ -487,6 +487,7 @@ def _upgrade_harness(monkeypatch, tmp_path, hook, **overrides):
                                   "local_ref": "zenplus-local/clickhouse-server:25.3-alpine-x"}))
     changed = []
     fakes = {
+        "secondary_scope": lambda: {},
         "TARGET_FILE": target, "container_image_id": lambda: "sha256:old",
         "server_version": lambda: "24.10.2.80", "override_path": lambda: tmp_path / "override.yml",
         "damaged_parts": lambda: {}, "stuck_mutations": lambda: [],
@@ -525,3 +526,21 @@ def test_stuck_mutations_refuse_before_any_change(monkeypatch, tmp_path):
     with pytest.raises(hook.UpgradeError, match="mutation.*Nothing was changed"):
         hook.upgrade()
     assert changed == []
+
+
+def test_secondary_backup_scope_and_counts(monkeypatch):
+    hook = load("upgrade_clickhouse", HOOK)
+    monkeypatch.setattr(hook, "rows", lambda sql: [("northstar", "requests", "MergeTree")])
+    monkeypatch.setattr(hook, "query", lambda sql: "4" if "count()" in sql else "28")
+    before = hook.secondary_scope()
+    assert before == {"northstar": {"tables": {"requests": 4}, "bytes": 28}}
+    assert hook.database_list(before) == "DATABASE zenplus, DATABASE `northstar`"
+    hook.verify_secondary(before)
+    monkeypatch.setattr(hook, "query", lambda sql: "3")
+    with pytest.raises(hook.UpgradeError, match="row counts changed"):
+        hook.verify_secondary(before)
+    monkeypatch.setattr(hook, "rows", lambda sql: [("other", "object", "View")])
+    with pytest.raises(hook.UpgradeError, match="rehearsal"):
+        hook.secondary_scope()
+    with pytest.raises(hook.UpgradeError, match="Invalid"):
+        hook.database_list({"invalid-name": {}})
