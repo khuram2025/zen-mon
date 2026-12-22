@@ -260,7 +260,7 @@ runpy.run_path({str(package/'code/scripts/ota-preflight.py')!r}, run_name='__mai
     assert "requires 1.23.9" in result.stderr
 
 
-@pytest.mark.parametrize("target", ["1.25.75", "2.0.0"])
+@pytest.mark.parametrize("target", ["1.25.75"])
 def test_platform_maintenance_checkpoint(target):
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
@@ -268,3 +268,12 @@ def test_platform_maintenance_checkpoint(target):
     for minimum in ("1.25.44", "1.25.72", "1.25.73"):
         with pytest.raises(ValueError, match="bridge floor"):
             validate_policy(ROOT, target, minimum)
+
+
+@pytest.mark.parametrize("target", ["1.25.76", "2.0.0"])
+def test_clickhouse_step_76_checkpoint(target):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from release_policy import validate_policy
+    assert validate_policy(ROOT, target, None) == "1.25.75"
+    with pytest.raises(ValueError, match="bridge floor"):
+        validate_policy(ROOT, target, "1.25.74")

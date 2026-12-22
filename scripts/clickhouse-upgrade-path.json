@@ -33,9 +33,9 @@
       "accepts": [
         "25.8."
       ],
-      "digest": null,
-      "image_id": null,
-      "release": null
+      "digest": "sha256:4ba717eac21d12f10a6c48b413b394e6f6e002084b5a58894b937d5ee23af00f",
+      "image_id": "sha256:8b92309bcb5666b913d260205e9c258b85e9b93ede43b99176926f6395e2e0a5",
+      "release": "1.25.76"
     },
     {
       "series": "26.8",
