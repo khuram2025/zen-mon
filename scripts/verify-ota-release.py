@@ -206,6 +206,9 @@ def main() -> None:
         from scripts import node_security
         if tuple(map(int, args.version.split('.'))) >= tuple(map(int, node_security.RELEASE.split('.'))):
             node_security.verify_release(steps, inventory)
+        from scripts import unified_release
+        if tuple(map(int, args.version.split('.'))) >= unified_release.RELEASE:
+            unified_release.verify_release(manifest, inventory)
         schema_indices = [i for i, step in enumerate(steps)
                           if step.get("script") == "code/scripts/sync-schema.py"]
         start_indices = [i for i, step in enumerate(steps) if step.get("type") == "start_services"]

@@ -1,0 +1,83 @@
+{
+  "arch": "amd64",
+  "catalog_sha256": "1b15b1fd4e264cfbce2105d37c1de89aa36cc6e14f2ecf51b9774ca29107c533",
+  "packages": {
+    "distro-info": {
+      "arch": "amd64",
+      "path": "pool/main/d/distro-info/distro-info_1.7ubuntu0.1_amd64.deb",
+      "pocket": "updates",
+      "sha256": "43697ad9a5c6145154ddab96df7fb43f273cfc4261b7e8f6e635758e4dfddcb5",
+      "size": 20224,
+      "version": "1.7ubuntu0.1"
+    },
+    "dmidecode": {
+      "arch": "amd64",
+      "path": "pool/main/d/dmidecode/dmidecode_3.5-3ubuntu0.2_amd64.deb",
+      "pocket": "updates",
+      "sha256": "b6a124313f744b7ddf7c20b9db040e5b66677685f22a8c9bd63a2a7312e83ede",
+      "size": 73356,
+      "version": "3.5-3ubuntu0.2"
+    },
+    "jq": {
+      "arch": "amd64",
+      "path": "pool/main/j/jq/jq_1.7.1-3ubuntu0.24.04.4_amd64.deb",
+      "pocket": "security",
+      "sha256": "afa803034086dfc969acde018c61c1962e01d699be180bb15a1c9bf01348a190",
+      "size": 65786,
+      "version": "1.7.1-3ubuntu0.24.04.4"
+    },
+    "libcaca0": {
+      "arch": "amd64",
+      "path": "pool/main/libc/libcaca/libcaca0_0.99.beta20-4ubuntu0.3_amd64.deb",
+      "pocket": "security",
+      "sha256": "732f3a5a41e1e57e484b62166635d62253be77b3c636643d0f8dcce65c24ccf7",
+      "size": 208908,
+      "version": "0.99.beta20-4ubuntu0.3"
+    },
+    "liberror-perl": {
+      "arch": "all",
+      "path": "pool/main/libe/liberror-perl/liberror-perl_0.17029-2ubuntu0.1_all.deb",
+      "pocket": "security",
+      "sha256": "2d1992723006e585c6fb96497954055fd24a37953fe0cfdb599d13397afed0e5",
+      "size": 24060,
+      "version": "0.17029-2ubuntu0.1"
+    },
+    "libjq1": {
+      "arch": "amd64",
+      "path": "pool/main/j/jq/libjq1_1.7.1-3ubuntu0.24.04.4_amd64.deb",
+      "pocket": "security",
+      "sha256": "12ac7f0f3e8bc0a284c4be21d6f7f1e69e06f998e1988119a7c03262ae561be6",
+      "size": 144432,
+      "version": "1.7.1-3ubuntu0.24.04.4"
+    },
+    "python3-distro-info": {
+      "arch": "all",
+      "path": "pool/main/d/distro-info/python3-distro-info_1.7ubuntu0.1_all.deb",
+      "pocket": "updates",
+      "sha256": "8ff183d31f65186b4385d3d54028a8ae1f9957200f2faa15e1cad53861b872f6",
+      "size": 7374,
+      "version": "1.7ubuntu0.1"
+    }
+  },
+  "security": {
+    "date": "2026-12-22T12:06:38+00:00",
+    "indexes": {
+      "main": "d10cbfbc6ef1ff472bf02f0af169b87dfa60a3121d878e15fbf1e636a7ef27b0",
+      "multiverse": "d347748dcc1e99a5bec1ed7a5417aaa5ea9b0e25826a1aafe04049d025caf8e6",
+      "restricted": "5a5fe0246d9993b28d87747cc2a3b5af569b11de632edacb9e9219d3975d9653",
+      "universe": "fc582f07149cce028049c7a2b7f6af2202a80ba11fbd84a06d7e407860578f06"
+    },
+    "release_sha256": "c69b5041df9ada7adb064460b223387af6c955e31d6d7ca2ee4105f74ee826d3"
+  },
+  "suite": "noble",
+  "updates": {
+    "date": "2026-12-22T12:36:36+00:00",
+    "indexes": {
+      "main": "9b05d2d1491391cce3d2f6073f9f06f59ce58171c6c7a16b881fbb724eada33f",
+      "multiverse": "b976f76aaf00c0c62bafb69300604d061959596c3b4f2273258692968961d077",
+      "restricted": "278f2fa77753a292fcfec77f85cc4b9a0e7e3c745a1dbc975da6ed477e5ce675",
+      "universe": "9d34c557403d654d82a0c044e8e2bccda6294f0ab93e0793283b1c77c490825b"
+    },
+    "release_sha256": "6f9ea21b66a63b398e0691cebf50e3a2f39f2f160157fa86fa4443446da6ae2f"
+  }
+}

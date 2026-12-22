@@ -40,6 +40,7 @@ import migration_order  # noqa: E402
 import linux_agent_package  # noqa: E402
 import clickhouse_image  # noqa: E402
 import node_security  # noqa: E402
+import unified_release  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from updater.code_inventory import write_payload_manifest  # noqa: E402
@@ -1007,6 +1008,8 @@ def build_package(version: str, changelog: str, severity: str,
     if carry_node_fix:
         node_security.stage(build_dir)
 
+    os_baseline = unified_release.stage(build_dir) if _version_key(version) >= unified_release.RELEASE else None
+
     # 4. Copy requirements.txt
     print("[4/7] Copying pip requirements ...")
     req_file = ZENPLUS_DIR / "server" / "requirements.txt"
@@ -1052,6 +1055,8 @@ def build_package(version: str, changelog: str, severity: str,
     steps = [{"type": "run_hook", "script": "code/scripts/ota-preflight.py", "timeout": 120}]
     if carry_node_fix:
         steps.append(node_security.CHECK)
+    if os_baseline:
+        steps.append(unified_release.PLAN)
     # Record the systemd units this package installs as they are now, so a
     # rollback can restore exactly that state (ota-reconcile-storage-rollback.sh).
     # Before stop_services: the snapshot must capture which units were running.
@@ -1065,6 +1070,8 @@ def build_package(version: str, changelog: str, severity: str,
 
     if carry_node_fix:
         steps.append(node_security.APPLY)
+    if os_baseline:
+        steps.append(unified_release.APPLY)
 
     # Heal the OS prerequisites every appliance needs but older installers
     # missed. A hook (not apt_install, which always ran apt-get update and
@@ -1305,6 +1312,7 @@ def build_package(version: str, changelog: str, severity: str,
         "agent_artifacts_included": not skip_agent_artifacts,
         "agent_packages": agent_staged,
         "linux_agent_package": linux_agent,
+        "os_baseline": os_baseline,
         "clickhouse_upgrade": ({key: clickhouse_target[key] for key in
                                 ("from_series", "series", "accepts", "image_id", "local_ref")}
                                if clickhouse_target else None),

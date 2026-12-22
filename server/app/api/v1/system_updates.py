@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
+from functools import lru_cache
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -124,6 +126,7 @@ class SchemaHealth(BaseModel):
 class UpdateStatus(BaseModel):
     current_version: str
     schema_health: Optional[SchemaHealth] = None
+    os_baseline: Optional[dict] = None
     installed_at: str = ""
     appliance_id: str
     server_url: str
@@ -327,6 +330,27 @@ def _registration_is_valid() -> bool:
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
+@lru_cache(maxsize=2)
+def _cached_os_baseline(interval: int, installed: int, receipt: int, reboot: bool) -> dict:
+    data = subprocess.run(
+        ["/usr/bin/python3", "-I", "-B", "/opt/zenplus/updater/unified_os.py", "--report"],
+        capture_output=True, text=True, check=True, timeout=10,
+    )
+    report = json.loads(data.stdout)
+    report.pop("portal", None)
+    return report
+
+
+def _read_os_baseline() -> dict:
+    reboot = Path("/run/reboot-required").exists()
+    try:
+        receipt = Path("/var/lib/zenplus-updater/os-release.json")
+        return _cached_os_baseline(int(time.monotonic() // 60), Path("/var/lib/dpkg/status").stat().st_mtime_ns,
+                                   receipt.stat().st_mtime_ns if receipt.exists() else 0, reboot)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"state": "unknown", "reboot_required": reboot}
+
+
 def _read_schema_health() -> SchemaHealth:
     """Read the verdict scripts/sync-schema.py writes on every update.
 
@@ -417,6 +441,7 @@ async def get_update_status(user: User = Depends(require_admin_user)):
     return UpdateStatus(
         current_version=version,
         schema_health=_read_schema_health(),
+        os_baseline=await asyncio.to_thread(_read_os_baseline),
         installed_at=installed_at,
         appliance_id=config.get("appliance", "id", fallback=""),
         server_url=config.get("server", "url", fallback="https://zentryc.com"),
