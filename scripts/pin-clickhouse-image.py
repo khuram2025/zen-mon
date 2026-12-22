@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Pin the ClickHouse container to the exact image this appliance already runs.
 
-``docker-compose.yml`` names a moving tag (``clickhouse/clickhouse-server:24-alpine``),
+``docker-compose.yml`` names a moving tag (``clickhouse/clickhouse-server:26.8-alpine``),
 so appliances installed on different days run different 24.x builds, and any
 recreate after a local pull could change the database version silently. This
 hook records the running container's registry digest in a root-owned

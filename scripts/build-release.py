@@ -1107,7 +1107,7 @@ def build_package(version: str, changelog: str, severity: str,
 
     # Freeze the ClickHouse image each appliance already runs (registry digest
     # in a root-owned compose override) before any later hook can recreate the
-    # container from the moving 24-alpine tag. Never pulls or restarts; always
+    # container from the moving 26.8-alpine tag. Never pulls or restarts; always
     # exits 0 and records its outcome for the check-in component report.
     if (Path(build_dir) / "code" / "scripts" / "pin-clickhouse-image.py").exists():
         steps.append({

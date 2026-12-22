@@ -207,11 +207,11 @@ systemctl enable zentryc-first-boot.service zenplus-api.service zenplus-poller.s
 systemctl daemon-reload
 sysctl --system
 # Pin the packaged ClickHouse image by digest after pulling on the build network.
-docker pull clickhouse/clickhouse-server:24-alpine
-digest=$(docker image inspect --format '{{index .RepoDigests 0}}' clickhouse/clickhouse-server:24-alpine)
+docker pull clickhouse/clickhouse-server:26.8-alpine
+digest=$(docker image inspect --format '{{index .RepoDigests 0}}' clickhouse/clickhouse-server:26.8-alpine)
 # The signed docker-compose.yml stays unmodified (an OTA replaces it); the pin
 # lives in the root-owned compose override that OTA updates keep.
-python3 /opt/zenplus/scripts/pin-clickhouse-image.py --from-image clickhouse/clickhouse-server:24-alpine
+python3 /opt/zenplus/scripts/pin-clickhouse-image.py --from-image clickhouse/clickhouse-server:26.8-alpine
 grep -qF "@${digest#*@}" /opt/zenplus/docker-compose.override.yml
 printf '%s\n' "$digest" > /etc/zentryc/clickhouse-image.txt
 systemctl start postgresql redis-server
