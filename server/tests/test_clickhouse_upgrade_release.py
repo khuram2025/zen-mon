@@ -544,3 +544,22 @@ def test_secondary_backup_scope_and_counts(monkeypatch):
         hook.secondary_scope()
     with pytest.raises(hook.UpgradeError, match="Invalid"):
         hook.database_list({"invalid-name": {}})
+
+
+def test_database_window_before_services_stop(monkeypatch, tmp_path):
+    from updater import platform_update
+    gate = load("ota_maintenance_preflight", SCRIPTS / "ota-preflight.py")
+    manifest = {"clickhouse_upgrade": {"series": "25.8"}}
+    restart, receipt = tmp_path / "restart", tmp_path / "receipt"
+    monkeypatch.setattr(platform_update, "RECEIPT", receipt)
+    monkeypatch.setattr(platform_update, "in_window", lambda: False)
+    assert gate.check_database_window({}, restart)
+    assert not gate.check_database_window(manifest, restart)
+    monkeypatch.setattr(platform_update, "in_window", lambda: True)
+    assert gate.check_database_window(manifest, restart)
+    restart.touch()
+    assert not gate.check_database_window(manifest, restart)
+    restart.unlink()
+    for state in ("in_progress", "repair_required", "verified"):
+        receipt.write_text(json.dumps({"state": state}))
+        assert gate.check_database_window(manifest, restart) == (state == "verified")
