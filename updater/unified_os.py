@@ -121,6 +121,13 @@ def facts(directory):
     return policy, info, installed
 
 
+def old_boot_kernel(installed, running):
+    """Detect a fallback boot after the updater installed the Noble GA kernel."""
+    match = re.fullmatch(r"6\.8\.0-(\d+)-generic", running or "")
+    return (bool(match) and int(match[1]) < 163
+            and ("linux-image-6.8.0-163-generic", "amd64") in installed)
+
+
 def report():
     directory = Path(__file__).resolve().parent / "noble"
     _, info, installed = facts(directory)
@@ -145,10 +152,16 @@ def report():
             if apt_pkg.version_compare(old, target) < 0:
                 vendor.append(dict(name=name, architecture=arch, installed=old, required=target))
     info["vendor"] = vendor
+    info["kernel_review"] = old_boot_kernel(installed, info.get("kernel")) and not info["reboot_required"]
     security, updates = info["security"], info["updates"]
     info.update(security_count=len(security), updates_count=len(updates))
     if info["state"] == "eligible":
-        if info["blocked"]:
+        maintenance = info.get("maintenance", {})
+        if info["kernel_review"]:
+            info["state"] = "kernel_review"
+        elif maintenance.get("state") in ("in_progress", "repair_required"):
+            info["state"] = "repair_required"
+        elif info["blocked"]:
             info["state"] = "blocked"
         elif security or updates or vendor:
             info["state"] = "updates_needed"
@@ -156,9 +169,14 @@ def report():
             info["state"] = "reboot_required"
         else:
             info["state"] = "meets_baseline"
-    status = {"expired": "unknown", "reboot_required": "updates_needed"}.get(info["state"], info["state"])
+    status = {"expired": "unknown", "repair_required": "unknown", "reboot_required": "updates_needed"}.get(info["state"], info["state"])
     reason = (f"Snapshot: {len(security)} security, {len(updates)} routine, {len(vendor)} vendor pending, "
               f"reboot {'required' if info['reboot_required'] else 'not requested'}")
+    if info["kernel_review"]:
+        status = "updates_needed"
+        reason = "An older kernel is running after the target kernel was installed. Check the boot selection."
+    if info["state"] == "repair_required":
+        reason = "Platform transaction incomplete. Verify package health before retrying."
     if info["state"] == "unknown":
         reason = "Ubuntu package comparison unavailable"
     if info["state"] in ("unsupported", "expired"):

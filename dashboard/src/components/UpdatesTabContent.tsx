@@ -71,6 +71,7 @@ interface OsBaseline {
   kernel?: string
   checked_at?: string
   reboot_required: boolean
+  kernel_review?: boolean
   applied?: string[]
   blocked?: string[]
   security?: OsPackage[]
@@ -88,9 +89,16 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
         {data.checked_at && <span className="text-2xs text-muted">Checked {fmtDate(data.checked_at)}</span>}
       </div>
       <p className="text-xs text-muted">Ubuntu snapshot {data.baseline ?? 'unavailable'} · Running kernel {data.kernel ?? 'unknown'}</p>
+      <p role="status" className={data.state === 'meets_baseline' ? 'text-sm text-emerald-400' : 'text-sm text-amber-400'}>
+        {data.state === 'meets_baseline' ? 'OS and security baseline verified'
+          : data.kernel_review ? 'An older kernel is running. Review the boot selection before restarting again.'
+          : !assessed ? 'OS verification incomplete'
+          : data.state === 'reboot_required' ? 'OS packages installed · manual restart pending'
+          : 'OS maintenance incomplete · review the pending packages below'}
+      </p>
       {data.reboot_required && (
         <p className="text-sm text-amber-400" role="alert">
-          Reboot required. Schedule a maintenance window, reboot the appliance and check this page again.
+          Schedule a manual restart in Settings → Storage. Inventory refreshes after startup. A restart alone cannot install skipped packages.
         </p>
       )}
       {!assessed ? (
@@ -101,7 +109,7 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
         </p>
       ) : (
         <>
-          <p className="text-xs">Applied by this release · {data.applied?.join(', ') || 'No package changes recorded'}</p>
+          <p className="text-xs">Baseline packages applied · {data.applied?.join(', ') || 'No package changes recorded'}</p>
           {!!data.blocked?.length && (
             <p className="text-xs text-amber-400">OS group deferred. Review package holds or architecture for {data.blocked.join(', ')}.</p>
           )}
@@ -111,6 +119,7 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
               {!['verified', 'current'].includes(data.maintenance.state) && (
                 <p className="text-amber-400" role="alert">
                   Review required · {data.maintenance.state.replaceAll('_', ' ')} {data.maintenance.blocked.join(', ')}
+                  {data.maintenance.state === 'blocked' && ' — Check installed versions, architecture and package holds before retrying with a compatible signed release.'}
                 </p>
               )}
             </div>
@@ -473,7 +482,7 @@ export function UpdatesTabContent() {
           <CheckCircle2 className="h-5 w-5 flex-shrink-0 text-emerald-400" />
           <div>
             <p className="text-sm font-medium text-emerald-300">
-              Last update successful: v{status.last_update.version}
+              ZenPlus application installed · v{status.last_update.version}
             </p>
             <p className="text-2xs text-muted">{fmtDate(status.last_update.completed_at)}</p>
           </div>

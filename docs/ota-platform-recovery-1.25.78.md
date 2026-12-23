@@ -1,0 +1,9 @@
+# Noble platform recovery in 1.25.78
+
+Follow the published prerequisite chain through 1.25.77. Do not skip the ClickHouse steps. Schedule in an enabled maintenance window or install manually. Back up the VM and confirm a viable restore point before maintenance. Application rollback cannot undo package manager transactions.
+
+The amd64 Ubuntu 24.04 policy uses the December 22 snapshot with its original seven-day limit. It covers the qualified 6.8.0-151 generic and virtual metapackages and mixed patched inventories. The 318-entry platform policy includes 23 kernel and firmware dependencies. The separate small baseline takes care of seven packages. Packages are selected only when installed and older than the pinned target, except for the reviewed dependencies. Chrome is fetched only where already installed and is verified against its signed digest.
+
+The preflight compares the exact APT plan, refuses removals, unexpected dependencies and downgrades, checks free space and checks package health. Resolve holds, unsupported starting versions, external drivers or extra Docker workloads before a retry. An expired catalog needs a fresh release. Never edit the signed policy in place. For an interrupted platform transaction, review the restricted logs and package audit and restore from backup if needed. Do not delete a repair marker to force a retry.
+
+Use Settings → Updates to inspect application and OS results independently. A successful application result alone cannot establish OS compliance. If a restart is requested, manually restart in Settings → Storage. Recheck the running kernel and all remaining counts. An earlier kernel after restart needs bootloader review. A separate systemd timer sends a check-only inventory about 90 seconds after startup or deployment, with bounded retries. It does not change automated installation settings. Check for Updates can request a fresh inventory immediately.

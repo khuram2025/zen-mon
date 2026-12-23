@@ -618,7 +618,14 @@ def main(config_path: str | None = None, check_only: bool = False,
             return 0
 
         # Check in and look for updates
+        refreshing = check_only and os.environ.get("ZENPLUS_REFRESH_ONLY") == "1"
+        previous = checkin_status.read() if refreshing else None
         release = checkin(cfg)
+        if refreshing:
+            # A network error and a successful no-offer response both return
+            # None. Let systemd retry only an unsuccessful inventory refresh.
+            record = checkin_status.read()
+            return 0 if record and record != previous and record["state"] == "ok" else 1
 
         if not release:
             return 0

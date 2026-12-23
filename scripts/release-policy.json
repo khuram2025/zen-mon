@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "minimum_supported_upgrade_base": "1.25.76",
+  "minimum_supported_upgrade_base": "1.25.77",
   "required_checkpoints": [
     {
       "version": "1.24.36",
@@ -21,6 +21,10 @@
     {
       "version": "1.25.76",
       "reason": "Require ClickHouse 26.3 LTS before the final 26.8 LTS migration."
+    },
+    {
+      "version": "1.25.77",
+      "reason": "Complete the ClickHouse 26.8 migration before the separate OS recovery transaction."
     }
   ],
   "blocked_prerequisite_versions": [
