@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
-VERSION = "1.25.78"
+VERSION = "1.25.79"
 ROOT = Path(__file__).resolve().parents[1] / "updater"
 POLICY = ROOT / "noble/platform.json"
 PLAN = {"type": "run_hook", "script": "hooks/platform-plan.py", "timeout": 320}

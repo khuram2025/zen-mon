@@ -128,9 +128,40 @@ def old_boot_kernel(installed, running):
             and ("linux-image-6.8.0-163-generic", "amd64") in installed)
 
 
+def portal_report(info, status, reason):
+    pending = info["security"] + info["vendor"] + info["updates"]
+    limit = 1024
+    if len(pending) > limit:
+        reason = f"Showing first {limit} of {len(pending)} pending packages. " + reason
+    return dict(status=status, baseline=info["baseline"], reason=reason[:256],
+                packages=pending[:limit], pending_total=len(pending),
+                truncated=len(pending) > limit)
+
+
+def package_review(rows, installed, pending, compare):
+    """Use the installed signed policy, without trusting old reasons after a policy change."""
+    result = []
+    for p in pending:
+        n, a, old = p["name"], p["architecture"], p["installed"]
+        row = rows.get(n)
+        if not row:
+            continue
+        reason = None
+        if installed[n, a][1] != "install ok installed":
+            reason = "Package held or not ready"
+        elif a != row["arch"] and not (n == "linux-firmware" and a == "amd64" and
+                old in (row["old"], "20240318.git3b128b60-0ubuntu2.27")):
+            reason = "Unsupported architecture or package transition"
+        elif row.get("old") and compare(old, row["old"]) < 0:
+            reason = "Below minimum"
+        if reason:
+            result.append({**p, "minimum": row.get("old"), "required": row["version"], "reason": reason})
+    return result
+
+
 def report():
     directory = Path(__file__).resolve().parent / "noble"
-    _, info, installed = facts(directory)
+    policy, info, installed = facts(directory)
     info["applied"] = []
     if RECEIPT.is_file():
         receipt = json.loads(RECEIPT.read_bytes())
@@ -141,7 +172,9 @@ def report():
     if platform_result.is_file():
         result = json.loads(platform_result.read_bytes())
         info["maintenance"] = {k: result[k] for k in ("release", "state", "blocked", "applied")}
+        info["maintenance"]["details"] = result.get("details", [])
     vendor = []
+    info["review"] = []
     if installed and (directory / "platform.json").is_file():
         import apt_pkg
         packages = json.loads((directory / "platform.json").read_bytes())
@@ -151,6 +184,9 @@ def report():
             target = packages[name]["version"]
             if apt_pkg.version_compare(old, target) < 0:
                 vendor.append(dict(name=name, architecture=arch, installed=old, required=target))
+        info["review"] = package_review({**policy["packages"], **packages}, installed,
+                                         info["security"] + info["updates"] + vendor,
+                                         apt_pkg.version_compare)
     info["vendor"] = vendor
     info["kernel_review"] = old_boot_kernel(installed, info.get("kernel")) and not info["reboot_required"]
     security, updates = info["security"], info["updates"]
@@ -181,8 +217,7 @@ def report():
         reason = "Ubuntu package comparison unavailable"
     if info["state"] in ("unsupported", "expired"):
         reason = "OS baseline " + info["state"] + ". A fresh matching signed catalog is required"
-    info["portal"] = dict(status=status, baseline=info["baseline"], reason=reason,
-                          packages=(security+vendor+updates)[:100])
+    info["portal"] = portal_report(info, status, reason)
     return info
 
 

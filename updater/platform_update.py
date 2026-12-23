@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Signed 1.25.78 offline maintenance hooks. Never reboot the host."""
+"""Signed 1.25.79 offline maintenance hooks. Never reboot the host."""
 import configparser
 from datetime import datetime
 import hashlib
@@ -83,6 +83,42 @@ def choose(rows, installed, compare):
     return dict(sorted(selected.items())), sorted(set(blocked))
 
 
+def docker_package(name):
+    return name == "containerd.io" or name.startswith("docker-")
+
+
+def partition(selected, blocked):
+    """A held or unsupported member leaves the whole container runtime unchanged."""
+    if not any(docker_package(n) for n in blocked):
+        return selected, blocked, []
+    deferred = sorted({n for n in [*selected, *blocked] if docker_package(n)})
+    return ({n: v for n, v in selected.items() if not docker_package(n)},
+            [n for n in blocked if not docker_package(n)], deferred)
+
+
+def describe(rows, installed, names, compare, blocked):
+    details = []
+    for (n, arch), (old, status) in sorted(installed.items()):
+        if n not in names or n not in rows:
+            continue
+        r = rows[n]
+        if compare(old, r["version"]) >= 0:
+            continue
+        if n not in blocked:
+            reason = "Deferred with Docker group"
+        elif status != "install ok installed":
+            reason = "Package held or not ready"
+        elif arch != r["arch"] and n != "linux-firmware":
+            reason = "Architecture mismatch"
+        elif r["old"] and compare(old, r["old"]) < 0:
+            reason = "Below minimum"
+        else:
+            reason = "Unsupported package transition"
+        details.append(dict(name=n, architecture=arch, installed=old, minimum=r["old"],
+                            required=r["version"], reason=reason))
+    return details
+
+
 def command(*args, timeout=90):
     return subprocess.run(args, check=True, capture_output=True, env=SAFE_ENV, timeout=timeout,
                           text=True, errors="replace").stdout
@@ -149,24 +185,27 @@ def execute(root, apply):
     import unified_os as oslayer
     manifest = json.loads((root / "manifest.json").read_bytes())
     directory = root / "code/updater/noble"
-    if (manifest["version"] != "1.25.78"
+    if (manifest["version"] != "1.25.79"
             or digest(directory / "platform.json") != manifest["platform"]["policy_sha256"]):
         raise ValueError("Unexpected platform policy")
     rows = json.loads((directory / "platform.json").read_bytes())
     _, info, installed = oslayer.facts(directory)
     state = info["state"]
-    selected, blocked = {}, []
+    selected, blocked, deferred, details = {}, [], [], []
     if RECEIPT.exists() and json.loads(RECEIPT.read_bytes()).get("state") in ("repair_required", "in_progress"):
         raise RuntimeError("An interrupted platform transaction needs review before retrying")
     if state == "eligible":
         import apt_pkg
         selected, blocked = choose(rows, installed, apt_pkg.version_compare)
+        selected, hard, deferred = partition(selected, blocked)
+        details = describe(rows, installed, deferred + hard, apt_pkg.version_compare, blocked)
+        blocked = hard
         if info["blocked"]:
             blocked = sorted(set(blocked + info["blocked"]))
         if blocked:
             state = "blocked"
         elif not selected:
-            state = "current"
+            state = "deferred" if deferred else "current"
         elif not in_window():
             state = "maintenance_required"
         elif any(shutil.disk_usage(d).free < mb * 1024**2 for d, mb in
@@ -181,10 +220,13 @@ def execute(root, apply):
         elif set(command("/usr/bin/docker", "ps", "--format", "{{.Names}}").split()) - {
                 "zenplus-clickhouse", "zenplus-keeper"}:
             state = "workload_review"
-    if state not in ("eligible", "current"):
+    if state not in ("eligible", "current", "deferred"):
         # Fail at planning time, while services are still running. Do not
         # acknowledge a skipped platform transaction as an installation.
-        detail = ", ".join(blocked[:20])
+        detail = "; ".join(f"{d['name']} installed {d['installed']} minimum {d['minimum']} target {d['required']} ({d['reason']})"
+                           for d in details if d["name"] in blocked)
+        if info.get("blocked"):
+            detail += " baseline holds or architecture: " + ", ".join(info["blocked"])
         raise RuntimeError(f"Platform maintenance needs review ({state}) {detail}".rstrip())
     paths = []
     prior = json.loads(PLAN.read_bytes()) if apply else {}
@@ -203,7 +245,9 @@ def execute(root, apply):
                 raise RuntimeError("Chrome download unavailable. Retry in the maintenance window.")
         paths = simulate(root, rows, selected, False, oslayer.verify_simulation)
     record = dict(release=manifest["version"], update_id=manifest["update_id"],
-                  state=state, selected=selected, blocked=blocked, chrome_pending=chrome_pending)
+                  state=state, selected=selected, blocked=deferred, details=details, chrome_pending=chrome_pending)
+    if deferred:
+        print("Docker group deferred for review:", ", ".join(deferred))
     if not apply:
         oslayer.save(PLAN, record, 0o600)
         print("Platform plan", state, len(selected), "packages")
@@ -240,7 +284,7 @@ def execute(root, apply):
     except Exception:
         oslayer.save(RECEIPT, dict(record, state="repair_required", applied=[]), 0o644)
         raise
-    oslayer.save(RECEIPT, dict(record, state="verified", applied=sorted(selected)), 0o644)
+    oslayer.save(RECEIPT, dict(record, state="deferred" if deferred else "verified", applied=sorted(selected)), 0o644)
     PLAN.unlink()
     print("Verified", len(selected), "maintenance packages. Reboot remains manual")
 

@@ -65,7 +65,10 @@ interface OsPackage {
   architecture: string
 }
 
+type OsReview = OsPackage & { minimum: string | null; reason: string }
+
 interface OsBaseline {
+  review?: OsReview[]
   state: string
   baseline?: string
   kernel?: string
@@ -77,10 +80,17 @@ interface OsBaseline {
   security?: OsPackage[]
   updates?: OsPackage[]
   vendor?: OsPackage[]
-  maintenance?: { release: string; state: string; blocked: string[]; applied: string[] }
+  maintenance?: { release: string; state: string; blocked: string[]; applied: string[]; details?: OsReview[] }
 }
 
 function OsUpdatePanel({ data }: { data: OsBaseline }) {
+  const review = [...(data.review ?? [])]
+  for (const row of data.maintenance?.details ?? []) {
+    const pending = data.vendor?.some(p => p.name === row.name && p.architecture === row.architecture && p.installed === row.installed)
+    if (pending && !review.some(p => p.name === row.name && p.architecture === row.architecture)) {
+      review.push({ ...row, reason: 'Deferred with Docker group' })
+    }
+  }
   const assessed = Boolean(data.security && data.updates && !['expired', 'unsupported', 'unknown'].includes(data.state))
   return (
     <section className="space-y-3 rounded-xl border border-white/10 p-5" aria-label="OS and security">
@@ -119,9 +129,24 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
               {!['verified', 'current'].includes(data.maintenance.state) && (
                 <p className="text-amber-400" role="alert">
                   Review required · {data.maintenance.state.replaceAll('_', ' ')} {data.maintenance.blocked.join(', ')}
+                  {data.maintenance.state === 'deferred' && ' — Docker group unchanged. Resolve holds or compatibility requirements before the next signed maintenance release. Restarting alone cannot apply these packages.'}
                   {data.maintenance.state === 'blocked' && ' — Check installed versions, architecture and package holds before retrying with a compatible signed release.'}
                 </p>
               )}
+            </div>
+          )}
+          {!!review.length && (
+            <div className="overflow-x-auto text-xs">
+              <p className="mb-2 text-amber-400">Packages requiring review under the installed policy</p>
+              <table className="w-full text-left text-2xs">
+                <thead><tr><th>Package</th><th>Installed</th><th>Minimum</th><th>Target</th><th>Reason</th></tr></thead>
+                <tbody>{review.map(p => (
+                  <tr key={p.name + p.architecture}>
+                    <td>{p.name} ({p.architecture})</td><td>{p.installed}</td>
+                    <td>{p.minimum ?? 'No version minimum'}</td><td>{p.required}</td><td>{p.reason}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
             </div>
           )}
           {(['security', 'updates', 'vendor'] as const).map(key => {
