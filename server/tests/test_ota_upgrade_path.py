@@ -288,7 +288,7 @@ def test_clickhouse_step_77_checkpoint(target):
         validate_policy(ROOT, target, "1.25.75")
 
 
-@pytest.mark.parametrize("target", ["1.25.78", "2.0.0"])
+@pytest.mark.parametrize("target", ["1.25.78", "1.25.79", "2.0.0"])
 def test_platform_recovery_requires_final_database_checkpoint(target):
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
