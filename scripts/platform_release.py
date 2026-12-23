@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
-VERSION = "1.25.74"
+VERSION = "1.25.78"
 ROOT = Path(__file__).resolve().parents[1] / "updater"
 POLICY = ROOT / "noble/platform.json"
 PLAN = {"type": "run_hook", "script": "hooks/platform-plan.py", "timeout": 320}
@@ -36,14 +36,15 @@ def policy():
         elif (not v["url"].startswith(("https://archive.ubuntu.com/ubuntu/pool/", "https://security.ubuntu.com/ubuntu/pool/"))
               or v["version"] not in catalog.get(n, [])):
             raise ValueError("Package outside the approved Ubuntu snapshot " + n)
-    if len(rows) != 140 or sum(v["old"] is None for v in rows.values()) != 23:
+    if (len(rows) != 318 or sum(v["old"] is None for v in rows.values()) != 23
+            or set(rows).intersection(json.loads((ROOT / "noble/policy.json").read_bytes())["packages"])):
         raise ValueError("Unexpected maintenance scope")
     return rows
 
 
 def metadata():
     return dict(policy_sha256=digest(POLICY), reboot="operator", suite="noble", arch="amd64",
-                selection="manual-or-configured-window", version=VERSION, bundled=139)
+                selection="manual-or-configured-window", version=VERSION, bundled=len(policy()) - 1)
 
 
 def stage(directory):

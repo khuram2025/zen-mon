@@ -58,7 +58,14 @@ log "Installed ${HELPER_DST}"
 install -o root -g root -m 0755 "${SCRIPT_DIR}/zenplus-updater-install-helper" /usr/local/sbin/zenplus-updater-install-helper
 install -o root -g root -m 0644 "${ZENPLUS_DIR}/updater/systemd/zenplus-updater-install@.service" /etc/systemd/system/zenplus-updater-install@.service
 install -o root -g root -m 0644 "${ZENPLUS_DIR}/updater/systemd/zenplus-updater-checkin.service" /etc/systemd/system/zenplus-updater-checkin.service
+for unit in zenplus-inventory-refresh.service zenplus-inventory-refresh.timer; do
+    install -o root -g root -m 0644 "${ZENPLUS_DIR}/updater/systemd/${unit}" "/etc/systemd/system/${unit}"
+done
 systemctl daemon-reload
+# This separate timer never enables automatic installation. At boot it also
+# refreshes registrations whose normal update timer is disabled.
+systemctl enable zenplus-inventory-refresh.timer
+systemctl restart zenplus-inventory-refresh.timer
 
 bash "${SCRIPT_DIR}/setup-updater-window.sh"
 

@@ -36,7 +36,8 @@ ZENPLUS_DIR = os.environ.get("ZENPLUS_DIR", "/opt/zenplus")
 SYSTEMD_DIR = os.environ.get("ZENPLUS_SYSTEMD_DIR", "/etc/systemd/system")
 STATE_DIR = os.environ.get("ZENPLUS_OTA_STATE_DIR", "/var/lib/zenplus-ota/units")
 PAYLOAD_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-EXTRA_UNITS = ("zenplus-storage-watchdog.service",)   # installed by setup-storage.sh
+EXTRA_UNITS = ("zenplus-storage-watchdog.service", "zenplus-inventory-refresh.timer",
+               "zenplus-inventory-refresh.service")
 UNIT_RE = re.compile(r"^[A-Za-z0-9@._-]+\.(service|timer|path|socket)$")
 
 

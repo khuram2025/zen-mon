@@ -1,4 +1,12 @@
 {
+  "alsa-ucm-conf": {
+    "arch": "all",
+    "old": "1.2.10-1ubuntu5.7",
+    "sha256": "22c08a9bd0aa1f4c2213ca139e8f55bac174f42b4b234f88de00d2060386fb34",
+    "size": 70392,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-ucm-conf/alsa-ucm-conf_1.2.10-1ubuntu5.16_all.deb",
+    "version": "1.2.10-1ubuntu5.16"
+  },
   "apparmor": {
     "arch": "amd64",
     "old": "4.0.1really4.0.1-0ubuntu0.24.04.3",
@@ -31,6 +39,70 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/base-files/base-files_13ubuntu10.5_amd64.deb",
     "version": "13ubuntu10.5"
   },
+  "binutils": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "ddae2b7db560b9e182021e83216aab2dbc979d9a289414b9e7dc94d2bbe531d5",
+    "size": 18132,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "binutils-common": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "5e22790745db665919faabcfd4afd8fbe72553f58c7d7e479019669220788cbc",
+    "size": 241106,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-common_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "binutils-x86-64-linux-gnu": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "bd898cf6c8a202568504ad00b8553c3ccc28fef3a3a3f6bad49c2c616566c79c",
+    "size": 2462772,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/binutils-x86-64-linux-gnu_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "bsdextrautils": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "20cb0872c46d8d77ec3fca74fe1abfe92d9faf265b6484dd737d18021fc34eb2",
+    "size": 73666,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/bsdextrautils_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "bsdutils": {
+    "arch": "amd64",
+    "old": "1:2.39.3-9ubuntu6.6",
+    "sha256": "eed5a443b29f2e55bba5ac9a7f8e2f0f54d32133a09d74cb27ea8de0a443c493",
+    "size": 96762,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/bsdutils_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "1:2.39.3-9ubuntu6.7"
+  },
+  "byobu": {
+    "arch": "all",
+    "old": "6.11-0ubuntu1",
+    "sha256": "d2b1c4f482c42b7d4804b485b8a28cd12fe12bd4f84dca3b7ab1e3aca3a13a64",
+    "size": 103564,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/byobu/byobu_6.11-0ubuntu1.1_all.deb",
+    "version": "6.11-0ubuntu1.1"
+  },
+  "ca-certificates": {
+    "arch": "all",
+    "old": "20260816ubuntu0.24.04.2",
+    "sha256": "6feae1120bdccd6ed2c8895b965f83868e6d9bbe02ea95a37c1546ac86608364",
+    "size": 131432,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/ca-certificates/ca-certificates_20261130ubuntu0.24.04.1_all.deb",
+    "version": "20261130ubuntu0.24.04.1"
+  },
+  "cloud-init": {
+    "arch": "all",
+    "old": "25.1.4-0ubuntu0~24.04.1",
+    "sha256": "a005243cd13f1b55e85e4c4574887dd790ef35693178815d5f14110c926eddab",
+    "size": 634690,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cloud-init/cloud-init_26.2-0ubuntu1%7e24.04.3_all.deb",
+    "version": "26.2-0ubuntu1~24.04.3"
+  },
   "console-setup": {
     "arch": "all",
     "old": "1.226ubuntu1",
@@ -55,6 +127,22 @@
     "url": "https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/containerd.io_2.4.3-1%7eubuntu.24.04%7enoble_amd64.deb",
     "version": "2.4.3-1~ubuntu.24.04~noble"
   },
+  "cpp-13": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "5bf207be113f6a6771e5b0aafcb596b31f1ebadecf0ccea6031aff410265e2d5",
+    "size": 1042,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/cpp-13_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "cpp-13-x86-64-linux-gnu": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "49ed57cca1eec0b6225f97102a2f2de11f2c634357918d8a1c10e8a999fb2cd0",
+    "size": 10717460,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/cpp-13-x86-64-linux-gnu_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
   "cryptsetup": {
     "arch": "amd64",
     "old": "2:2.7.0-1ubuntu4.1",
@@ -78,6 +166,62 @@
     "size": 39988,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cryptsetup/cryptsetup-initramfs_2.7.0-1ubuntu4.2_all.deb",
     "version": "2:2.7.0-1ubuntu4.2"
+  },
+  "curl": {
+    "arch": "amd64",
+    "old": "8.5.0-2ubuntu10.16",
+    "sha256": "b981dd27b940902363c8d29a508971b0158e910c80600fed8b4067bad7c52faa",
+    "size": 226490,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/curl/curl_8.5.0-2ubuntu10.17_amd64.deb",
+    "version": "8.5.0-2ubuntu10.17"
+  },
+  "dbus": {
+    "arch": "amd64",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "9355743823371bcc2ab90e5f456bd6fb95f9fb82667ee9eb74ba1d9fab838a2d",
+    "size": 24314,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/dbus_1.14.10-4ubuntu4.2_amd64.deb",
+    "version": "1.14.10-4ubuntu4.2"
+  },
+  "dbus-bin": {
+    "arch": "amd64",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "fcbebb290c2c4fce6526f063f962a955d7ac7719d1fa7be64bf8a9e49479cf73",
+    "size": 39302,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/dbus-bin_1.14.10-4ubuntu4.2_amd64.deb",
+    "version": "1.14.10-4ubuntu4.2"
+  },
+  "dbus-daemon": {
+    "arch": "amd64",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "586884fbc41a5aaadbb90ceb32ce9acce926d32c4eec25e0481bf83009a97d88",
+    "size": 118342,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/dbus-daemon_1.14.10-4ubuntu4.2_amd64.deb",
+    "version": "1.14.10-4ubuntu4.2"
+  },
+  "dbus-session-bus-common": {
+    "arch": "all",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "1fbd715084efc91786122ad8f54f89c20c9176aa5d884a4825b83e238bdbe25e",
+    "size": 81198,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/dbus-session-bus-common_1.14.10-4ubuntu4.2_all.deb",
+    "version": "1.14.10-4ubuntu4.2"
+  },
+  "dbus-system-bus-common": {
+    "arch": "all",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "e4b4ff997176ef6658bfcdf96ce3de7cb8bb1d1565332ec7f3a75397a2a06849",
+    "size": 82412,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/dbus-system-bus-common_1.14.10-4ubuntu4.2_all.deb",
+    "version": "1.14.10-4ubuntu4.2"
+  },
+  "dbus-user-session": {
+    "arch": "amd64",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "9e40ea6535445b2f70e66c59a03a49f5dbf98cd56f0d42d04750ca877ad5774e",
+    "size": 9968,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/dbus-user-session_1.14.10-4ubuntu4.2_amd64.deb",
+    "version": "1.14.10-4ubuntu4.2"
   },
   "dhcpcd-base": {
     "arch": "amd64",
@@ -159,6 +303,38 @@
     "url": "https://download.docker.com/linux/ubuntu/dists/noble/pool/stable/amd64/docker-model-plugin_1.2.10-1%7eubuntu.24.04%7enoble_amd64.deb",
     "version": "1.2.10-1~ubuntu.24.04~noble"
   },
+  "dpkg": {
+    "arch": "amd64",
+    "old": "1.22.6ubuntu6.6",
+    "sha256": "50bac6c36952bc5cef45d6c1feb6d103569d823560e2668dab3d7594eb684c7b",
+    "size": 1281700,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dpkg/dpkg_1.22.6ubuntu6.7_amd64.deb",
+    "version": "1.22.6ubuntu6.7"
+  },
+  "dpkg-dev": {
+    "arch": "all",
+    "old": "1.22.6ubuntu6.6",
+    "sha256": "b5c8a233a21a22c9809cd31525014023c32de1faa405aa0d0b8e94054e501824",
+    "size": 1074262,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dpkg/dpkg-dev_1.22.6ubuntu6.7_all.deb",
+    "version": "1.22.6ubuntu6.7"
+  },
+  "eject": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "2f43d4e0c09244795ccc0ad712d2bbf3b7d0236baf4a1810d71c8bc058b8d239",
+    "size": 26276,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/eject_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "fdisk": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "e5d02bfa9d0d8dc0f67b919e4390b4ca2efcfcca01f65de99d073862a60280b6",
+    "size": 121426,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/fdisk_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
   "firmware-sof-signed": {
     "arch": "all",
     "old": "2023.12.1-1ubuntu1.10",
@@ -167,6 +343,62 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/firmware-sof/firmware-sof-signed_2023.12.1-1ubuntu1.11_all.deb",
     "version": "2023.12.1-1ubuntu1.11"
   },
+  "fwupd": {
+    "arch": "amd64",
+    "old": "1.9.27-0ubuntu1~24.04.1",
+    "sha256": "0e04b5c0081114c080e4a3618e12e73a311f33bf061c8e53c151459a6149fcea",
+    "size": 6135970,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/fwupd/fwupd_2.0.20-1ubuntu2%7e24.04.2_amd64.deb",
+    "version": "2.0.20-1ubuntu2~24.04.2"
+  },
+  "g++-13": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "4d6849b49049b564502e6b40bdc488d4066a0e10624e1b2fed4e379bb58d0322",
+    "size": 16052,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/g%2b%2b-13_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "g++-13-x86-64-linux-gnu": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "cd4b9acb2e97fa3a1e060ad9a0c22163b0872ee8caacc710d3b8fa68eda3df0b",
+    "size": 12158808,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/g%2b%2b-13-x86-64-linux-gnu_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "gcc-13": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "07f6b710dcaecc2e68e30252b8a568b4c717eda4144ba011f0a7e2447aeab36f",
+    "size": 494246,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/gcc-13_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "gcc-13-base": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "caa8801348b2db39a319bc4dcbe979aa1974b61de5a4cd7adc806501168917b6",
+    "size": 51796,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/gcc-13-base_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "gcc-13-x86-64-linux-gnu": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "473138991ceb188c8e2c8f474221d8c60401ea2875a8765847163958b64da60e",
+    "size": 21092894,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/gcc-13-x86-64-linux-gnu_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "gcc-14-base": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "321fb3847214e0995bd59b833993bc6295cf9c9019eaeb09d31b540e12c7c69a",
+    "size": 51148,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/gcc-14-base_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
   "gir1.2-glib-2.0": {
     "arch": "amd64",
     "old": "2.80.0-6ubuntu3.9",
@@ -174,6 +406,22 @@
     "size": 183412,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glib2.0/gir1.2-glib-2.0_2.80.0-6ubuntu3.10_amd64.deb",
     "version": "2.80.0-6ubuntu3.10"
+  },
+  "git": {
+    "arch": "amd64",
+    "old": "1:2.43.0-1ubuntu7.4",
+    "sha256": "ed3a35ddf6bc131de8153dcbb66ffacb62285504d4fbb9ee8f6ef0507b71b77e",
+    "size": 3686538,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/git/git_2.43.0-1ubuntu7.5_amd64.deb",
+    "version": "1:2.43.0-1ubuntu7.5"
+  },
+  "git-man": {
+    "arch": "all",
+    "old": "1:2.43.0-1ubuntu7.4",
+    "sha256": "d647180da36836a43e2dbac4a589a6e882dd3b18f96885853aa35f48bfb458bf",
+    "size": 1101244,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/git/git-man_2.43.0-1ubuntu7.5_all.deb",
+    "version": "1:2.43.0-1ubuntu7.5"
   },
   "gnupg": {
     "arch": "all",
@@ -255,13 +503,29 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gnupg2/gpgv_2.4.4-2ubuntu17.7_amd64.deb",
     "version": "2.4.4-2ubuntu17.7"
   },
+  "gstreamer1.0-plugins-base": {
+    "arch": "amd64",
+    "old": "1.24.2-1ubuntu0.7",
+    "sha256": "e26dbcd262a2690dc557b818fd8eadd45833e91b5b342a6e854f24f34f69ac44",
+    "size": 721928,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gst-plugins-base1.0/gstreamer1.0-plugins-base_1.24.2-1ubuntu0.9_amd64.deb",
+    "version": "1.24.2-1ubuntu0.9"
+  },
   "gstreamer1.0-plugins-good": {
     "arch": "amd64",
-    "old": "1.24.2-1ubuntu1.10",
+    "old": "1.24.2-1ubuntu1.8",
     "sha256": "5e50113948b45763611e618c5cd08f400d5eb4bd663b4d4815d791d6e49cc942",
     "size": 2236194,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gst-plugins-good1.0/gstreamer1.0-plugins-good_1.24.2-1ubuntu1.11_amd64.deb",
     "version": "1.24.2-1ubuntu1.11"
+  },
+  "gstreamer1.0-x": {
+    "arch": "amd64",
+    "old": "1.24.2-1ubuntu0.7",
+    "sha256": "eb1b442707f1cc90cd0686f88aa442e8616e8fb4439f075e59003168d0a616c7",
+    "size": 85042,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gst-plugins-base1.0/gstreamer1.0-x_1.24.2-1ubuntu0.9_amd64.deb",
+    "version": "1.24.2-1ubuntu0.9"
   },
   "initramfs-tools": {
     "arch": "all",
@@ -319,6 +583,22 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/multipath-tools/kpartx_0.9.4-5ubuntu8.2_amd64.deb",
     "version": "0.9.4-5ubuntu8.2"
   },
+  "krb5-locales": {
+    "arch": "all",
+    "old": "1.20.1-6ubuntu2.12",
+    "sha256": "ee4ce2a109b1588784be58cc7838af6df29461e1c7917f5ed214f43d02ef72f5",
+    "size": 16822,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/krb5-locales_1.20.1-6ubuntu2.13_all.deb",
+    "version": "1.20.1-6ubuntu2.13"
+  },
+  "landscape-common": {
+    "arch": "amd64",
+    "old": "24.02-0ubuntu5.1",
+    "sha256": "ff1bcee61a46ed2f075b4386dfd4b6c1145de5959b4eb0319d26f3934a27a943",
+    "size": 94618,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/landscape-client/landscape-common_26.02.2-0ubuntu1%7e24.04.1_amd64.deb",
+    "version": "26.02.2-0ubuntu1~24.04.1"
+  },
   "libapparmor1": {
     "arch": "amd64",
     "old": "4.0.1really4.0.1-0ubuntu0.24.04.3",
@@ -326,6 +606,46 @@
     "size": 51476,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/apparmor/libapparmor1_4.0.1really4.0.1-0ubuntu0.24.04.9_amd64.deb",
     "version": "4.0.1really4.0.1-0ubuntu0.24.04.9"
+  },
+  "libarchive13t64": {
+    "arch": "amd64",
+    "old": "3.7.2-2ubuntu0.9",
+    "sha256": "a72ed17980ef67644446b9766052afaaec6b4972d29dd50032ed0263574cad5a",
+    "size": 383524,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/liba/libarchive/libarchive13t64_3.7.2-2ubuntu0.10_amd64.deb",
+    "version": "3.7.2-2ubuntu0.10"
+  },
+  "libasan8": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "85a547d2792e3d3507a27432c8f804fdac021f08cf51a61126eb76a51d553695",
+    "size": 3026532,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libasan8_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libasound2-data": {
+    "arch": "all",
+    "old": "1.2.11-1ubuntu0.5",
+    "sha256": "502ad7fc6fa9d27a91a158ba08257a31dfab9fc26132aeb768dbc42db9c068c8",
+    "size": 21812,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2-data_1.2.11-1ubuntu0.6_all.deb",
+    "version": "1.2.11-1ubuntu0.6"
+  },
+  "libasound2t64": {
+    "arch": "amd64",
+    "old": "1.2.11-1ubuntu0.5",
+    "sha256": "6a06c3182e0299803bc51b58ba0b00ebdc675913df537a1560b3b47c4054582f",
+    "size": 397330,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2t64_1.2.11-1ubuntu0.6_amd64.deb",
+    "version": "1.2.11-1ubuntu0.6"
+  },
+  "libatomic1": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "a03c174318368723a3fe1d0425af58f823e87faf8a34570f098c18314317adf3",
+    "size": 10466,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libatomic1_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
   },
   "libaudit-common": {
     "arch": "all",
@@ -343,6 +663,118 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/audit/libaudit1_3.1.2-2.1ubuntu0.1_amd64.deb",
     "version": "1:3.1.2-2.1ubuntu0.1"
   },
+  "libavahi-client3": {
+    "arch": "amd64",
+    "old": "0.8-13ubuntu6.2",
+    "sha256": "64229bd0b56b65350e39f2620187ca6ac4918eb2447d778678cd019052c241cc",
+    "size": 26812,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/avahi/libavahi-client3_0.8-13ubuntu6.3_amd64.deb",
+    "version": "0.8-13ubuntu6.3"
+  },
+  "libavahi-common-data": {
+    "arch": "amd64",
+    "old": "0.8-13ubuntu6.2",
+    "sha256": "1e919996473552f5201310fe5058f0ad8b18d87275ee7adea7f4710d6412351f",
+    "size": 30194,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/avahi/libavahi-common-data_0.8-13ubuntu6.3_amd64.deb",
+    "version": "0.8-13ubuntu6.3"
+  },
+  "libavahi-common3": {
+    "arch": "amd64",
+    "old": "0.8-13ubuntu6.2",
+    "sha256": "9ad180755ba07adf9f4da0b68890261b6c74524bc0b560521426ed0cdbbab93d",
+    "size": 23464,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/avahi/libavahi-common3_0.8-13ubuntu6.3_amd64.deb",
+    "version": "0.8-13ubuntu6.3"
+  },
+  "libbinutils": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "9681352d1e2e9ae04910f27179fcb0a9977dc6aca8100d819edbdfd0c8e51854",
+    "size": 578020,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libbinutils_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "libblkid1": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "fc5c1719f0ab587554d299f8362523257fb1033aed987168d50697b95cf50562",
+    "size": 124580,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/libblkid1_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "libboost-iostreams1.83.0": {
+    "arch": "amd64",
+    "old": "1.83.0-2.1ubuntu3.2",
+    "sha256": "df7063691e17496e3c09f24b6eed92fb407bcf298df6bf97648d6a5cf7d28565",
+    "size": 259734,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/boost1.83/libboost-iostreams1.83.0_1.83.0-2.1ubuntu3.3_amd64.deb",
+    "version": "1.83.0-2.1ubuntu3.3"
+  },
+  "libboost-thread1.83.0": {
+    "arch": "amd64",
+    "old": "1.83.0-2.1ubuntu3.2",
+    "sha256": "5503b8fee5f652254ec92d0a8f585da6e55de9f951d6ac1407e99888e64d6c21",
+    "size": 276062,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/boost1.83/libboost-thread1.83.0_1.83.0-2.1ubuntu3.3_amd64.deb",
+    "version": "1.83.0-2.1ubuntu3.3"
+  },
+  "libbpf1": {
+    "arch": "amd64",
+    "old": "1:1.3.0-2build2",
+    "sha256": "1c0677a80d29c4b7c0a3c6904893bac922f60d1e4cc0d731024b4722a8d9d30b",
+    "size": 165934,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libb/libbpf/libbpf1_1.3.0-2ubuntu0.1_amd64.deb",
+    "version": "1:1.3.0-2ubuntu0.1"
+  },
+  "libc-bin": {
+    "arch": "amd64",
+    "old": "2.39-0ubuntu8.12",
+    "sha256": "12b06e00f91375635149b5f6a20da4bb85da6f916a57128dbb429653764fb18b",
+    "size": 681618,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-bin_2.39-0ubuntu8.13_amd64.deb",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "libc-dev-bin": {
+    "arch": "amd64",
+    "old": "2.39-0ubuntu8.12",
+    "sha256": "f7b3bfd606da7458d889cb98b87741bf24e436b379c666c221ea01ddb7abdc76",
+    "size": 20426,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-dev-bin_2.39-0ubuntu8.13_amd64.deb",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "libc-devtools": {
+    "arch": "amd64",
+    "old": "2.39-0ubuntu8.12",
+    "sha256": "c3dd02acf8a2d9ba8644eabe4cea4382a607dd208706bccf72c1e1d1e730c6f5",
+    "size": 29348,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-devtools_2.39-0ubuntu8.13_amd64.deb",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "libc6": {
+    "arch": "amd64",
+    "old": "2.39-0ubuntu8.12",
+    "sha256": "e6fe66bfd5bbb40043020611458689937464965f928832128bb952deb6c4e37f",
+    "size": 3265412,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.39-0ubuntu8.13_amd64.deb",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "libc6-dev": {
+    "arch": "amd64",
+    "old": "2.39-0ubuntu8.12",
+    "sha256": "130349d4f3ac508d349fcd822aa7b27516c27d21996e6fd1c448bc36741c2a49",
+    "size": 2123998,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.13_amd64.deb",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "libcc1-0": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "b555fca8f30ef905cd855541abccfe8275245c23258e3d06158dcbf3e9c7dce7",
+    "size": 48056,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libcc1-0_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
   "libcryptsetup12": {
     "arch": "amd64",
     "old": "2:2.7.0-1ubuntu4.1",
@@ -350,6 +782,54 @@
     "size": 266122,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cryptsetup/libcryptsetup12_2.7.0-1ubuntu4.2_amd64.deb",
     "version": "2:2.7.0-1ubuntu4.2"
+  },
+  "libctf-nobfd0": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "d070d870cbcd601f39c1dda72b7ee38721ae03ae24815d1b656d723a176159e9",
+    "size": 98860,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libctf-nobfd0_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "libctf0": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "87efe5c972579f2b8a973a4c42abc4b45a190b044b5ecb941d12be89a08b48ba",
+    "size": 94488,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libctf0_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "libcups2t64": {
+    "arch": "amd64",
+    "old": "2.4.7-1.2ubuntu7.14",
+    "sha256": "9614999b81fd28d6f1f5d7d77a40b43a52f3053c455257b46bb79d597fcbc8c1",
+    "size": 275296,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cups/libcups2t64_2.4.7-1.2ubuntu7.17_amd64.deb",
+    "version": "2.4.7-1.2ubuntu7.17"
+  },
+  "libcurl3t64-gnutls": {
+    "arch": "amd64",
+    "old": "8.5.0-2ubuntu10.16",
+    "sha256": "778570a03489013d989636fd92c8658cffef8e2e5b477b7afdad7576e935c454",
+    "size": 336652,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl3t64-gnutls_8.5.0-2ubuntu10.17_amd64.deb",
+    "version": "8.5.0-2ubuntu10.17"
+  },
+  "libcurl4t64": {
+    "arch": "amd64",
+    "old": "8.5.0-2ubuntu10.16",
+    "sha256": "02325919a8fcfda5f0cd5de7516409530adad2ef7e11cf1b7cf78afd33121c2c",
+    "size": 344790,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.17_amd64.deb",
+    "version": "8.5.0-2ubuntu10.17"
+  },
+  "libdbus-1-3": {
+    "arch": "amd64",
+    "old": "1.14.10-4ubuntu4.1",
+    "sha256": "5542bd2ade4f6442c1d35f5d8e24ca15874dc656e7b5c48b181d4c736d32e898",
+    "size": 210662,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dbus/libdbus-1-3_1.14.10-4ubuntu4.2_amd64.deb",
+    "version": "1.14.10-4ubuntu4.2"
   },
   "libdevmapper-event1.02.1": {
     "arch": "amd64",
@@ -367,6 +847,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/lvm2/libdevmapper1.02.1_1.02.185-3ubuntu3.2_amd64.deb",
     "version": "2:1.02.185-3ubuntu3.2"
   },
+  "libdpkg-perl": {
+    "arch": "all",
+    "old": "1.22.6ubuntu6.6",
+    "sha256": "34077c365ad897186cf9e36b4edd5c46cc33a1130ca071b9783e70581fd4f9eb",
+    "size": 267988,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dpkg/libdpkg-perl_1.22.6ubuntu6.7_all.deb",
+    "version": "1.22.6ubuntu6.7"
+  },
   "libegl-mesa0": {
     "arch": "amd64",
     "old": "25.2.8-0ubuntu0.24.04.2",
@@ -375,6 +863,46 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/libegl-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb",
     "version": "25.2.8-0ubuntu0.24.04.5"
   },
+  "libevent-core-2.1-7t64": {
+    "arch": "amd64",
+    "old": "2.1.12-stable-9ubuntu2.2",
+    "sha256": "c458de82f1de8b144dec7092fc69a1f37375059319a04b4d1206077e438a9af1",
+    "size": 92044,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libe/libevent/libevent-core-2.1-7t64_2.1.12-stable-9ubuntu2.3_amd64.deb",
+    "version": "2.1.12-stable-9ubuntu2.3"
+  },
+  "libexpat1": {
+    "arch": "amd64",
+    "old": "2.6.1-2ubuntu0.7",
+    "sha256": "a0e034d5f62655f7176c888da29ce30578513d8fdfebccad7d0bc3decae224c2",
+    "size": 103734,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.9_amd64.deb",
+    "version": "2.6.1-2ubuntu0.9"
+  },
+  "libexpat1-dev": {
+    "arch": "amd64",
+    "old": "2.6.1-2ubuntu0.7",
+    "sha256": "ac728f0cc030a0dbb126ac6028962b7d6a8e04cf0899979cb3f6d58acbcada48",
+    "size": 152828,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1-dev_2.6.1-2ubuntu0.9_amd64.deb",
+    "version": "2.6.1-2ubuntu0.9"
+  },
+  "libfdisk1": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "714f0511f9eb0205da91f368fff37466369f2ee4cdded5707befac3466a2a3c6",
+    "size": 146354,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/libfdisk1_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "libfwupd2": {
+    "arch": "amd64",
+    "old": "1.9.27-0ubuntu1~24.04.1",
+    "sha256": "5de44fa20e2ef23a0096c8973ef6ec0adc23ee7e8b8af00087af10ed8c9831df",
+    "size": 138586,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/fwupd/libfwupd2_1.9.34-0ubuntu1%7e24.04.1_amd64.deb",
+    "version": "1.9.34-0ubuntu1~24.04.1"
+  },
   "libgbm1": {
     "arch": "amd64",
     "old": "25.2.8-0ubuntu0.24.04.2",
@@ -382,6 +910,54 @@
     "size": 34204,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/libgbm1_25.2.8-0ubuntu0.24.04.5_amd64.deb",
     "version": "25.2.8-0ubuntu0.24.04.5"
+  },
+  "libgcc-13-dev": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "577669ab6c521d0b874575d0a680b716cbc8bbdcd03840551c61fe249a4b7b4c",
+    "size": 2680802,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/libgcc-13-dev_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "libgcc-s1": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "7f73898296df2842701361260233d9938c7d3b4a8bbdf358db315ad7f156f193",
+    "size": 78378,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libgcc-s1_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libgd3": {
+    "arch": "amd64",
+    "old": "2.3.3-9ubuntu5",
+    "sha256": "6f69847bf7cbc1cd21437bd92829206f004c9a9388bef9e824c3e6b0c5366176",
+    "size": 127746,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libg/libgd2/libgd3_2.3.3-9ubuntu5.1_amd64.deb",
+    "version": "2.3.3-9ubuntu5.1"
+  },
+  "libgdk-pixbuf-2.0-0": {
+    "arch": "amd64",
+    "old": "2.42.10+dfsg-3ubuntu3.3",
+    "sha256": "2c2bb5167f4e2de939eaaf01e6461e832e492ffb8cf4907d4a18cd09a018a569",
+    "size": 147570,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.42.10%2bdfsg-3ubuntu3.4_amd64.deb",
+    "version": "2.42.10+dfsg-3ubuntu3.4"
+  },
+  "libgdk-pixbuf2.0-bin": {
+    "arch": "amd64",
+    "old": "2.42.10+dfsg-3ubuntu3.3",
+    "sha256": "07162e76465e2c2c8bf9cadbc359368f7993e7e4a353886459f4a0a5274b3248",
+    "size": 13864,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gdk-pixbuf/libgdk-pixbuf2.0-bin_2.42.10%2bdfsg-3ubuntu3.4_amd64.deb",
+    "version": "2.42.10+dfsg-3ubuntu3.4"
+  },
+  "libgdk-pixbuf2.0-common": {
+    "arch": "all",
+    "old": "2.42.10+dfsg-3ubuntu3.3",
+    "sha256": "d06bf4673ad7cea3484d308cfc9007bfa27cf463bbaf1a2fc897e2dd44bfc1ad",
+    "size": 8414,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.42.10%2bdfsg-3ubuntu3.4_all.deb",
+    "version": "2.42.10+dfsg-3ubuntu3.4"
   },
   "libgl1-mesa-dri": {
     "arch": "amd64",
@@ -423,13 +999,149 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/libglx-mesa0_25.2.8-0ubuntu0.24.04.5_amd64.deb",
     "version": "25.2.8-0ubuntu0.24.04.5"
   },
+  "libgomp1": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "cfbb598141bdb90dfb7a76bd15de5c8997d555a77bee979fb3c3081d945c27d4",
+    "size": 147836,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libgomp1_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libgpgme11t64": {
+    "arch": "amd64",
+    "old": "1.18.0-4.1ubuntu4",
+    "sha256": "312e5c7c1fe2cbbd547548a4733093cbc47aed4bba67b886942f9847fe0dd458",
+    "size": 135794,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gpgme1.0/libgpgme11t64_1.18.0-4.1ubuntu4.1_amd64.deb",
+    "version": "1.18.0-4.1ubuntu4.1"
+  },
+  "libgprofng0": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "c360fc8d206f1c8a056c9198c3eae4911b21adbb2fbb985423c7d67871426cdb",
+    "size": 848700,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libgprofng0_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "libgssapi-krb5-2": {
+    "arch": "amd64",
+    "old": "1.20.1-6ubuntu2.12",
+    "sha256": "5bb38941ee96cc3436a763375dfe68110fe82e22c7224c90c022a1e91d3bd70b",
+    "size": 142822,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libgssapi-krb5-2_1.20.1-6ubuntu2.13_amd64.deb",
+    "version": "1.20.1-6ubuntu2.13"
+  },
+  "libgstreamer-plugins-base1.0-0": {
+    "arch": "amd64",
+    "old": "1.24.2-1ubuntu0.7",
+    "sha256": "9f64e168317c3bf2e3177736dd7e9ef9d28b08179e3cd4400670e2315a82d521",
+    "size": 864104,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gst-plugins-base1.0/libgstreamer-plugins-base1.0-0_1.24.2-1ubuntu0.9_amd64.deb",
+    "version": "1.24.2-1ubuntu0.9"
+  },
   "libgstreamer-plugins-good1.0-0": {
     "arch": "amd64",
-    "old": "1.24.2-1ubuntu1.10",
+    "old": "1.24.2-1ubuntu1.8",
     "sha256": "b24815d47e636bc80b2d26c16f30338a5d46f3b972bb0c20897aae7fe8926e20",
     "size": 35094,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gst-plugins-good1.0/libgstreamer-plugins-good1.0-0_1.24.2-1ubuntu1.11_amd64.deb",
     "version": "1.24.2-1ubuntu1.11"
+  },
+  "libgstreamer1.0-0": {
+    "arch": "amd64",
+    "old": "1.24.2-1ubuntu0.2",
+    "sha256": "8332a3e54889a7c78ba1a69bf0d6604f59cafe8afade1fec4289f6767ee2cddc",
+    "size": 1166238,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gstreamer1.0/libgstreamer1.0-0_1.24.2-1ubuntu0.3_amd64.deb",
+    "version": "1.24.2-1ubuntu0.3"
+  },
+  "libharfbuzz0b": {
+    "arch": "amd64",
+    "old": "8.3.0-2build2",
+    "sha256": "352f50b949965e8f7c3de8e68bd4b2145f593ea5c64bb304bed8b8fdd8d77ad5",
+    "size": 468926,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/h/harfbuzz/libharfbuzz0b_8.3.0-2ubuntu0.1_amd64.deb",
+    "version": "8.3.0-2ubuntu0.1"
+  },
+  "libheif-plugin-aomdec": {
+    "arch": "amd64",
+    "old": "1.17.6-1ubuntu4.10",
+    "sha256": "963ee86a0cb81e754197528f2e5d6a2d1e1ece9a321c05af463b0bd839a05d26",
+    "size": 12292,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomdec_1.17.6-1ubuntu4.11_amd64.deb",
+    "version": "1.17.6-1ubuntu4.11"
+  },
+  "libheif-plugin-aomenc": {
+    "arch": "amd64",
+    "old": "1.17.6-1ubuntu4.10",
+    "sha256": "8ba0242f6005f14165fc6ce51631e470fcf8aa5e50185a0a11037ea632edd9b9",
+    "size": 14662,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomenc_1.17.6-1ubuntu4.11_amd64.deb",
+    "version": "1.17.6-1ubuntu4.11"
+  },
+  "libheif1": {
+    "arch": "amd64",
+    "old": "1.17.6-1ubuntu4.10",
+    "sha256": "2abed48826343e8fca6eb77b510ba8993fe34dab46654bf2b538cccf7fca741e",
+    "size": 280978,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif1_1.17.6-1ubuntu4.11_amd64.deb",
+    "version": "1.17.6-1ubuntu4.11"
+  },
+  "libhwasan0": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "a6acaad5943a576e2b4046bbe9b112d65e23b7cd162608af1be03b4fd56e25ee",
+    "size": 1640758,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libhwasan0_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libicu74": {
+    "arch": "amd64",
+    "old": "74.2-1ubuntu3.1",
+    "sha256": "8f7ffb2b03dbad52edd6244b80ea17a08c6ac72852a0755c799cfa0ad29548d0",
+    "size": 10860936,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/i/icu/libicu74_74.2-1ubuntu3.3_amd64.deb",
+    "version": "74.2-1ubuntu3.3"
+  },
+  "libitm1": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "694c1f1df28ca9bad91ae032095dba94a16ae7f11d86e2aea3f25a9c064e1e97",
+    "size": 29694,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libitm1_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libjcat1": {
+    "arch": "amd64",
+    "old": "0.2.0-2build3",
+    "sha256": "bca7e13f6ab9ff3a363a0362350689530f74dd0b65e9adc468d163eff30240f2",
+    "size": 34336,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libj/libjcat/libjcat1_0.2.3-1%7eubuntu0.24.04.1_amd64.deb",
+    "version": "0.2.3-1~ubuntu0.24.04.1"
+  },
+  "libk5crypto3": {
+    "arch": "amd64",
+    "old": "1.20.1-6ubuntu2.12",
+    "sha256": "2abb8d4aefdb50dae8a0015ee982622e175532ccb02ea25ac8b966b6aadb0f4e",
+    "size": 81952,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libk5crypto3_1.20.1-6ubuntu2.13_amd64.deb",
+    "version": "1.20.1-6ubuntu2.13"
+  },
+  "libkrb5-3": {
+    "arch": "amd64",
+    "old": "1.20.1-6ubuntu2.12",
+    "sha256": "cea3315c6ad2ccc23082884a023cf6163a37ff6181521754238d6af14d18ff38",
+    "size": 347710,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libkrb5-3_1.20.1-6ubuntu2.13_amd64.deb",
+    "version": "1.20.1-6ubuntu2.13"
+  },
+  "libkrb5support0": {
+    "arch": "amd64",
+    "old": "1.20.1-6ubuntu2.12",
+    "sha256": "1e5bf53c5190b1074fe447d8fa2a8f2fffb2e0b625d55faf8ea76e2fa99f005a",
+    "size": 36426,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/k/krb5/libkrb5support0_1.20.1-6ubuntu2.13_amd64.deb",
+    "version": "1.20.1-6ubuntu2.13"
   },
   "libldap-common": {
     "arch": "all",
@@ -447,6 +1159,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openldap/libldap2_2.6.10%2bdfsg-0ubuntu0.24.04.1_amd64.deb",
     "version": "2.6.10+dfsg-0ubuntu0.24.04.1"
   },
+  "liblsan0": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "f06e2b332ff09c8df0daa6a5daba0011ebec0b6184c05c643f049a273236683e",
+    "size": 1321702,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/liblsan0_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
   "liblvm2cmd2.03": {
     "arch": "amd64",
     "old": "2.03.16-3ubuntu3.1",
@@ -454,6 +1174,38 @@
     "size": 796600,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/lvm2/liblvm2cmd2.03_2.03.16-3ubuntu3.2_amd64.deb",
     "version": "2.03.16-3ubuntu3.2"
+  },
+  "libmbim-glib4": {
+    "arch": "amd64",
+    "old": "1.31.2-0ubuntu3",
+    "sha256": "69bf470c669ac3db729049a101c7bb7d2d1d7043d81953147f83498be5a64e05",
+    "size": 232572,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libm/libmbim/libmbim-glib4_1.31.2-0ubuntu3.1_amd64.deb",
+    "version": "1.31.2-0ubuntu3.1"
+  },
+  "libmbim-proxy": {
+    "arch": "amd64",
+    "old": "1.31.2-0ubuntu3",
+    "sha256": "dbffa54e6a8d5c52f7a3db629a9f91ef8558bb552a8e146d060e2f6f6af7c3c5",
+    "size": 6172,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libm/libmbim/libmbim-proxy_1.31.2-0ubuntu3.1_amd64.deb",
+    "version": "1.31.2-0ubuntu3.1"
+  },
+  "libmbim-utils": {
+    "arch": "amd64",
+    "old": "1.31.2-0ubuntu3",
+    "sha256": "a2d34cce4e8ce77d2e27d0fa47430798b346555c0065482612c8a73b29fe56af",
+    "size": 71560,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libm/libmbim/libmbim-utils_1.31.2-0ubuntu3.1_amd64.deb",
+    "version": "1.31.2-0ubuntu3.1"
+  },
+  "libmount1": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "ba2d9375c6464167172a07578e89ab7487ce2cfa8159a2fdae664563990bf47b",
+    "size": 134208,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/libmount1_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
   },
   "libnetplan1": {
     "arch": "amd64",
@@ -465,11 +1217,19 @@
   },
   "libnftables1": {
     "arch": "amd64",
-    "old": "1.0.9-1ubuntu0.1",
+    "old": "1.0.9-1build1",
     "sha256": "36a9a86d6d6960f83ac4044168ffc0680ac9a1d268b5824131727263a82fd1e4",
     "size": 358730,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nftables/libnftables1_1.0.9-1ubuntu0.2_amd64.deb",
     "version": "1.0.9-1ubuntu0.2"
+  },
+  "libnghttp2-14": {
+    "arch": "amd64",
+    "old": "1.59.0-1ubuntu0.4",
+    "sha256": "6df9ad33bf0962b5a1c290cf463920e5f1ca99a127e0084611faf8ddfa31d3c9",
+    "size": 74682,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nghttp2/libnghttp2-14_1.59.0-1ubuntu0.5_amd64.deb",
+    "version": "1.59.0-1ubuntu0.5"
   },
   "libnss-systemd": {
     "arch": "amd64",
@@ -479,6 +1239,38 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/libnss-systemd_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
   },
+  "libnuma1": {
+    "arch": "amd64",
+    "old": "2.0.18-1build1",
+    "sha256": "f333b8edf6f0b705c19f2a67008194df66f7aab0fa2350dc98510569a033ff29",
+    "size": 23396,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/numactl/libnuma1_2.0.18-1ubuntu0.24.04.1_amd64.deb",
+    "version": "2.0.18-1ubuntu0.24.04.1"
+  },
+  "libnvme1t64": {
+    "arch": "amd64",
+    "old": "1.8-3build1",
+    "sha256": "6cf86a02e66abf2fbdef9f97340775bbe0b58c7b687e146636cc1ed1702e4c59",
+    "size": 75770,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libn/libnvme/libnvme1t64_1.8-3ubuntu1_amd64.deb",
+    "version": "1.8-3ubuntu1"
+  },
+  "libopeniscsiusr": {
+    "arch": "amd64",
+    "old": "2.1.9-3ubuntu5.2",
+    "sha256": "e6bf2447538b2b131f26dc5f91cdbae19abe54beb6082fa74dc56284cbadb667",
+    "size": 49976,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/open-iscsi/libopeniscsiusr_2.1.9-3ubuntu5.6_amd64.deb",
+    "version": "2.1.9-3ubuntu5.6"
+  },
+  "libopenjp2-7": {
+    "arch": "amd64",
+    "old": "2.5.0-2ubuntu0.5",
+    "sha256": "494ae4b87ff5f79d1f52dd93b16c58774a50763e5b3f31cff4fe94f30f814462",
+    "size": 173694,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openjpeg2/libopenjp2-7_2.5.0-2ubuntu0.6_amd64.deb",
+    "version": "2.5.0-2ubuntu0.6"
+  },
   "libpam-systemd": {
     "arch": "amd64",
     "old": "255.4-1ubuntu8.18",
@@ -486,6 +1278,38 @@
     "size": 235460,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/libpam-systemd_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
+  },
+  "libpango-1.0-0": {
+    "arch": "amd64",
+    "old": "1.52.1+ds-1build1",
+    "sha256": "8f42990a2ca78b9e85f192543ad82e712b2885aa02dd470f074fccaf7e40ce0d",
+    "size": 231668,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pango1.0/libpango-1.0-0_1.52.1%2bds-1ubuntu0.24.04.1_amd64.deb",
+    "version": "1.52.1+ds-1ubuntu0.24.04.1"
+  },
+  "libpangocairo-1.0-0": {
+    "arch": "amd64",
+    "old": "1.52.1+ds-1build1",
+    "sha256": "371754dea09aca832437e07cb34572ca8f8b7f40ca9b846644ed9415775938d7",
+    "size": 28848,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pango1.0/libpangocairo-1.0-0_1.52.1%2bds-1ubuntu0.24.04.1_amd64.deb",
+    "version": "1.52.1+ds-1ubuntu0.24.04.1"
+  },
+  "libpangoft2-1.0-0": {
+    "arch": "amd64",
+    "old": "1.52.1+ds-1build1",
+    "sha256": "6431b069467e22849068f8df621246b2a6082a5067ade316fb7e194b33e8e9a6",
+    "size": 42564,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pango1.0/libpangoft2-1.0-0_1.52.1%2bds-1ubuntu0.24.04.1_amd64.deb",
+    "version": "1.52.1+ds-1ubuntu0.24.04.1"
+  },
+  "libparted2t64": {
+    "arch": "amd64",
+    "old": "3.6-4build1",
+    "sha256": "d7f8e83c2284b84f17db8c1eb7e0fe5cf70b4d25d0074144ec4367ba261848da",
+    "size": 153848,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/parted/libparted2t64_3.6-4ubuntu0.1_amd64.deb",
+    "version": "3.6-4ubuntu0.1"
   },
   "libpciaccess0": {
     "arch": "amd64",
@@ -495,6 +1319,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/libp/libpciaccess/libpciaccess0_0.17-3ubuntu0.24.04.3_amd64.deb",
     "version": "0.17-3ubuntu0.24.04.3"
   },
+  "libperl5.38t64": {
+    "arch": "amd64",
+    "old": "5.38.2-3.2ubuntu0.7",
+    "sha256": "623cf9f96b1d1fe97462933f8cf5b09cf3a96f2f96615408fb96f047c4c497c3",
+    "size": 4868890,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/perl/libperl5.38t64_5.38.2-3.2ubuntu0.9_amd64.deb",
+    "version": "5.38.2-3.2ubuntu0.9"
+  },
   "libplymouth5": {
     "arch": "amd64",
     "old": "24.004.60-1ubuntu7",
@@ -503,6 +1335,22 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/plymouth/libplymouth5_24.004.60-1ubuntu7.2_amd64.deb",
     "version": "24.004.60-1ubuntu7.2"
   },
+  "libpopt0": {
+    "arch": "amd64",
+    "old": "1.19+dfsg-1build1",
+    "sha256": "be739bd0274d8c613d8914f7685accd9d355e39de78796a7681405635a5c7254",
+    "size": 28988,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/popt/libpopt0_1.19%2bdfsg-1ubuntu0.1_amd64.deb",
+    "version": "1.19+dfsg-1ubuntu0.1"
+  },
+  "libpq5": {
+    "arch": "amd64",
+    "old": "16.15-0ubuntu0.24.04.1",
+    "sha256": "d6277585db71a9e280b94129cd391df0f983c2dbc970da7c845e8f81e4cd6fe3",
+    "size": 154610,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/libpq5_16.16-0ubuntu0.24.04.1_amd64.deb",
+    "version": "16.16-0ubuntu0.24.04.1"
+  },
   "libproc2-0": {
     "arch": "amd64",
     "old": "2:4.0.4-4ubuntu3.2",
@@ -510,6 +1358,134 @@
     "size": 58876,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/procps/libproc2-0_4.0.4-4ubuntu3.3_amd64.deb",
     "version": "2:4.0.4-4ubuntu3.3"
+  },
+  "libpython3.12-dev": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "a62aa289e3fdf2654fab72b10573cd05ba0a6a5bded9abdb9442fe87bddeb26f",
+    "size": 5677068,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/libpython3.12-dev_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "libpython3.12-minimal": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "f2dbc60ff8cbc3a6b956c0b2f5c43cc5138294e3859ad435dd926bb2064b0a2f",
+    "size": 845298,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/libpython3.12-minimal_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "libpython3.12-stdlib": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "0c5aba8692e8c0367f0a9fa3ac47715771f078e6c82e4da1e8813fa4968958f4",
+    "size": 2072858,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/libpython3.12-stdlib_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "libpython3.12t64": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "263cf5743856004df02a9e1ee8ccd3f71678cb686e819017c3d0058b60bbebd8",
+    "size": 2339136,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/libpython3.12t64_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "libquadmath0": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "ef8be0428c8a6c95fd09c9db486d492b4ac6aced95d39f4614aa1dc00aee8814",
+    "size": 153348,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libquadmath0_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libsasl2-2": {
+    "arch": "amd64",
+    "old": "2.1.28+dfsg1-5ubuntu3.1",
+    "sha256": "6e9e95a9ff7b71109f059d0521663b6057e588409d76953e964276a82e06c8cb",
+    "size": 53198,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28%2bdfsg1-5ubuntu3.2_amd64.deb",
+    "version": "2.1.28+dfsg1-5ubuntu3.2"
+  },
+  "libsasl2-modules": {
+    "arch": "amd64",
+    "old": "2.1.28+dfsg1-5ubuntu3.1",
+    "sha256": "e584f39c4a297028047077795ed340ebe2e31190759f477f6b2380d1be692ec8",
+    "size": 70130,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cyrus-sasl2/libsasl2-modules_2.1.28%2bdfsg1-5ubuntu3.2_amd64.deb",
+    "version": "2.1.28+dfsg1-5ubuntu3.2"
+  },
+  "libsasl2-modules-db": {
+    "arch": "amd64",
+    "old": "2.1.28+dfsg1-5ubuntu3.1",
+    "sha256": "1c45409d23646a2526f88ac894e415ea8a111e967a0f4904632b66262b3bb536",
+    "size": 20518,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28%2bdfsg1-5ubuntu3.2_amd64.deb",
+    "version": "2.1.28+dfsg1-5ubuntu3.2"
+  },
+  "libsframe1": {
+    "arch": "amd64",
+    "old": "2.42-4ubuntu2.11",
+    "sha256": "78361191154e26b78f83ebe2ca6c9eff1edd12ff1ce1a5ed048b6c6187d83c81",
+    "size": 16634,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/binutils/libsframe1_2.42-4ubuntu2.12_amd64.deb",
+    "version": "2.42-4ubuntu2.12"
+  },
+  "libslang2": {
+    "arch": "amd64",
+    "old": "2.3.3-3build2",
+    "sha256": "d4da4d8eabcd9d5acf5be877a2b743e7af5a7878dd2e9b6156cf26800cce3376",
+    "size": 506232,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/slang2/libslang2_2.3.3-3ubuntu0.1_amd64.deb",
+    "version": "2.3.3-3ubuntu0.1"
+  },
+  "libsmartcols1": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "d14cc8058ed0a3722294ea14019ac079b7040ab9e160bd67cb5cd04f2fd7d3ad",
+    "size": 66516,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/libsmartcols1_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "libsndfile1": {
+    "arch": "amd64",
+    "old": "1.2.2-1ubuntu5.24.04.1",
+    "sha256": "ee0d03d217e5478154c559938160363dbc27218d69570c2b1954bc4c283d4f63",
+    "size": 209566,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libs/libsndfile/libsndfile1_1.2.2-1ubuntu5.24.04.3_amd64.deb",
+    "version": "1.2.2-1ubuntu5.24.04.3"
+  },
+  "libsqlite3-0": {
+    "arch": "amd64",
+    "old": "3.45.1-1ubuntu2.11",
+    "sha256": "37f8c86a04ede6f07344b78c1d8f49c5af06ceafd74f92f35e9db9275bef9ea4",
+    "size": 703124,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/libsqlite3-0_3.45.1-1ubuntu2.12_amd64.deb",
+    "version": "3.45.1-1ubuntu2.12"
+  },
+  "libssl3t64": {
+    "arch": "amd64",
+    "old": "3.0.13-0ubuntu3.16",
+    "sha256": "c2c941886904b537c1ce781eb0f6a4ff212c57daa699a1c721863693422049b9",
+    "size": 1944668,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/libssl3t64_3.0.13-0ubuntu3.18_amd64.deb",
+    "version": "3.0.13-0ubuntu3.18"
+  },
+  "libstdc++-13-dev": {
+    "arch": "amd64",
+    "old": "13.3.0-6ubuntu2~24.04.1",
+    "sha256": "5e1ad07b7381a525c63f02bf0132ca4d57d496f1500812dbf0ef2d16ba584f59",
+    "size": 2419818,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-13/libstdc%2b%2b-13-dev_13.3.0-6ubuntu2%7e24.04.2_amd64.deb",
+    "version": "13.3.0-6ubuntu2~24.04.2"
+  },
+  "libstdc++6": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "6bbdae98df0b6ecaa52f552a6c09669f9b36421fa7f1062b364b08eef4caf82d",
+    "size": 792116,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libstdc%2b%2b6_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
   },
   "libsystemd-shared": {
     "arch": "amd64",
@@ -527,6 +1503,62 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/libsystemd0_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
   },
+  "libtag1v5": {
+    "arch": "amd64",
+    "old": "1.13.1-1build1",
+    "sha256": "f3696fd01181b7629fdc5fe79a963dc1407c162f142e7897162c0a1b55ab1c0f",
+    "size": 11686,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/taglib/libtag1v5_1.13.1-1ubuntu0.1_amd64.deb",
+    "version": "1.13.1-1ubuntu0.1"
+  },
+  "libtag1v5-vanilla": {
+    "arch": "amd64",
+    "old": "1.13.1-1build1",
+    "sha256": "866f1217d599c6c0a12700fe0b913073f82677a3feb7be80ac2a6420930454d8",
+    "size": 326160,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/taglib/libtag1v5-vanilla_1.13.1-1ubuntu0.1_amd64.deb",
+    "version": "1.13.1-1ubuntu0.1"
+  },
+  "libtiff6": {
+    "arch": "amd64",
+    "old": "4.5.1+git230720-4ubuntu2.6",
+    "sha256": "dfe7b0f947c08295b57fb8115dac4a322ae738b9680fa522eacb216399ef0ade",
+    "size": 200838,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/tiff/libtiff6_4.5.1%2bgit230720-4ubuntu2.7_amd64.deb",
+    "version": "4.5.1+git230720-4ubuntu2.7"
+  },
+  "libtraceevent1": {
+    "arch": "amd64",
+    "old": "1:1.8.2-1ubuntu2",
+    "sha256": "fb03496824a22ffb70c67a92a66c4e369bbbefc934078a1fecda564364793d56",
+    "size": 55256,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libt/libtraceevent/libtraceevent1_1.8.2-1ubuntu2.1_amd64.deb",
+    "version": "1:1.8.2-1ubuntu2.1"
+  },
+  "libtraceevent1-plugin": {
+    "arch": "amd64",
+    "old": "1:1.8.2-1ubuntu2",
+    "sha256": "47219f2315b4855daa19e8c5070a5f73a2d14dc13235c1d26d4a4bbadac7730a",
+    "size": 19872,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libt/libtraceevent/libtraceevent1-plugin_1.8.2-1ubuntu2.1_amd64.deb",
+    "version": "1:1.8.2-1ubuntu2.1"
+  },
+  "libtsan2": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "ff93cd529ba72f2ec382dba0c8a5cb9afeba9f2406c74ff65773f740d274a168",
+    "size": 2771854,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libtsan2_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
+  "libubsan1": {
+    "arch": "amd64",
+    "old": "14.2.0-4ubuntu2~24.04.1",
+    "sha256": "856177a609220daf3ceae87bd31df6945fcc2d930ec4328d2ae00d2bd6a1196e",
+    "size": 1183856,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/gcc-14/libubsan1_14.2.0-4ubuntu2%7e24.04.2_amd64.deb",
+    "version": "14.2.0-4ubuntu2~24.04.2"
+  },
   "libudev1": {
     "arch": "amd64",
     "old": "255.4-1ubuntu8.18",
@@ -534,6 +1566,14 @@
     "size": 178270,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/libudev1_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
+  },
+  "libuuid1": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "43c6f2ea80e8042f0635ba60e1d0aae78e83a07388ac6258befc938d492379a0",
+    "size": 36680,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/libuuid1_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
   },
   "libvirt-l10n": {
     "arch": "all",
@@ -551,6 +1591,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/libv/libvirt/libvirt0_10.0.0-2ubuntu8.20_amd64.deb",
     "version": "10.0.0-2ubuntu8.20"
   },
+  "libxi6": {
+    "arch": "amd64",
+    "old": "2:1.8.1-1ubuntu0.1",
+    "sha256": "5820219e0392a945ca61fb9ba9ed404ea513b95f7141fd540decc88269dae54a",
+    "size": 34044,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxi/libxi6_1.8.1-1ubuntu0.2_amd64.deb",
+    "version": "2:1.8.1-1ubuntu0.2"
+  },
   "libxmlb2": {
     "arch": "amd64",
     "old": "0.3.18-1",
@@ -558,6 +1606,14 @@
     "size": 67596,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxmlb/libxmlb2_0.3.24-1%7eubuntu0.24.04.1_amd64.deb",
     "version": "0.3.24-1~ubuntu0.24.04.1"
+  },
+  "libzstd1": {
+    "arch": "amd64",
+    "old": "1.5.5+dfsg2-2build1.1",
+    "sha256": "e1fde746dfc7e66f0606c2d4e2c55c8f1f430f37ac3a634680ba77e73c114bdb",
+    "size": 299934,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libz/libzstd/libzstd1_1.5.5%2bdfsg2-2ubuntu0.1_amd64.deb",
+    "version": "1.5.5+dfsg2-2ubuntu0.1"
   },
   "linux-base": {
     "arch": "all",
@@ -569,7 +1625,7 @@
   },
   "linux-firmware": {
     "arch": "all",
-    "old": "20240318.git3b128b60-0ubuntu2.27",
+    "old": "20240318.git3b128b60-0ubuntu2.26",
     "sha256": "aa3204e819089c4c73c1e69a3d1048e034253e39090887e1020f162eff78071a",
     "size": 1816,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-firmware/linux-firmware_20240318.git3b128b60.0ubuntu3.1_all.deb",
@@ -721,7 +1777,7 @@
   },
   "linux-generic": {
     "arch": "amd64",
-    "old": "6.8.0-155.155",
+    "old": "6.8.0-151.151",
     "sha256": "3c39985620bdd33fb8ebc455c509b07142f4cb0a2c97e86081149ed5ea4fcbc0",
     "size": 1692,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-meta/linux-generic_6.8.0-163.163_amd64.deb",
@@ -745,10 +1801,18 @@
   },
   "linux-headers-generic": {
     "arch": "amd64",
-    "old": "6.8.0-155.155",
+    "old": "6.8.0-151.151",
     "sha256": "1721daca8948e0205fdcbc7a600d2edf060f8311a50ac38c67c210abfc9b5e9d",
     "size": 11566,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-meta/linux-headers-generic_6.8.0-163.163_amd64.deb",
+    "version": "6.8.0-163.163"
+  },
+  "linux-headers-virtual": {
+    "arch": "amd64",
+    "old": "6.8.0-151.151",
+    "sha256": "52ffbe7a3ccd67f53a8ccd3bb474dc99e40d911eb923a1254a9dbad0992fb958",
+    "size": 1646,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-meta/linux-headers-virtual_6.8.0-163.163_amd64.deb",
     "version": "6.8.0-163.163"
   },
   "linux-image-6.8.0-163-generic": {
@@ -761,15 +1825,23 @@
   },
   "linux-image-generic": {
     "arch": "amd64",
-    "old": "6.8.0-155.155",
+    "old": "6.8.0-151.151",
     "sha256": "6ba6a91493db7e699614abc4fc664b43691e4ba8bc129e8781ae77cbe6f7fcb7",
     "size": 11740,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-meta/linux-image-generic_6.8.0-163.163_amd64.deb",
     "version": "6.8.0-163.163"
   },
+  "linux-image-virtual": {
+    "arch": "amd64",
+    "old": "6.8.0-151.151",
+    "sha256": "87a66ce2d20693d2147b0936e89dab3bc30d9e48724cea5481b44faacbcd97ee",
+    "size": 11662,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-meta/linux-image-virtual_6.8.0-163.163_amd64.deb",
+    "version": "6.8.0-163.163"
+  },
   "linux-libc-dev": {
     "arch": "amd64",
-    "old": "6.8.0-155.155",
+    "old": "6.8.0-151.151",
     "sha256": "6d0ad16587ae547de7a777b27e41ad0f90e981c36e6cf9b5b99da8714d032834",
     "size": 1716558,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux-libc-dev_6.8.0-163.163_amd64.deb",
@@ -793,11 +1865,43 @@
   },
   "linux-tools-common": {
     "arch": "all",
-    "old": "6.8.0-155.155",
+    "old": "6.8.0-151.151",
     "sha256": "fc0f67e858fbf8ba6466c8436f9306b4b1d536edfff98b575106c43314fb8ebe",
     "size": 556702,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux/linux-tools-common_6.8.0-163.163_all.deb",
     "version": "6.8.0-163.163"
+  },
+  "linux-virtual": {
+    "arch": "amd64",
+    "old": "6.8.0-151.151",
+    "sha256": "495794784a8202f35400dad4cd0ff4775ed219e34f8743f886a2c0bd36f7c959",
+    "size": 1694,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/linux-meta/linux-virtual_6.8.0-163.163_amd64.deb",
+    "version": "6.8.0-163.163"
+  },
+  "locales": {
+    "arch": "all",
+    "old": "2.39-0ubuntu8.12",
+    "sha256": "235236bc5c63de7e79a1ae940a808b3e3418ea631fb9ecbe8dab7358965e64aa",
+    "size": 4232344,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/locales_2.39-0ubuntu8.13_all.deb",
+    "version": "2.39-0ubuntu8.13"
+  },
+  "login": {
+    "arch": "amd64",
+    "old": "1:4.13+dfsg1-4ubuntu3.2",
+    "sha256": "6b746d6b5a1181d3b966edcaa7c7fa7cdeda5049153ba6f41cfeedae973616b0",
+    "size": 202592,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/shadow/login_4.13%2bdfsg1-4ubuntu3.4_amd64.deb",
+    "version": "1:4.13+dfsg1-4ubuntu3.4"
+  },
+  "lshw": {
+    "arch": "amd64",
+    "old": "02.19.git.2021.06.19.996aaad9c7-2build3",
+    "sha256": "fd431d5eb27fea7f8fa1048f76e0d9cc2969cf307f7e84848ad02b81a2d8b580",
+    "size": 334294,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/l/lshw/lshw_02.19.git.2021.06.19.996aaad9c7-2ubuntu0.24.04.1_amd64.deb",
+    "version": "02.19.git.2021.06.19.996aaad9c7-2ubuntu0.24.04.1"
   },
   "lvm2": {
     "arch": "amd64",
@@ -814,6 +1918,30 @@
     "size": 10788850,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/mesa-libgallium_25.2.8-0ubuntu0.24.04.5_amd64.deb",
     "version": "25.2.8-0ubuntu0.24.04.5"
+  },
+  "mesa-vulkan-drivers": {
+    "arch": "amd64",
+    "old": "25.2.8-0ubuntu0.24.04.2",
+    "sha256": "899f3708357e1cec871de41f34ab62303ea003f1fff2a41999b792af5e09e065",
+    "size": 17498308,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/m/mesa/mesa-vulkan-drivers_25.2.8-0ubuntu0.24.04.5_amd64.deb",
+    "version": "25.2.8-0ubuntu0.24.04.5"
+  },
+  "motd-news-config": {
+    "arch": "all",
+    "old": "13ubuntu10.2",
+    "sha256": "0a48c0461e5716578654a78bac4fb60388ef62cd8f1621ed839a3d18dce3d897",
+    "size": 3978,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/b/base-files/motd-news-config_13ubuntu10.5_all.deb",
+    "version": "13ubuntu10.5"
+  },
+  "mount": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "240ce50f6385da193e7d0b622e40b3b780bf2ba1755bf88ee6cf4709a1c53cd7",
+    "size": 118184,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/mount_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
   },
   "msr-tools": {
     "arch": "amd64",
@@ -849,19 +1977,83 @@
   },
   "nftables": {
     "arch": "amd64",
-    "old": "1.0.9-1ubuntu0.1",
+    "old": "1.0.9-1build1",
     "sha256": "f96a115276765bc0bce5348e5ed1727b250e1d3c9a6f1274bc9edb114969c6b7",
     "size": 69834,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nftables/nftables_1.0.9-1ubuntu0.2_amd64.deb",
     "version": "1.0.9-1ubuntu0.2"
   },
+  "nginx": {
+    "arch": "amd64",
+    "old": "1.24.0-2ubuntu7.21",
+    "sha256": "55446abb0bdac0866b0d0d8df09cdee2ebcd575e89b985531329bf19b89615d3",
+    "size": 525702,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nginx/nginx_1.24.0-2ubuntu7.23_amd64.deb",
+    "version": "1.24.0-2ubuntu7.23"
+  },
+  "nginx-common": {
+    "arch": "all",
+    "old": "1.24.0-2ubuntu7.21",
+    "sha256": "f42c5732fd61d6e61b4b6ff6c9b5b63809a500a5cf9664f33f038f28c17cb268",
+    "size": 46434,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/nginx/nginx-common_1.24.0-2ubuntu7.23_all.deb",
+    "version": "1.24.0-2ubuntu7.23"
+  },
+  "numactl": {
+    "arch": "amd64",
+    "old": "2.0.18-1build1",
+    "sha256": "9fd7c98cb88a0f9f364689674a5594d635d0368603b51d2139ee1184ebf25bdc",
+    "size": 39140,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/numactl/numactl_2.0.18-1ubuntu0.24.04.1_amd64.deb",
+    "version": "2.0.18-1ubuntu0.24.04.1"
+  },
+  "open-iscsi": {
+    "arch": "amd64",
+    "old": "2.1.9-3ubuntu5.2",
+    "sha256": "dee4974b9a35626c6e7384e10130ec744dbc1a61c27801c266435d107a932faf",
+    "size": 329252,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/open-iscsi/open-iscsi_2.1.9-3ubuntu5.6_amd64.deb",
+    "version": "2.1.9-3ubuntu5.6"
+  },
   "open-vm-tools": {
     "arch": "amd64",
-    "old": "2:13.0.10-0ubuntu0.24.04.1",
+    "old": "2:12.5.0-1~ubuntu0.24.04.2",
     "sha256": "36cf753dfab7f65ba257fedc0be7c840abb44974acc08c0a7da920fd50b1b6f3",
     "size": 723634,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/open-vm-tools/open-vm-tools_13.0.10-0ubuntu0.24.04.2_amd64.deb",
     "version": "2:13.0.10-0ubuntu0.24.04.2"
+  },
+  "openssl": {
+    "arch": "amd64",
+    "old": "3.0.13-0ubuntu3.16",
+    "sha256": "613feb6d98ad1d1b11738063dd075c4d1695295f4fe62e6b28ea020bedb534cd",
+    "size": 1002200,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/o/openssl/openssl_3.0.13-0ubuntu3.18_amd64.deb",
+    "version": "3.0.13-0ubuntu3.18"
+  },
+  "parted": {
+    "arch": "amd64",
+    "old": "3.6-4build1",
+    "sha256": "480cffab86d1f81e7e60443729bba61ab224432067f930887daf04eaff288a76",
+    "size": 43342,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/parted/parted_3.6-4ubuntu0.1_amd64.deb",
+    "version": "3.6-4ubuntu0.1"
+  },
+  "passwd": {
+    "arch": "amd64",
+    "old": "1:4.13+dfsg1-4ubuntu3.2",
+    "sha256": "58a25490f051a4e0d40407d908d619c60c0dfecf23fa6bc1fb8af3c93227a892",
+    "size": 844800,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/shadow/passwd_4.13%2bdfsg1-4ubuntu3.4_amd64.deb",
+    "version": "1:4.13+dfsg1-4ubuntu3.4"
+  },
+  "patch": {
+    "arch": "amd64",
+    "old": "2.7.6-7build3",
+    "sha256": "a8741fed962a5999e88e93d41710c750efbca63ff2f47ee5e032bbbd8d526cf9",
+    "size": 104394,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/patch/patch_2.7.6-7ubuntu0.24.04.2_amd64.deb",
+    "version": "2.7.6-7ubuntu0.24.04.2"
   },
   "pci.ids": {
     "arch": "all",
@@ -870,6 +2062,30 @@
     "size": 275208,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/pci.ids/pci.ids_0.0%7e2024.03.31-1ubuntu0.1_all.deb",
     "version": "0.0~2024.03.31-1ubuntu0.1"
+  },
+  "perl": {
+    "arch": "amd64",
+    "old": "5.38.2-3.2ubuntu0.7",
+    "sha256": "fac87010cabe4c2967fccc6498d49296407fde7a18ac5399696ee34f9f3d6fa4",
+    "size": 231450,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/perl/perl_5.38.2-3.2ubuntu0.9_amd64.deb",
+    "version": "5.38.2-3.2ubuntu0.9"
+  },
+  "perl-base": {
+    "arch": "amd64",
+    "old": "5.38.2-3.2ubuntu0.7",
+    "sha256": "ce5c683479917ff4b70b0b2f772820a80cbe4ac6860a84091d05a4cf5921eba7",
+    "size": 1829902,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/perl/perl-base_5.38.2-3.2ubuntu0.9_amd64.deb",
+    "version": "5.38.2-3.2ubuntu0.9"
+  },
+  "perl-modules-5.38": {
+    "arch": "all",
+    "old": "5.38.2-3.2ubuntu0.7",
+    "sha256": "7792f163446341a1769213b28bcc5208957fe9cba6989f7e701efe995f419a1e",
+    "size": 3110870,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/perl/perl-modules-5.38_5.38.2-3.2ubuntu0.9_all.deb",
+    "version": "5.38.2-3.2ubuntu0.9"
   },
   "plymouth": {
     "arch": "amd64",
@@ -886,6 +2102,30 @@
     "size": 9924,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/plymouth/plymouth-theme-ubuntu-text_24.004.60-1ubuntu7.2_amd64.deb",
     "version": "24.004.60-1ubuntu7.2"
+  },
+  "postgresql-16": {
+    "arch": "amd64",
+    "old": "16.15-0ubuntu0.24.04.1",
+    "sha256": "bf1f4e1f6b755ce4da092cfb0abe4ff997d3e72083f8232b6eaa1e20b1ad792c",
+    "size": 15677940,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-16_16.16-0ubuntu0.24.04.1_amd64.deb",
+    "version": "16.16-0ubuntu0.24.04.1"
+  },
+  "postgresql-client-16": {
+    "arch": "amd64",
+    "old": "16.15-0ubuntu0.24.04.1",
+    "sha256": "035f46ef7c74e717ee1136f6483640ddd7295b516086d5c1df9bf5f840044587",
+    "size": 1303328,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-client-16_16.16-0ubuntu0.24.04.1_amd64.deb",
+    "version": "16.16-0ubuntu0.24.04.1"
+  },
+  "powermgmt-base": {
+    "arch": "all",
+    "old": "1.37",
+    "sha256": "d83a8078c640f60bdeb79c803142814c503e31eecae743f05d7f99f41f632beb",
+    "size": 7650,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/powermgmt-base/powermgmt-base_1.37ubuntu0.1_all.deb",
+    "version": "1.37ubuntu0.1"
   },
   "procps": {
     "arch": "amd64",
@@ -935,6 +2175,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/n/netplan.io/python3-netplan_1.1.2-8ubuntu1%7e24.04.3_amd64.deb",
     "version": "1.1.2-8ubuntu1~24.04.3"
   },
+  "python3-pkg-resources": {
+    "arch": "all",
+    "old": "68.1.2-2ubuntu1.2",
+    "sha256": "4ba804bcdabfae11d4dc2cf73facd079c524bf6ef70df125af500f735368e155",
+    "size": 168098,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/setuptools/python3-pkg-resources_68.1.2-2ubuntu1.3_all.deb",
+    "version": "68.1.2-2ubuntu1.3"
+  },
   "python3-problem-report": {
     "arch": "all",
     "old": "2.28.1-0ubuntu3.8",
@@ -943,6 +2191,22 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/a/apport/python3-problem-report_2.28.3-0ubuntu0.1_all.deb",
     "version": "2.28.3-0ubuntu0.1"
   },
+  "python3-setuptools": {
+    "arch": "all",
+    "old": "68.1.2-2ubuntu1.2",
+    "sha256": "f82baf6c6cb7b7fd937a5e3c0d7fcaed0cb00b631b949780e477103127ce588b",
+    "size": 397124,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/setuptools/python3-setuptools_68.1.2-2ubuntu1.3_all.deb",
+    "version": "68.1.2-2ubuntu1.3"
+  },
+  "python3-setuptools-whl": {
+    "arch": "all",
+    "old": "68.1.2-2ubuntu1.2",
+    "sha256": "c4b2912515968660c23a77de762926e28d603cd3bbf3ed5e430eda2b26c58719",
+    "size": 717118,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/setuptools/python3-setuptools-whl_68.1.2-2ubuntu1.3_all.deb",
+    "version": "68.1.2-2ubuntu1.3"
+  },
   "python3-update-manager": {
     "arch": "all",
     "old": "1:24.04.9",
@@ -950,6 +2214,38 @@
     "size": 43442,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/update-manager/python3-update-manager_24.04.12_all.deb",
     "version": "1:24.04.12"
+  },
+  "python3.12": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "c24a9c2ad1185acaaec0850920d8c99c15180bda1d61c7f70144c3533060e5a4",
+    "size": 650714,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "python3.12-dev": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "df6665acf9a7f5b4f21e14f2a5b1e49bba1f13c22e3f02c8642de2e6ab37b75b",
+    "size": 497934,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-dev_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "python3.12-minimal": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "88a2a37ce8d1d0bbf3a55728ece8c93b79542b9cbcac267a5431d766075498cd",
+    "size": 2333698,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/p/python3.12/python3.12-minimal_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
+  },
+  "python3.12-venv": {
+    "arch": "amd64",
+    "old": "3.12.3-1ubuntu0.17",
+    "sha256": "e3cf0c8d7cbe500cdf031fdd935c4e37ea560136f732d5546760c1403c365de6",
+    "size": 5680,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/p/python3.12/python3.12-venv_3.12.3-1ubuntu0.19_amd64.deb",
+    "version": "3.12.3-1ubuntu0.19"
   },
   "qemu-block-extra": {
     "arch": "amd64",
@@ -1015,6 +2311,38 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/q/qemu/qemu-utils_8.2.2%2bds-0ubuntu1.20_amd64.deb",
     "version": "1:8.2.2+ds-0ubuntu1.20"
   },
+  "redis-server": {
+    "arch": "amd64",
+    "old": "5:7.0.15-1ubuntu0.24.04.5",
+    "sha256": "41b76c870a2c473d93c8e9215a741304b759685a62f0a0049a31dfa4e3f7813c",
+    "size": 51688,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/r/redis/redis-server_7.0.15-1ubuntu0.24.04.6_amd64.deb",
+    "version": "5:7.0.15-1ubuntu0.24.04.6"
+  },
+  "redis-tools": {
+    "arch": "amd64",
+    "old": "5:7.0.15-1ubuntu0.24.04.5",
+    "sha256": "1fd4e4b5f1c458a25f36f5e129ac27c23a6c9f9aa0ade820468e79c694edd941",
+    "size": 1167566,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/universe/r/redis/redis-tools_7.0.15-1ubuntu0.24.04.6_amd64.deb",
+    "version": "5:7.0.15-1ubuntu0.24.04.6"
+  },
+  "rsync": {
+    "arch": "amd64",
+    "old": "3.2.7-1ubuntu1.5",
+    "sha256": "a868f9263543da7a13bc2a6f79ba61b3316497d5278bf5500b0fd2b7a17288d3",
+    "size": 482088,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/r/rsync/rsync_3.2.8-0ubuntu0.24.04.2_amd64.deb",
+    "version": "3.2.8-0ubuntu0.24.04.2"
+  },
+  "rsyslog": {
+    "arch": "amd64",
+    "old": "8.2312.0-3ubuntu9.5",
+    "sha256": "473faf148a820eef0a071bd2aea5d58dd5d05ffbfa1136e180dbed8378050a3f",
+    "size": 514862,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/r/rsyslog/rsyslog_8.2312.0-3ubuntu9.7_amd64.deb",
+    "version": "8.2312.0-3ubuntu9.7"
+  },
   "snapd": {
     "arch": "amd64",
     "old": "2.76+ubuntu24.04.1",
@@ -1022,6 +2350,14 @@
     "size": 23165672,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/snapd/snapd_2.78%2bubuntu24.04_amd64.deb",
     "version": "2.78+ubuntu24.04"
+  },
+  "sudo": {
+    "arch": "amd64",
+    "old": "1.9.15p5-3ubuntu5.24.04.4",
+    "sha256": "3cb8544909319fba6da6db92067ff416bb7b61423232f94b941683578a957ad1",
+    "size": 955476,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sudo/sudo_1.9.15p5-3ubuntu5.24.04.5_amd64.deb",
+    "version": "1.9.15p5-3ubuntu5.24.04.5"
   },
   "systemd": {
     "arch": "amd64",
@@ -1071,6 +2407,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd-timesyncd_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
   },
+  "tar": {
+    "arch": "amd64",
+    "old": "1.35+dfsg-3ubuntu0.4",
+    "sha256": "179af9f65a1823b510bd298b4007b7948b339c939e5e2bd48c1d441051c4d8ef",
+    "size": 258902,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/tar/tar_1.35%2bdfsg-3ubuntu0.5_amd64.deb",
+    "version": "1.35+dfsg-3ubuntu0.5"
+  },
   "thermald": {
     "arch": "amd64",
     "old": "2.5.6-2ubuntu0.24.04.5",
@@ -1078,6 +2422,14 @@
     "size": 214096,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/thermald/thermald_2.5.6-2ubuntu0.24.04.6_amd64.deb",
     "version": "2.5.6-2ubuntu0.24.04.6"
+  },
+  "tmux": {
+    "arch": "amd64",
+    "old": "3.4-1ubuntu0.2",
+    "sha256": "b8ec20638d6e0cc851bdd0b93491f3548b12a4ec35ed34962a38c9ca77bdb655",
+    "size": 480518,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/tmux/tmux_3.4-1ubuntu0.3_amd64.deb",
+    "version": "3.4-1ubuntu0.3"
   },
   "ubuntu-drivers-common": {
     "arch": "amd64",
@@ -1103,6 +2455,62 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/udev_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
   },
+  "util-linux": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "87935e6e31f3619836c2976dfd3febf4c0f9a4a5b9c63a40adc77934f2ad5086",
+    "size": 1128238,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/util-linux_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "uuid-runtime": {
+    "arch": "amd64",
+    "old": "2.39.3-9ubuntu6.6",
+    "sha256": "22737f5ce785205f01e4aa66477494d247be7d86d5737df8ad231cdfe08067f5",
+    "size": 33068,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/util-linux/uuid-runtime_2.39.3-9ubuntu6.7_amd64.deb",
+    "version": "2.39.3-9ubuntu6.7"
+  },
+  "vim": {
+    "arch": "amd64",
+    "old": "2:9.1.0016-1ubuntu7.20",
+    "sha256": "cbe554d6293170d56c86a6d7a15ea9beb433447f6a23188faef38a58428461f9",
+    "size": 1881280,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/v/vim/vim_9.1.0016-1ubuntu7.22_amd64.deb",
+    "version": "2:9.1.0016-1ubuntu7.22"
+  },
+  "vim-common": {
+    "arch": "all",
+    "old": "2:9.1.0016-1ubuntu7.20",
+    "sha256": "cc74833b09cc4e479b6f995069c5a6cca4d169afacdc84ad1203b1c833c6164a",
+    "size": 388582,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/v/vim/vim-common_9.1.0016-1ubuntu7.22_all.deb",
+    "version": "2:9.1.0016-1ubuntu7.22"
+  },
+  "vim-runtime": {
+    "arch": "all",
+    "old": "2:9.1.0016-1ubuntu7.20",
+    "sha256": "a3aeaa7e1745164a6d536bb5e70c86ef6a96dc7a8d1ce6ff79a76700e15cb825",
+    "size": 7273976,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/v/vim/vim-runtime_9.1.0016-1ubuntu7.22_all.deb",
+    "version": "2:9.1.0016-1ubuntu7.22"
+  },
+  "vim-tiny": {
+    "arch": "amd64",
+    "old": "2:9.1.0016-1ubuntu7.20",
+    "sha256": "c48624ec0d75a7149cdc1745c72eefcb643c5951a12a68355ad8da1fee29a2a7",
+    "size": 806634,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/v/vim/vim-tiny_9.1.0016-1ubuntu7.22_amd64.deb",
+    "version": "2:9.1.0016-1ubuntu7.22"
+  },
+  "wget": {
+    "arch": "amd64",
+    "old": "1.21.4-1ubuntu4.5",
+    "sha256": "2789f3ed752ecb402b9318b3e94799d87324678b6877ffb8c6d6f098c1fd1694",
+    "size": 334910,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/w/wget/wget_1.21.4-1ubuntu4.6_amd64.deb",
+    "version": "1.21.4-1ubuntu4.6"
+  },
   "xserver-common": {
     "arch": "all",
     "old": "2:21.1.12-1ubuntu1.6",
@@ -1118,5 +2526,21 @@
     "size": 877038,
     "url": "https://archive.ubuntu.com/ubuntu/pool/universe/x/xorg-server/xvfb_21.1.12-1ubuntu1.9_amd64.deb",
     "version": "2:21.1.12-1ubuntu1.9"
+  },
+  "xxd": {
+    "arch": "amd64",
+    "old": "2:9.1.0016-1ubuntu7.20",
+    "sha256": "17885874af03cd5aefc228781494705ec64233ee233c2062016d26760cbe86c8",
+    "size": 66458,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/v/vim/xxd_9.1.0016-1ubuntu7.22_amd64.deb",
+    "version": "2:9.1.0016-1ubuntu7.22"
+  },
+  "zstd": {
+    "arch": "amd64",
+    "old": "1.5.5+dfsg2-2build1.1",
+    "sha256": "b4b2eb8543555897d07fa90c7804fc697d905d6535ffdedfb622266186ab9b84",
+    "size": 645328,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libz/libzstd/zstd_1.5.5%2bdfsg2-2ubuntu0.1_amd64.deb",
+    "version": "1.5.5+dfsg2-2ubuntu0.1"
   }
 }

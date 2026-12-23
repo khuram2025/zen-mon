@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Signed 1.25.74 offline maintenance hooks. Never reboot the host."""
+"""Signed 1.25.78 offline maintenance hooks. Never reboot the host."""
 import configparser
 from datetime import datetime
 import hashlib
@@ -60,8 +60,8 @@ def choose(rows, installed, compare):
             continue
         # Noble splits the native firmware package into an all-architecture
         # metapackage and 18 data packages. Only this tested transition is valid.
-        firmware_split = (n, arch, row["arch"], old) == (
-            "linux-firmware", "amd64", "all", row["old"])
+        firmware_split = ((n, arch, row["arch"]) == ("linux-firmware", "amd64", "all")
+                          and old in (row["old"], "20240318.git3b128b60-0ubuntu2.27"))
         if ((arch != row["arch"] and not firmware_split) or status != "install ok installed"
                 or (row["old"] and compare(old, row["old"]) < 0)):
             blocked.append(n)
@@ -149,16 +149,20 @@ def execute(root, apply):
     import unified_os as oslayer
     manifest = json.loads((root / "manifest.json").read_bytes())
     directory = root / "code/updater/noble"
-    if (manifest["version"] != "1.25.74"
+    if (manifest["version"] != "1.25.78"
             or digest(directory / "platform.json") != manifest["platform"]["policy_sha256"]):
         raise ValueError("Unexpected platform policy")
     rows = json.loads((directory / "platform.json").read_bytes())
     _, info, installed = oslayer.facts(directory)
     state = info["state"]
     selected, blocked = {}, []
+    if RECEIPT.exists() and json.loads(RECEIPT.read_bytes()).get("state") in ("repair_required", "in_progress"):
+        raise RuntimeError("An interrupted platform transaction needs review before retrying")
     if state == "eligible":
         import apt_pkg
         selected, blocked = choose(rows, installed, apt_pkg.version_compare)
+        if info["blocked"]:
+            blocked = sorted(set(blocked + info["blocked"]))
         if blocked:
             state = "blocked"
         elif not selected:
@@ -177,6 +181,11 @@ def execute(root, apply):
         elif set(command("/usr/bin/docker", "ps", "--format", "{{.Names}}").split()) - {
                 "zenplus-clickhouse", "zenplus-keeper"}:
             state = "workload_review"
+    if state not in ("eligible", "current"):
+        # Fail at planning time, while services are still running. Do not
+        # acknowledge a skipped platform transaction as an installation.
+        detail = ", ".join(blocked[:20])
+        raise RuntimeError(f"Platform maintenance needs review ({state}) {detail}".rstrip())
     paths = []
     prior = json.loads(PLAN.read_bytes()) if apply else {}
     chrome_pending = False
@@ -191,11 +200,8 @@ def execute(root, apply):
             else:
                 chrome_pending = prior.get("chrome_pending", False)
             if chrome_pending:
-                selected.pop(CHROME)
-        if selected:
-            paths = simulate(root, rows, selected, False, oslayer.verify_simulation)
-        else:
-            state = "vendor_download_required"
+                raise RuntimeError("Chrome download unavailable. Retry in the maintenance window.")
+        paths = simulate(root, rows, selected, False, oslayer.verify_simulation)
     record = dict(release=manifest["version"], update_id=manifest["update_id"],
                   state=state, selected=selected, blocked=blocked, chrome_pending=chrome_pending)
     if not apply:
@@ -234,8 +240,7 @@ def execute(root, apply):
     except Exception:
         oslayer.save(RECEIPT, dict(record, state="repair_required", applied=[]), 0o644)
         raise
-    outcome = "vendor_download_required" if chrome_pending else "verified"
-    oslayer.save(RECEIPT, dict(record, state=outcome, applied=sorted(selected)), 0o644)
+    oslayer.save(RECEIPT, dict(record, state="verified", applied=sorted(selected)), 0o644)
     PLAN.unlink()
     print("Verified", len(selected), "maintenance packages. Reboot remains manual")
 

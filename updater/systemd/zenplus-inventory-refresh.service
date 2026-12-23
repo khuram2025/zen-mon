@@ -1,0 +1,19 @@
+[Unit]
+Description=Report OS and restart status to Zentryc without installing updates
+After=network-online.target zenplus-api.service
+Wants=network-online.target
+ConditionPathExists=/opt/zenplus/updater/config/agent.conf
+StartLimitIntervalSec=1800
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/zenplus
+EnvironmentFile=-/opt/zenplus/.env
+Environment=PYTHONPATH=/opt/zenplus
+Environment=ZENPLUS_CHECKIN_TRIGGER=scheduled
+Environment=ZENPLUS_REFRESH_ONLY=1
+ExecStart=/opt/zenplus/venv/bin/python -B -m updater --check
+TimeoutStartSec=180
+Restart=on-failure
+RestartSec=90s

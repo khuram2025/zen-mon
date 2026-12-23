@@ -279,10 +279,19 @@ def test_clickhouse_step_76_checkpoint(target):
         validate_policy(ROOT, target, "1.25.74")
 
 
-@pytest.mark.parametrize("target", ["1.25.77", "2.0.0"])
+@pytest.mark.parametrize("target", ["1.25.77"])
 def test_clickhouse_step_77_checkpoint(target):
     sys.path.insert(0, str(ROOT / "scripts"))
     from release_policy import validate_policy
     assert validate_policy(ROOT, target, None) == "1.25.76"
     with pytest.raises(ValueError, match="bridge floor"):
         validate_policy(ROOT, target, "1.25.75")
+
+
+@pytest.mark.parametrize("target", ["1.25.78", "2.0.0"])
+def test_platform_recovery_requires_final_database_checkpoint(target):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from release_policy import validate_policy
+    assert validate_policy(ROOT, target, None) == "1.25.77"
+    with pytest.raises(ValueError, match="bridge floor"):
+        validate_policy(ROOT, target, "1.25.76")
