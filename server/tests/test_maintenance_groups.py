@@ -25,6 +25,8 @@ def compare(a, b):
 
 
 def test_older_docker_set_and_prerequisite():
+    source = (platform_release.ROOT.parent / ".version").read_text().splitlines()[0]
+    assert tuple(map(int, source.split("."))) >= tuple(map(int, platform_release.VERSION.split(".")))
     assert platform_release.VERSION == "1.25.79"
     rows = platform_release.policy()
     installed = {(n, "amd64"): (v, "install ok installed") for n, v in VENDOR.items()}
