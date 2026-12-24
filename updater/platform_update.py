@@ -73,7 +73,9 @@ def choose(rows, installed, compare):
     for name, row in rows.items():
         if row["old"] is not None or any(n == name for n, _ in installed):
             continue
-        if name.startswith("linux-firmware-"):
+        if name == "libfwupd3":
+            parent = "fwupd"
+        elif name.startswith("linux-firmware-"):
             parent = "linux-firmware"
         elif name.startswith("linux-headers-"):
             parent = "linux-headers-generic"

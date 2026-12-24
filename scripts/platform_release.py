@@ -36,7 +36,7 @@ def policy():
         elif (not v["url"].startswith(("https://archive.ubuntu.com/ubuntu/pool/", "https://security.ubuntu.com/ubuntu/pool/"))
               or v["version"] not in catalog.get(n, [])):
             raise ValueError("Package outside the approved Ubuntu snapshot " + n)
-    if (len(rows) != 319 or sum(v["old"] is None for v in rows.values()) != 23
+    if (len(rows) != 321 or sum(v["old"] is None for v in rows.values()) != 24
             or set(rows).intersection(json.loads((ROOT / "noble/policy.json").read_bytes())["packages"])):
         raise ValueError("Unexpected maintenance scope")
     return rows

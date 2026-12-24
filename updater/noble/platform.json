@@ -903,6 +903,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/fwupd/libfwupd2_1.9.34-0ubuntu1%7e24.04.1_amd64.deb",
     "version": "1.9.34-0ubuntu1~24.04.1"
   },
+  "libfwupd3": {
+    "arch": "amd64",
+    "old": null,
+    "sha256": "5a12e12912f12891418e6b9ea0cb49f6161efd80af8bb9e04b182d6ae20b78f4",
+    "size": 140358,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/f/fwupd/libfwupd3_2.0.20-1ubuntu2~24.04.2_amd64.deb",
+    "version": "2.0.20-1ubuntu2~24.04.2"
+  },
   "libgbm1": {
     "arch": "amd64",
     "old": "25.2.8-0ubuntu0.24.04.2",
@@ -2462,6 +2470,14 @@
     "size": 1875048,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/udev_255.4-1ubuntu8.19_amd64.deb",
     "version": "255.4-1ubuntu8.19"
+  },
+  "update-manager-core": {
+    "arch": "all",
+    "old": "1:24.04.9",
+    "sha256": "7fdfc6d1ae8d81982b5982f70e4f27ccf08c3e4d60fbde8f228fe53db6f943d0",
+    "size": 11592,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/update-manager/update-manager-core_24.04.12_all.deb",
+    "version": "1:24.04.12"
   },
   "util-linux": {
     "arch": "amd64",

@@ -104,3 +104,17 @@ def test_boot_reserve_for_userspace_only(monkeypatch):
     assert "needs 256 MiB" in hook.storage_shortage(heif)
     usage["/"] = 2000
     assert "needs 8192 MiB" in hook.storage_shortage(heif)
+
+
+def test_older_fwupd_and_version_locked_update_manager():
+    policy = build.policy()
+    installed = {("fwupd", "amd64"): ("1.9.27-0ubuntu1~24.04.1", "install ok installed"),
+                 ("libfwupd2", "amd64"): ("1.9.27-0ubuntu1~24.04.1", "install ok installed"),
+                 ("update-manager-core", "all"): ("1:24.04.9", "install ok installed"),
+                 ("python3-update-manager", "all"): ("1:24.04.9", "install ok installed")}
+    selected, blocked = hook.choose(policy, installed, compare)
+    assert not blocked and len(selected) == 5 and selected["libfwupd3"] is None
+    assert policy["fwupd"]["version"] == policy["libfwupd3"]["version"]
+    assert policy["update-manager-core"]["version"] == policy["python3-update-manager"]["version"]
+    del installed["fwupd", "amd64"]
+    assert "libfwupd3" not in hook.choose(policy, installed, compare)[0]
