@@ -855,6 +855,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/dpkg/libdpkg-perl_1.22.6ubuntu6.7_all.deb",
     "version": "1.22.6ubuntu6.7"
   },
+  "libdrm-amdgpu1": {
+    "arch": "amd64",
+    "old": null,
+    "sha256": "aa29b7898bae596bf07e55ba178cf8d5ea698fe83688e1b34520d86010251a7a",
+    "size": 21374,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.125-1ubuntu0.1~24.04.2_amd64.deb",
+    "version": "2.4.125-1ubuntu0.1~24.04.2"
+  },
   "libegl-mesa0": {
     "arch": "amd64",
     "old": "25.2.8-0ubuntu0.24.04.2",
@@ -2431,6 +2439,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/tar/tar_1.35%2bdfsg-3ubuntu0.5_amd64.deb",
     "version": "1.35+dfsg-3ubuntu0.5"
   },
+  "tcpdump": {
+    "arch": "amd64",
+    "old": "4.99.4-3ubuntu4",
+    "sha256": "6333724c69b1078759fa3c5914d7d0369fdfb6aab21694b038d1685c4c09772e",
+    "size": 478824,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/tcpdump/tcpdump_4.99.4-3ubuntu4.24.04.1_amd64.deb",
+    "version": "4.99.4-3ubuntu4.24.04.1"
+  },
   "thermald": {
     "arch": "amd64",
     "old": "2.5.6-2ubuntu0.24.04.5",
@@ -2455,6 +2471,22 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/ubuntu-drivers-common/ubuntu-drivers-common_0.9.7.6ubuntu3.7_amd64.deb",
     "version": "1:0.9.7.6ubuntu3.7"
   },
+  "ubuntu-pro-client": {
+    "arch": "amd64",
+    "old": "37.2ubuntu~24.04.1",
+    "sha256": "ca79c208feedf4e49ec7165a4a36f9a648b77b0e5d7f443c728c1478ef45f84d",
+    "size": 259430,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/ubuntu-advantage-tools/ubuntu-pro-client_38ubuntu0~24.04_amd64.deb",
+    "version": "38ubuntu0~24.04"
+  },
+  "ubuntu-pro-client-l10n": {
+    "arch": "amd64",
+    "old": "37.2ubuntu~24.04.1",
+    "sha256": "a68e70663ed3b7afa40614120a7af1bd924d12e668057449518a4d6660080d62",
+    "size": 19818,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/ubuntu-advantage-tools/ubuntu-pro-client-l10n_38ubuntu0~24.04_amd64.deb",
+    "version": "38ubuntu0~24.04"
+  },
   "ubuntu-release-upgrader-core": {
     "arch": "all",
     "old": "1:24.04.26",
@@ -2478,6 +2510,14 @@
     "size": 11592,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/update-manager/update-manager-core_24.04.12_all.deb",
     "version": "1:24.04.12"
+  },
+  "update-notifier-common": {
+    "arch": "all",
+    "old": "3.192.68build3",
+    "sha256": "50c3303b52aaaaadcf11750e1a0afc905bdee0d6f75aa2f1febdd4416afe7fec",
+    "size": 206730,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/update-notifier/update-notifier-common_3.192.68.2_all.deb",
+    "version": "3.192.68.2"
   },
   "util-linux": {
     "arch": "amd64",

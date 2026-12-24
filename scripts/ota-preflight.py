@@ -81,7 +81,7 @@ def main():
         return 1
     if not check_python_packages(installed):
         return 1
-    if manifest["version"] == "1.25.80":
+    if manifest["version"] == "1.25.81":
         from updater.preflight_group import run
         if not manifest.get("platform") or not run(PAYLOAD.parent):
             return 1

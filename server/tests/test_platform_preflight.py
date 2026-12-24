@@ -113,8 +113,46 @@ def test_older_fwupd_and_version_locked_update_manager():
                  ("update-manager-core", "all"): ("1:24.04.9", "install ok installed"),
                  ("python3-update-manager", "all"): ("1:24.04.9", "install ok installed")}
     selected, blocked = hook.choose(policy, installed, compare)
-    assert not blocked and len(selected) == 5 and selected["libfwupd3"] is None
+    assert not blocked and len(selected) == 6
+    assert selected["libfwupd3"] is selected["libdrm-amdgpu1"] is None
     assert policy["fwupd"]["version"] == policy["libfwupd3"]["version"]
     assert policy["update-manager-core"]["version"] == policy["python3-update-manager"]["version"]
     del installed["fwupd", "amd64"]
     assert "libfwupd3" not in hook.choose(policy, installed, compare)[0]
+
+
+def test_headless_targets_and_holds():
+    policy = build.policy()
+    versions = {"tcpdump": "4.99.4-3ubuntu4", "ubuntu-pro-client": "37.2ubuntu~24.04.1",
+                "ubuntu-pro-client-l10n": "37.2ubuntu~24.04.1",
+                "update-notifier-common": "3.192.68build3"}
+    inventory = {(n, policy[n]["arch"]): (v, "install ok installed") for n, v in versions.items()}
+    assert hook.choose(policy, inventory, compare) == (versions, [])
+    name = "libdrm-amdgpu1"
+    inventory["fwupd", "amd64"] = ("1.9.27-0ubuntu1~24.04.1", "install ok installed")
+    inventory[name, "amd64"] = (policy[name]["version"], "install ok installed")
+    assert name not in hook.choose(policy, inventory, compare)[0]
+    inventory[name, "amd64"] = ("2.4.120-2build1", "hold ok installed")
+    selected, blocked = hook.choose(policy, inventory, compare)
+    assert blocked == [name] and name not in selected
+
+
+def test_solver_error_discloses_only_bounded_package_fields(tmp_path, monkeypatch):
+    rows = build.policy()
+    selected = {"fwupd": rows["fwupd"]["old"], "libfwupd3": None}
+    failure = subprocess.CalledProcessError(100, ["apt-get"],
+        " fwupd : Depends: libdrm-amdgpu1 (>= 2.4.73) but it is not installable\n"
+        " fwupd : Depends: https://sensitive.invalid/\n"
+        " other : Depends: never-log\n", " libfwupd3 : Breaks: foo:amd64 secret-text\n")
+    issues = hook.solver_review(failure, rows, selected)
+    assert [d["reason"] for d in issues] == ["APT Depends: libdrm-amdgpu1 (>= 2.4.73)", "APT Breaks: foo"]
+    assert issues[1]["installed"] == "absent"
+    monkeypatch.setattr(hook, "REVIEW", tmp_path / "review.json")
+    with pytest.raises(hook.ReviewRequired) as err:
+        hook.refuse(unified_os.save, {"version": build.VERSION, "update_id": "qa"},
+                    "dependency_review", list(selected), issues)
+    assert "fwupd APT Depends: libdrm-amdgpu1" in str(err.value)[:120]
+    assert json.loads(hook.REVIEW.read_bytes())["details"] == issues
+    assert "secret" not in hook.REVIEW.read_text()
+    assert not hook.solver_review(subprocess.CalledProcessError(100, [], " fwupd : Depends: https://x"),
+                                  rows, selected)
