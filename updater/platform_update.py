@@ -172,16 +172,31 @@ class ReviewRequired(RuntimeError):
     pass
 
 
-def refuse(save, manifest, state, blocked, details):
+def storage_shortage(selected):
+    # These signed payloads have no boot files, boot triggers or maintainer
+    # scripts. libheif1 activates ldconfig only. All other plans keep 512 MiB.
+    userspace = {"libheif1", "libheif-plugin-aomdec", "libheif-plugin-aomenc",
+                 "libheif-plugin-libde265", "tmux", "lshw", "pci.ids", "xxd", "patch", "wget", "eject"}
+    boot = 256 if selected.keys() <= userspace else 512
+    shortages = []
+    for path, required in (("/", 8192), ("/boot", boot), ("/var", 2048)):
+        free = shutil.disk_usage(path).free // 1024**2
+        if free < required:
+            shortages.append(f"{path} has {free} MiB free, needs {required} MiB")
+    return ". ".join(shortages)
+
+
+def refuse(save, manifest, state, blocked, details, shortage=""):
     save(REVIEW, dict(release=manifest["version"], update_id=manifest["update_id"],
-                      state=state, blocked=blocked, details=details), 0o644)
+                      state=state, blocked=blocked, details=details, shortage=shortage), 0o644)
     summary = ", ".join(blocked)
     if len(summary) > 165:
         summary = summary[:162].rsplit(", ", 1)[0] + "..."
     first = next((d for d in details if d["name"] in blocked), None)
     why = (f" {first['name']} {first['installed']} ({first['reason']}, minimum {first['minimum']}, "
            f"target {first['required']})") if first else ""
-    raise ReviewRequired(f"Platform review ({state}), {len(blocked)} blocked: {summary}.{why} Full report {REVIEW}")
+    message = f"{len(blocked)} blocked: {summary}.{why}" if blocked else shortage
+    raise ReviewRequired(f"Platform review ({state}) {message} Full report {REVIEW}")
 
 
 def solve(paths, rows, verify):
@@ -228,6 +243,7 @@ def execute(root, apply):
     rows = json.loads((directory / "platform.json").read_bytes())
     baseline, info, installed = oslayer.facts(directory)
     state = info["state"]
+    shortage = ""
     selected, blocked, deferred, details = {}, [], [], []
     if RECEIPT.exists() and json.loads(RECEIPT.read_bytes()).get("state") in ("repair_required", "in_progress"):
         raise RuntimeError("An interrupted platform transaction needs review before retrying")
@@ -247,8 +263,7 @@ def execute(root, apply):
             state = "deferred" if deferred else "current"
         elif not in_window():
             state = "maintenance_required"
-        elif any(shutil.disk_usage(d).free < mb * 1024**2 for d, mb in
-                 [("/", 8192), ("/boot", 512), ("/var", 2048)]):
+        elif (shortage := storage_shortage(selected)):
             state = "storage_required"
         elif not Path("/boot/vmlinuz-" + os.uname().release).exists():
             state = "unverified_boot"
@@ -262,7 +277,7 @@ def execute(root, apply):
     if state not in ("eligible", "current", "deferred"):
         # Fail at planning time, while services are still running. Do not
         # acknowledge a skipped platform transaction as an installation.
-        refuse(oslayer.save, manifest, state, blocked, details)
+        refuse(oslayer.save, manifest, state, blocked, details, shortage)
     paths = []
     prior = json.loads(PLAN.read_bytes()) if apply else {}
     chrome_pending = False

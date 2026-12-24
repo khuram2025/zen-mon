@@ -80,7 +80,7 @@ interface OsBaseline {
   security?: OsPackage[]
   updates?: OsPackage[]
   vendor?: OsPackage[]
-  preflight?: { release: string; state: string; blocked: string[]; details: OsReview[] }
+  preflight?: { release: string; state: string; shortage?: string; blocked: string[]; details: OsReview[] }
   maintenance?: { release: string; state: string; blocked: string[]; applied: string[]; details?: OsReview[] }
 }
 
@@ -140,6 +140,7 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
           {data.preflight && (
             <div role="alert" className="space-y-1 text-xs text-amber-400">
               <p>Last preflight for {data.preflight.release} stopped before installation · {data.preflight.state.replaceAll('_', ' ')}</p>
+              {data.preflight.shortage && <p>{data.preflight.shortage}</p>}
               {data.preflight.details.map(p => (
                 <p key={p.name + p.architecture}>{p.name} ({p.architecture}) · {p.reason} · installed {p.installed} · minimum {p.minimum ?? 'none'} · target {p.required}</p>
               ))}

@@ -91,3 +91,16 @@ def test_gate_stops_on_rejection(monkeypatch, tmp_path, capsys):
     assert run.call_count == 3
     err = capsys.readouterr().err
     assert "tmux" in err and "traceback" not in err
+
+
+def test_boot_reserve_for_userspace_only(monkeypatch):
+    usage = {"/": 12000, "/var": 12000, "/boot": 444}
+    monkeypatch.setattr(hook.shutil, "disk_usage", lambda p: Mock(free=usage[p] * 1024**2))
+    heif = {n: "old" for n in build.policy() if n.startswith("libheif")}
+    assert len(heif) == 4 and not hook.storage_shortage(heif)
+    for n in ["linux-image-generic", "initramfs-tools", "docker-ce", "unrecognized"]:
+        assert "/boot has 444 MiB free, needs 512 MiB" in hook.storage_shortage({**heif, n: "old"})
+    usage["/boot"] = 244
+    assert "needs 256 MiB" in hook.storage_shortage(heif)
+    usage["/"] = 2000
+    assert "needs 8192 MiB" in hook.storage_shortage(heif)
