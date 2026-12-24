@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Signed 1.25.79 offline maintenance hooks. Never reboot the host."""
+"""Signed 1.25.80 offline maintenance hooks. Never reboot the host."""
 import configparser
 from datetime import datetime
 import hashlib
@@ -17,6 +17,9 @@ STATE = Path("/var/lib/zenplus-updater")
 PLAN = STATE / "platform-plan.json"
 RECEIPT = STATE / "platform-result.json"
 CHROME = "google-chrome-stable"
+REVIEW = STATE / "platform-review.json"
+# Independent utilities only. No kernel, storage, database or shared library.
+OPTIONAL = frozenset({CHROME, "tmux", "byobu", "lshw", "pci.ids", "xxd", "patch", "wget", "eject"})
 CACHE = STATE / "vendor"
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root",
             "DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "l"}
@@ -70,7 +73,9 @@ def choose(rows, installed, compare):
     for name, row in rows.items():
         if row["old"] is not None or any(n == name for n, _ in installed):
             continue
-        if name.startswith("linux-firmware-"):
+        if name == "libfwupd3":
+            parent = "fwupd"
+        elif name.startswith("linux-firmware-"):
             parent = "linux-firmware"
         elif name.startswith("linux-headers-"):
             parent = "linux-headers-generic"
@@ -89,11 +94,11 @@ def docker_package(name):
 
 def partition(selected, blocked):
     """A held or unsupported member leaves the whole container runtime unchanged."""
-    if not any(docker_package(n) for n in blocked):
-        return selected, blocked, []
-    deferred = sorted({n for n in [*selected, *blocked] if docker_package(n)})
-    return ({n: v for n, v in selected.items() if not docker_package(n)},
-            [n for n in blocked if not docker_package(n)], deferred)
+    deferred = OPTIONAL.intersection(blocked)
+    if any(docker_package(n) for n in blocked):
+        deferred = deferred.union(n for n in [*selected, *blocked] if docker_package(n))
+    return ({n: v for n, v in selected.items() if n not in deferred},
+            sorted(set(blocked) - deferred), sorted(deferred))
 
 
 def describe(rows, installed, names, compare, blocked):
@@ -165,16 +170,65 @@ def check_services():
     raise RuntimeError("ClickHouse health check failed")
 
 
+class ReviewRequired(RuntimeError):
+    pass
+
+
+def storage_shortage(selected):
+    # These signed payloads have no boot files, boot triggers or maintainer
+    # scripts. libheif1 activates ldconfig only. All other plans keep 512 MiB.
+    userspace = {"libheif1", "libheif-plugin-aomdec", "libheif-plugin-aomenc",
+                 "libheif-plugin-libde265", "tmux", "lshw", "pci.ids", "xxd", "patch", "wget", "eject"}
+    boot = 256 if selected.keys() <= userspace else 512
+    shortages = []
+    for path, required in (("/", 8192), ("/boot", boot), ("/var", 2048)):
+        free = shutil.disk_usage(path).free // 1024**2
+        if free < required:
+            shortages.append(f"{path} has {free} MiB free, needs {required} MiB")
+    return ". ".join(shortages)
+
+
+def refuse(save, manifest, state, blocked, details, shortage=""):
+    save(REVIEW, dict(release=manifest["version"], update_id=manifest["update_id"],
+                      state=state, blocked=blocked, details=details, shortage=shortage), 0o644)
+    summary = ", ".join(blocked)
+    if len(summary) > 165:
+        summary = summary[:162].rsplit(", ", 1)[0] + "..."
+    first = next((d for d in details if d["name"] in blocked), None)
+    why = (f" {first['name']} {first['installed']} ({first['reason']}, minimum {first['minimum']}, "
+           f"target {first['required']})") if first else ""
+    message = f"{len(blocked)} blocked: {summary}.{why}" if blocked else shortage
+    raise ReviewRequired(f"Platform review ({state}) {message} Full report {REVIEW}")
+
+
+def solve(paths, rows, verify):
+    if not paths:
+        return []
+    result = command(*APT, "-s", "install", *paths.values())
+    verify(result, {n: rows[n]["version"] for n in paths})
+    return list(paths.values())
+
+
 def simulate(root, rows, selected, fetch, verify):
-    paths = []
+    paths = {}
     for name in sorted(selected):
         row = rows[name]
         file = chrome_file(row, fetch) if name == CHROME else root / "z-platform" / (name + ".deb")
         validate_file(file, name, row)
-        paths.append(str(file))
-    result = command(*APT, "-s", "install", *paths)
-    verify(result, {n: rows[n]["version"] for n in selected})
-    return paths
+        paths[name] = str(file)
+    try:
+        return solve(paths, rows, verify), set()
+    except subprocess.CalledProcessError as exc:
+        # Retry once for named, independent dependency failures. Never suppress
+        # integrity errors, a changed action list, or a failed second simulation.
+        if exc.returncode != 100:
+            raise
+        failed = set(re.findall(r"^ +([a-z0-9+.-]+)(?::amd64)? : (?:Pre)?Depends:",
+                                exc.stdout or "", re.M))
+        if not failed or not failed <= (OPTIONAL & paths.keys()):
+            raise
+        kept = {n: p for n, p in paths.items() if n not in failed}
+        return solve(kept, rows, verify), failed
 
 
 def execute(root, apply):
@@ -185,12 +239,13 @@ def execute(root, apply):
     import unified_os as oslayer
     manifest = json.loads((root / "manifest.json").read_bytes())
     directory = root / "code/updater/noble"
-    if (manifest["version"] != "1.25.79"
+    if (manifest["version"] != "1.25.80"
             or digest(directory / "platform.json") != manifest["platform"]["policy_sha256"]):
         raise ValueError("Unexpected platform policy")
     rows = json.loads((directory / "platform.json").read_bytes())
-    _, info, installed = oslayer.facts(directory)
+    baseline, info, installed = oslayer.facts(directory)
     state = info["state"]
+    shortage = ""
     selected, blocked, deferred, details = {}, [], [], []
     if RECEIPT.exists() and json.loads(RECEIPT.read_bytes()).get("state") in ("repair_required", "in_progress"):
         raise RuntimeError("An interrupted platform transaction needs review before retrying")
@@ -202,14 +257,15 @@ def execute(root, apply):
         blocked = hard
         if info["blocked"]:
             blocked = sorted(set(blocked + info["blocked"]))
+            details.extend(oslayer.package_review(baseline["packages"], installed,
+                                                  info["security"] + info["updates"], apt_pkg.version_compare))
         if blocked:
             state = "blocked"
         elif not selected:
             state = "deferred" if deferred else "current"
         elif not in_window():
             state = "maintenance_required"
-        elif any(shutil.disk_usage(d).free < mb * 1024**2 for d, mb in
-                 [("/", 8192), ("/boot", 512), ("/var", 2048)]):
+        elif (shortage := storage_shortage(selected)):
             state = "storage_required"
         elif not Path("/boot/vmlinuz-" + os.uname().release).exists():
             state = "unverified_boot"
@@ -223,11 +279,7 @@ def execute(root, apply):
     if state not in ("eligible", "current", "deferred"):
         # Fail at planning time, while services are still running. Do not
         # acknowledge a skipped platform transaction as an installation.
-        detail = "; ".join(f"{d['name']} installed {d['installed']} minimum {d['minimum']} target {d['required']} ({d['reason']})"
-                           for d in details if d["name"] in blocked)
-        if info.get("blocked"):
-            detail += " baseline holds or architecture: " + ", ".join(info["blocked"])
-        raise RuntimeError(f"Platform maintenance needs review ({state}) {detail}".rstrip())
+        refuse(oslayer.save, manifest, state, blocked, details, shortage)
     paths = []
     prior = json.loads(PLAN.read_bytes()) if apply else {}
     chrome_pending = False
@@ -237,19 +289,30 @@ def execute(root, apply):
             if not apply:
                 try:
                     chrome_file(rows[CHROME], True)
-                except subprocess.SubprocessError:
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                    if exc.cmd[0] != "/usr/bin/curl":
+                        raise
                     chrome_pending = True
             else:
                 chrome_pending = prior.get("chrome_pending", False)
             if chrome_pending:
-                raise RuntimeError("Chrome download unavailable. Retry in the maintenance window.")
-        paths = simulate(root, rows, selected, False, oslayer.verify_simulation)
+                del selected[CHROME]
+        paths, skipped = simulate(root, rows, selected, False, oslayer.verify_simulation)
+        for name in sorted(skipped | ({CHROME} if chrome_pending else set())):
+            selected.pop(name, None)
+            deferred.append(name)
+            row = describe(rows, installed, [name], apt_pkg.version_compare, [name])[0]
+            row["reason"] = "Vendor download unavailable" if chrome_pending and name == CHROME else "Unmet dependency"
+            details.append(row)
+        if not selected:
+            state = "deferred"
     record = dict(release=manifest["version"], update_id=manifest["update_id"],
                   state=state, selected=selected, blocked=deferred, details=details, chrome_pending=chrome_pending)
     if deferred:
-        print("Docker group deferred for review:", ", ".join(deferred))
+        print("Packages deferred for review:", ", ".join(deferred))
     if not apply:
         oslayer.save(PLAN, record, 0o600)
+        REVIEW.unlink(missing_ok=True)
         print("Platform plan", state, len(selected), "packages")
         return
     if prior != record:
@@ -293,4 +356,9 @@ if __name__ == "__main__":
     path = Path(__file__).resolve()
     if os.geteuid() or len(sys.argv) != 1 or path.name not in ("platform-plan.py", "platform-apply.py"):
         raise SystemExit("Requires the signed platform release")
-    execute(path.parents[1], path.name == "platform-apply.py")
+    try:
+        execute(path.parents[1], path.name == "platform-apply.py")
+    except (RuntimeError, ValueError) as exc:
+        raise SystemExit(str(exc)) from None
+    except subprocess.SubprocessError as exc:
+        raise SystemExit(f"Platform check failed in {Path(exc.cmd[0]).name}. Review package and service health.") from None

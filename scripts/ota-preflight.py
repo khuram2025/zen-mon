@@ -79,6 +79,12 @@ def main():
         raise ValueError("Signed manifest and payload version mismatch")
     if not check_database_window(manifest):
         return 1
+    if not check_python_packages(installed):
+        return 1
+    if manifest["version"] == "1.25.80":
+        from updater.preflight_group import run
+        if not manifest.get("platform") or not run(PAYLOAD.parent):
+            return 1
     # The API of this release refuses placeholder secrets. Refuse an appliance
     # that still has a placeholder datastore password (nothing changed yet, so
     # no rollback is needed) and replace a weak JWT secret before any service
@@ -88,9 +94,6 @@ def main():
         print(enforce(installed))
     except SecretFloorError as exc:
         print(str(exc), file=sys.stderr)
-        return 1
-    # Nothing has changed yet, so a refusal here needs no rollback.
-    if not check_python_packages(installed):
         return 1
     from updater.backup_transaction import begin_transaction
     begin_transaction(manifest['update_id'])

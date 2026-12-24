@@ -203,13 +203,15 @@ def main() -> None:
         steps = manifest.get("steps", [])
         if not steps or steps[0].get("script") != "code/scripts/ota-preflight.py":
             raise RuntimeError("required version preflight must be the first update step")
-        from scripts import node_security
+        from scripts import node_security, platform_release
+        if args.version == platform_release.VERSION:
+            steps = platform_release.checked_steps(steps, inventory)
+            manifest = dict(manifest, steps=steps)
         if tuple(map(int, args.version.split('.'))) >= tuple(map(int, node_security.RELEASE.split('.'))):
             node_security.verify_release(steps, inventory)
         from scripts import unified_release
         if tuple(map(int, args.version.split('.'))) >= unified_release.RELEASE:
             unified_release.verify_release(manifest, inventory)
-        from scripts import platform_release
         if args.version == platform_release.VERSION:
             platform_release.verify(manifest, inventory)
         schema_indices = [i for i, step in enumerate(steps)

@@ -173,6 +173,11 @@ def report():
         result = json.loads(platform_result.read_bytes())
         info["maintenance"] = {k: result[k] for k in ("release", "state", "blocked", "applied")}
         info["maintenance"]["details"] = result.get("details", [])
+    review_file = STATE / "platform-review.json"
+    if review_file.is_file():
+        failure = json.loads(review_file.read_bytes())
+        info["preflight"] = {k: failure[k] for k in ("release", "state", "blocked", "details")}
+        info["preflight"]["shortage"] = failure.get("shortage", "")
     vendor = []
     info["review"] = []
     if installed and (directory / "platform.json").is_file():
