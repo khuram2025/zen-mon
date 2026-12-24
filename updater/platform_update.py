@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Signed 1.25.80 offline maintenance hooks. Never reboot the host."""
+"""Signed 1.25.81 offline maintenance hooks. Never reboot the host."""
 import configparser
 from datetime import datetime
 import hashlib
@@ -73,7 +73,7 @@ def choose(rows, installed, compare):
     for name, row in rows.items():
         if row["old"] is not None or any(n == name for n, _ in installed):
             continue
-        if name == "libfwupd3":
+        if name in ("libfwupd3", "libdrm-amdgpu1"):
             parent = "fwupd"
         elif name.startswith("linux-firmware-"):
             parent = "linux-firmware"
@@ -198,7 +198,31 @@ def refuse(save, manifest, state, blocked, details, shortage=""):
     why = (f" {first['name']} {first['installed']} ({first['reason']}, minimum {first['minimum']}, "
            f"target {first['required']})") if first else ""
     message = f"{len(blocked)} blocked: {summary}.{why}" if blocked else shortage
+    if state == "dependency_review" and not blocked:
+        message = "APT could not resolve the offline package set. Check dpkg status and holds."
+    elif state == "dependency_review":
+        message = f"{blocked[0]} {first['reason']}. {len(blocked)} affected"
     raise ReviewRequired(f"Platform review ({state}) {message} Full report {REVIEW}")
+
+
+def solver_review(exc, rows, selected):
+    """Return one bounded reason per signed target. Never forward APT text."""
+    issues = {}
+    for line in ((exc.stdout or "") + "\n" + (exc.stderr or "")).splitlines():
+        match = re.match(
+            r"^ +([a-z0-9+.-]+)(?::amd64)? : (PreDepends|Depends|Breaks|Conflicts): "
+            r"([a-z0-9][a-z0-9+.-]{1,79})(?::(?:amd64|any))?(?= |$)"
+            r"(?: \(((?:>=|<=|=|>>|<<) [0-9][0-9A-Za-z.+:~-]{0,63})\))?", line)
+        if not match:
+            continue
+        name, relation, dependency, version = match.groups()
+        if name not in selected or name in issues:
+            continue
+        row = rows[name]
+        reason = f"APT {relation}: {dependency}" + (f" ({version})" if version else "")
+        issues[name] = dict(name=name, architecture=row["arch"], installed=selected[name] or "absent",
+                            minimum=row["old"], required=row["version"], reason=reason)
+    return list(issues.values())
 
 
 def solve(paths, rows, verify):
@@ -239,7 +263,7 @@ def execute(root, apply):
     import unified_os as oslayer
     manifest = json.loads((root / "manifest.json").read_bytes())
     directory = root / "code/updater/noble"
-    if (manifest["version"] != "1.25.80"
+    if (manifest["version"] != "1.25.81"
             or digest(directory / "platform.json") != manifest["platform"]["policy_sha256"]):
         raise ValueError("Unexpected platform policy")
     rows = json.loads((directory / "platform.json").read_bytes())
@@ -297,7 +321,15 @@ def execute(root, apply):
                 chrome_pending = prior.get("chrome_pending", False)
             if chrome_pending:
                 del selected[CHROME]
-        paths, skipped = simulate(root, rows, selected, False, oslayer.verify_simulation)
+        try:
+            paths, skipped = simulate(root, rows, selected, False, oslayer.verify_simulation)
+        except subprocess.CalledProcessError as exc:
+            if exc.cmd[0] != APT[0] or exc.returncode != 100:
+                raise
+            issues = solver_review(exc, rows, selected)
+            # Put the actionable reason first for executors with short error fields.
+            names = [item["name"] for item in issues]
+            refuse(oslayer.save, manifest, "dependency_review", names, issues + details)
         for name in sorted(skipped | ({CHROME} if chrome_pending else set())):
             selected.pop(name, None)
             deferred.append(name)
