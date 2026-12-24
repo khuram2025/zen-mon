@@ -1067,6 +1067,9 @@ def build_package(version: str, changelog: str, severity: str,
     # Before stop_services: the snapshot must capture which units were running.
     steps.append({"type": "run_hook", "script": "code/scripts/ota-snapshot-units.py", "timeout": 60})
 
+    if platform_policy:
+        steps = platform_release.bundle_preflight(steps)
+
     # Stop services before update
     steps.append({"type": "run_hook", "script": "code/scripts/ota-monitoring-maintenance.py", "timeout": 30})
     steps.append({"type": "stop_services", "services": ["zenplus-api", "zenplus-poller", "zenplus-netflow-collector", "zenplus-syslog",

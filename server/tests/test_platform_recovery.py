@@ -52,10 +52,11 @@ def test_no_mutation_if_snapshot_is_unusable(tmp_path, monkeypatch):
     directory = tmp_path / "code/updater/noble"
     directory.mkdir(parents=True)
     (directory / "platform.json").write_bytes(build.POLICY.read_bytes())
-    (tmp_path / "manifest.json").write_text(json.dumps({"version": build.VERSION, "platform": build.metadata()}))
+    (tmp_path / "manifest.json").write_text(json.dumps({"version": build.VERSION, "platform": build.metadata(), "update_id": "test"}))
     monkeypatch.setitem(__import__("sys").modules, "unified_os", unified_os)
     monkeypatch.setattr(hook, "RECEIPT", tmp_path / "receipt")
     monkeypatch.setattr(hook, "PLAN", tmp_path / "plan")
+    monkeypatch.setattr(hook, "REVIEW", tmp_path / "review")
     monkeypatch.setattr(unified_os, "facts", lambda _: ({}, {"state": "expired"}, {}))
     monkeypatch.setattr(hook, "simulate", Mock(side_effect=AssertionError("unexpected install")))
     with pytest.raises(RuntimeError, match="expired"):

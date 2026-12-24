@@ -449,7 +449,7 @@
   },
   "google-chrome-stable": {
     "arch": "amd64",
-    "old": "151.0.7922.71-1",
+    "old": "141.0.7390.122-1",
     "sha256": "41145cd1d7b45a1e6138cb5dd57af3ceadd500693c011638c9befc8be8cede84",
     "size": 151773312,
     "url": "https://dl.google.com/linux/chrome-stable/deb/pool/main/g/google-chrome-stable/google-chrome-stable_159.0.8154.112-1_amd64.deb",
@@ -1079,6 +1079,14 @@
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomenc_1.17.6-1ubuntu4.11_amd64.deb",
     "version": "1.17.6-1ubuntu4.11"
   },
+  "libheif-plugin-libde265": {
+    "arch": "amd64",
+    "old": "1.17.6-1ubuntu4.10",
+    "sha256": "5030ae364a9e1d247a8c9a8c72b717bb4210b80afcb305f6b2b75bcca1f9f785",
+    "size": 8170,
+    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-libde265_1.17.6-1ubuntu4.11_amd64.deb",
+    "version": "1.17.6-1ubuntu4.11"
+  },
   "libheif1": {
     "arch": "amd64",
     "old": "1.17.6-1ubuntu4.10",
@@ -1457,7 +1465,7 @@
   },
   "libsqlite3-0": {
     "arch": "amd64",
-    "old": "3.45.1-1ubuntu2.11",
+    "old": "3.45.1-1ubuntu2.8",
     "sha256": "37f8c86a04ede6f07344b78c1d8f49c5af06ceafd74f92f35e9db9275bef9ea4",
     "size": 703124,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sqlite3/libsqlite3-0_3.45.1-1ubuntu2.12_amd64.deb",
@@ -2425,7 +2433,7 @@
   },
   "tmux": {
     "arch": "amd64",
-    "old": "3.4-1ubuntu0.2",
+    "old": "3.4-1ubuntu0.1",
     "sha256": "b8ec20638d6e0cc851bdd0b93491f3548b12a4ec35ed34962a38c9ca77bdb655",
     "size": 480518,
     "url": "https://archive.ubuntu.com/ubuntu/pool/main/t/tmux/tmux_3.4-1ubuntu0.3_amd64.deb",

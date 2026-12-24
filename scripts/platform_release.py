@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 
-VERSION = "1.25.79"
+VERSION = "1.25.80"
 ROOT = Path(__file__).resolve().parents[1] / "updater"
 POLICY = ROOT / "noble/platform.json"
 PLAN = {"type": "run_hook", "script": "hooks/platform-plan.py", "timeout": 320}
@@ -36,7 +36,7 @@ def policy():
         elif (not v["url"].startswith(("https://archive.ubuntu.com/ubuntu/pool/", "https://security.ubuntu.com/ubuntu/pool/"))
               or v["version"] not in catalog.get(n, [])):
             raise ValueError("Package outside the approved Ubuntu snapshot " + n)
-    if (len(rows) != 318 or sum(v["old"] is None for v in rows.values()) != 23
+    if (len(rows) != 319 or sum(v["old"] is None for v in rows.values()) != 23
             or set(rows).intersection(json.loads((ROOT / "noble/policy.json").read_bytes())["packages"])):
         raise ValueError("Unexpected maintenance scope")
     return rows
@@ -61,6 +61,34 @@ def stage(directory):
     for step in (PLAN, APPLY):
         shutil.copyfile(ROOT / "platform_update.py", directory / step["script"])
     return metadata()
+
+
+def prefix():
+    from updater.preflight_group import CHECKS, FIRST
+    return [dict(FIRST, timeout=120), *[dict(type="run_hook", script=s, timeout=t) for s, t in CHECKS]]
+
+
+def bundle_preflight(steps):
+    from updater.preflight_group import FIRST
+    checks = prefix()
+    if steps[:len(checks)] != checks:
+        raise ValueError("Unexpected platform preflight sequence")
+    return [FIRST.copy(), *steps[len(checks):]]
+
+
+def checked_steps(steps, inventory):
+    from updater.preflight_group import FIRST
+    checks = prefix()
+    names = {s["script"] for s in checks}
+    for rel in ("scripts/ota-preflight.py", "updater/preflight_group.py", "scripts/ota-snapshot-units.py"):
+        if inventory.get("code/" + rel) != digest(ROOT.parent / rel):
+            raise ValueError("Preflight file missing or changed: " + rel)
+    if (len(steps) < 3 or steps[0] != FIRST
+            or steps[1] != dict(type="run_hook", script="code/scripts/ota-monitoring-maintenance.py", timeout=30)
+            or steps[2].get("type") != "stop_services"
+            or any(step.get("script") in names for step in steps[1:])):
+        raise ValueError("Missing, reordered or repeated platform preflight")
+    return checks + steps[1:]
 
 
 def verify(manifest, inventory):

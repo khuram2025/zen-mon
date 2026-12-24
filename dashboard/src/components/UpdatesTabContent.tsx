@@ -80,15 +80,17 @@ interface OsBaseline {
   security?: OsPackage[]
   updates?: OsPackage[]
   vendor?: OsPackage[]
+  preflight?: { release: string; state: string; blocked: string[]; details: OsReview[] }
   maintenance?: { release: string; state: string; blocked: string[]; applied: string[]; details?: OsReview[] }
 }
 
 function OsUpdatePanel({ data }: { data: OsBaseline }) {
   const review = [...(data.review ?? [])]
+  const pendingRows = [...(data.security ?? []), ...(data.updates ?? []), ...(data.vendor ?? [])]
   for (const row of data.maintenance?.details ?? []) {
-    const pending = data.vendor?.some(p => p.name === row.name && p.architecture === row.architecture && p.installed === row.installed)
+    const pending = pendingRows.some(p => p.name === row.name && p.architecture === row.architecture && p.installed === row.installed)
     if (pending && !review.some(p => p.name === row.name && p.architecture === row.architecture)) {
-      review.push({ ...row, reason: 'Deferred with Docker group' })
+      review.push(row)
     }
   }
   const assessed = Boolean(data.security && data.updates && !['expired', 'unsupported', 'unknown'].includes(data.state))
@@ -129,10 +131,18 @@ function OsUpdatePanel({ data }: { data: OsBaseline }) {
               {!['verified', 'current'].includes(data.maintenance.state) && (
                 <p className="text-amber-400" role="alert">
                   Review required · {data.maintenance.state.replaceAll('_', ' ')} {data.maintenance.blocked.join(', ')}
-                  {data.maintenance.state === 'deferred' && ' — Docker group unchanged. Resolve holds or compatibility requirements before the next signed maintenance release. Restarting alone cannot apply these packages.'}
+                  {data.maintenance.state === 'deferred' && ' — Listed packages stayed unchanged. Check the reasons below before the next signed release. Restarting alone cannot apply them.'}
                   {data.maintenance.state === 'blocked' && ' — Check installed versions, architecture and package holds before retrying with a compatible signed release.'}
                 </p>
               )}
+            </div>
+          )}
+          {data.preflight && (
+            <div role="alert" className="space-y-1 text-xs text-amber-400">
+              <p>Last preflight for {data.preflight.release} stopped before installation · {data.preflight.state.replaceAll('_', ' ')}</p>
+              {data.preflight.details.map(p => (
+                <p key={p.name + p.architecture}>{p.name} ({p.architecture}) · {p.reason} · installed {p.installed} · minimum {p.minimum ?? 'none'} · target {p.required}</p>
+              ))}
             </div>
           )}
           {!!review.length && (

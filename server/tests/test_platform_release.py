@@ -22,8 +22,8 @@ def test_window_is_opt_in_and_bounded():
 
 def test_only_qualified_upgrades_and_matching_kernel_dependencies():
     policy = build.policy()
-    assert len(policy) == 318
-    assert sum(v["old"] is not None for v in policy.values()) == 295
+    assert len(policy) == 319
+    assert sum(v["old"] is not None for v in policy.values()) == 296
     assert build.CHROME in policy
     # Use monotone synthetic versions. Real installs compare using apt_pkg.
     rows = {k: dict(v, old="1" if v["old"] else None, version="2") for k, v in policy.items()}
