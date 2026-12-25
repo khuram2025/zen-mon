@@ -370,6 +370,10 @@ func TestUploadWorkerCloseCancellationSafety(t *testing.T) {
 		worker.SetUploader(drainer)
 		worker.SetEnabled(true)
 		awaitSignal(t, started, "blocking drain start")
+		// Leave a wake pending behind the blocked drain (as SetUploader and
+		// SetEnabled can in production). A closed worker must not start another
+		// drain for it; the drainer above panics on a second call.
+		worker.Wake()
 
 		closed := make(chan struct{})
 		go func() {
@@ -378,6 +382,9 @@ func TestUploadWorkerCloseCancellationSafety(t *testing.T) {
 		}()
 		awaitSignal(t, cancelled, "drain context cancellation")
 		awaitSignal(t, closed, "worker close")
+		if calls, _, _ := drainer.snapshot(); calls != 1 {
+			t.Fatalf("drain calls = %d, want 1 (no drain may start after Close)", calls)
+		}
 	})
 
 	t.Run("full outcome channel", func(t *testing.T) {
