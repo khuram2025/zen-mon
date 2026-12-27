@@ -168,7 +168,8 @@ func (w *uploadWorker) nextCatchUpDelay() time.Duration {
 func (w *uploadWorker) beginDrain(generation uint64) (context.Context, context.CancelFunc, bool) {
 	drainCtx, cancel := context.WithCancel(w.ctx)
 	w.mu.Lock()
-	if w.generation != generation {
+	// A queued wake and shutdown can both be ready in run's select.
+	if w.ctx.Err() != nil || w.generation != generation {
 		w.mu.Unlock()
 		cancel()
 		return nil, nil, false
