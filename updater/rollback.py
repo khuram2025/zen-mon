@@ -29,7 +29,13 @@ ZENPLUS_DIR = Path("/opt/zenplus")
 # docker-compose.yml, so rollback could combine old API code with new support or
 # container configuration.
 BACKUP_MANAGED_ROOTS = (*DEFAULT_MANAGED_ROOTS, "bin")
-BACKUP_MANAGED_FILES = DEFAULT_MANAGED_FILES
+# These four files are deployed together. Leave installer history, local
+# trust anchors, image files and enrollment material outside the rollback.
+SENSOR_RELEASE_FILES = tuple(
+    "artifacts/sensors/bin/linux-amd64/" + name
+    for name in ("zenplus-sensor", "zenplus-sensor.sha256", "manifest.json", "manifest.json.sig")
+)
+BACKUP_MANAGED_FILES = (*DEFAULT_MANAGED_FILES, *SENSOR_RELEASE_FILES)
 BACKUP_TARGETS = [*BACKUP_MANAGED_ROOTS, *BACKUP_MANAGED_FILES]
 
 # These paths contain appliance-local state and are neither replaced nor rolled

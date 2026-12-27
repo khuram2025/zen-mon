@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Signed first-step version gate, including appliances running older updaters."""
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +72,28 @@ def check_database_window(manifest, restart=Path("/run/reboot-required")):
     return True
 
 
+def check_agent_store(installed, release, manifest):
+    """Reject a conflicting immutable package before any service outage."""
+    package = manifest.get("linux_agent_package")
+    if not package:
+        return
+    name = package["file_name"]
+    if not re.fullmatch(r"zenplus-agent-\d+\.\d+\.\d+\.tar\.gz", name):
+        raise ValueError("Invalid Linux agent package name")
+    store = installed / "artifacts/agents/linux"
+    for item in (name, name + ".sig"):
+        incoming = release / "linux-agent" / item
+        published = store / item
+        if incoming.is_symlink() or not incoming.is_file():
+            raise ValueError("Missing signed Linux agent package or signature")
+        if published.is_symlink() or (published.exists() and not published.is_file()):
+            raise ValueError("Invalid Linux agent store entry")
+        if published.exists():
+            with incoming.open("rb") as src, published.open("rb") as dest:
+                if hashlib.file_digest(src, "sha256").digest() != hashlib.file_digest(dest, "sha256").digest():
+                    raise ValueError(f"Linux agent conflict for {item}. Publish a new agent version.")
+
+
 def main():
     installed = Path(os.environ.get("ZENPLUS_DIR", "/opt/zenplus"))
     manifest = json.loads((PAYLOAD.parent / "manifest.json").read_text())
@@ -77,11 +101,12 @@ def main():
     validate_transition(manifest, current)
     if (PAYLOAD / ".version").read_text().splitlines()[0].strip() != manifest["version"]:
         raise ValueError("Signed manifest and payload version mismatch")
+    check_agent_store(installed, PAYLOAD.parent, manifest)
     if not check_database_window(manifest):
         return 1
     if not check_python_packages(installed):
         return 1
-    if manifest["version"] == "1.25.82":
+    if manifest["version"] == "1.25.83":
         from updater.preflight_group import run
         if not manifest.get("platform") or not run(PAYLOAD.parent):
             return 1
