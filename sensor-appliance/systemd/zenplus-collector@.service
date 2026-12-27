@@ -2,6 +2,7 @@
 Description=ZenPlus site collector %i
 After=network-online.target zenplus-sensor.service
 PartOf=zenplus-sensor.service
+ConditionPathExists=/etc/zenplus-sensor/sensor.env
 StartLimitIntervalSec=0
 
 [Service]
@@ -30,5 +31,3 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 LimitNOFILE=8192
 TasksMax=512
 MemoryMax=768M
-[Install]
-WantedBy=multi-user.target
