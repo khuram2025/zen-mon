@@ -82,7 +82,7 @@ virt-customize -a "$WORK_QCOW2" \
   --run-command 'chown root:zenplus-sensor /etc/zenplus-sensor/sensor.env.example' \
   --run-command 'chmod 0640 /etc/zenplus-sensor/sensor.env.example' \
   --run-command 'chmod 0700 /var/lib/zenplus-sensor/collector' \
-  --run-command 'for role in interfaces discovery agents apm netflow sflow syslog traps ncm; do systemctl enable "zenplus-collector@$role.service" || exit 1; done' \
+  --run-command 'for role in interfaces discovery agents apm netflow sflow syslog traps ncm; do rm -f "/etc/systemd/system/multi-user.target.wants/zenplus-collector@$role.service" && systemctl add-wants zenplus-sensor.service "zenplus-collector@$role.service" || exit 1; done' \
   --run-command 'systemctl enable cloud-init.service cloud-config.service cloud-final.service || true' \
   --run-command 'cloud-init clean --logs || true'
 
