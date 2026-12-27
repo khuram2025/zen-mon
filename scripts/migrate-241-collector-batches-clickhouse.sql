@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS collector_batches (
+CREATE TABLE IF NOT EXISTS zenplus.collector_batches (
     site_id UUID,
     sensor_id UUID,
     role LowCardinality(String),

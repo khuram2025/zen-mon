@@ -1,8 +1,8 @@
 -- A site must explicitly enable native reporting. The controller validates all device IDs.
-ALTER TABLE collector_batches ADD COLUMN IF NOT EXISTS project UInt8 DEFAULT 0;
-ALTER TABLE collector_batches MODIFY SETTING non_replicated_deduplication_window=20000;
+ALTER TABLE zenplus.collector_batches ADD COLUMN IF NOT EXISTS project UInt8 DEFAULT 0;
+ALTER TABLE zenplus.collector_batches MODIFY SETTING non_replicated_deduplication_window=20000;
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS collector_interface_mv TO snmp_if_metrics AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS zenplus.collector_interface_mv TO zenplus.snmp_if_metrics AS
 WITH JSONExtractRaw(item,'data') AS d
 SELECT toUUIDOrZero(JSONExtractString(d,'device')) AS device_id,
     toUInt32(JSONExtractUInt(d,'index')) AS if_index,
@@ -16,20 +16,20 @@ SELECT toUUIDOrZero(JSONExtractString(d,'device')) AS device_id,
     toUInt8(JSONExtractUInt(d,'oper')) AS oper_status,
     JSONExtractFloat(d,'in_bps') AS in_bps, JSONExtractFloat(d,'out_bps') AS out_bps,
     toString(sensor_id) AS poller_id
-FROM collector_batches ARRAY JOIN JSONExtractArrayRaw(records) AS item
+FROM zenplus.collector_batches ARRAY JOIN JSONExtractArrayRaw(records) AS item
 WHERE project=1 AND role='interfaces' AND JSONHas(d,'in_bps') AND JSONHas(d,'out_bps');
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS collector_trap_mv TO snmp_traps AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS zenplus.collector_trap_mv TO zenplus.snmp_traps AS
 WITH JSONExtractRaw(item,'data') AS d, JSONExtractString(item,'source') AS ip
 SELECT toUUIDOrNull(JSONExtractString(d,'device')) AS device_id,
     toIPv4OrZero(ip) AS source_ip, ip AS source_ip_text,
     JSONExtractString(d,'trap') AS trap_oid, JSONExtractRaw(d,'oids') AS bindings,
     'info' AS severity, 'Remote SNMP trap' AS message,
     toDateTime64(JSONExtractUInt(item,'at'),3,'UTC') AS timestamp, toString(sensor_id) AS poller_id
-FROM collector_batches ARRAY JOIN JSONExtractArrayRaw(records) AS item
+FROM zenplus.collector_batches ARRAY JOIN JSONExtractArrayRaw(records) AS item
 WHERE project=1 AND role='traps';
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS collector_flow_mv TO flow_records AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS zenplus.collector_flow_mv TO zenplus.flow_records AS
 WITH JSONExtractRaw(item,'data') AS d, JSONExtractString(item,'source') AS exporter,
     JSONExtractString(d,'src') AS src, JSONExtractString(d,'dst') AS dst
 SELECT toDateTime64(JSONExtractUInt(item,'at'),3,'UTC') AS timestamp, received_at,
@@ -53,5 +53,5 @@ SELECT toDateTime64(JSONExtractUInt(item,'at'),3,'UTC') AS timestamp, received_a
     JSONExtractUInt(d,'flags') AS tcp_flags,
     JSONExtractUInt(d,'tos') AS tos,
     least(input_if,65535) AS input_snmp, least(output_if,65535) AS output_snmp
-FROM collector_batches ARRAY JOIN JSONExtractArrayRaw(records) AS item
+FROM zenplus.collector_batches ARRAY JOIN JSONExtractArrayRaw(records) AS item
 WHERE project=1 AND role IN ('sflow','netflow');
