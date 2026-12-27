@@ -197,6 +197,8 @@ def create_app() -> FastAPI:
     app.include_router(sensors_admin_api.router, prefix="/api/v1")
     app.include_router(sensors_admin_api.sites_router, prefix="/api/v1")
     app.include_router(sensor_api.router, prefix="/api/v1")
+    from app.api.v1 import collector
+    app.include_router(collector.router, prefix="/api/v1")
     app.include_router(agents_runtime_api.router, prefix="/api/v1")
     app.include_router(servers_admin_api.router, prefix="/api/v1", dependencies=[policy("servers")])
     app.include_router(servers_admin_api.policies_router, prefix="/api/v1", dependencies=[policy("servers")])

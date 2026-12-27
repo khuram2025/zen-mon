@@ -355,6 +355,17 @@ func TestUploadWorkerContinuesAfterNonRetryableAndSchedulesNextDue(t *testing.T)
 }
 
 func TestUploadWorkerCloseCancellationSafety(t *testing.T) {
+	t.Run("queued wake after cancellation", func(t *testing.T) {
+		worker := newUploadWorker(context.Background(), openUploadWorkerStore(t))
+		defer worker.Close()
+		_, _, _, generation := worker.snapshot()
+		worker.cancel()
+		if _, cancel, ok := worker.beginDrain(generation); ok {
+			cancel()
+			t.Fatal("drain started after shutdown")
+		}
+	})
+
 	t.Run("active drain", func(t *testing.T) {
 		store := openUploadWorkerStore(t)
 		started := make(chan struct{})

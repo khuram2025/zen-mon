@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -406,6 +407,15 @@ func main() {
 	}
 	c := &client{baseURL: strings.TrimRight(cfg.serverURL, "/"), httpClient: httpClient, state: st}
 
+	if role := os.Getenv("ZENPLUS_COLLECTOR_ROLE"); role != "" {
+		if st.SensorID == "" || st.APIKey == "" || st.AuthorizationBlocked {
+			logger.Fatal("waiting for authorized sensor identity")
+		}
+		if err := runRole(cfg, c, role); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	}
 	if st.SensorID == "" || st.APIKey == "" {
 		if cfg.enrollmentToken == "" {
 			logger.Fatal("missing enrollment token and no saved sensor credentials")
@@ -753,10 +763,23 @@ func (e *responseError) Error() string {
 
 func (c *client) doJSON(ctx context.Context, method, path string, body any, out any, etag string) error {
 	var reader io.Reader
+	compressed := false
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
 			return err
+		}
+		if _, ok := body.(block); ok && len(data) > 8192 {
+			var buf bytes.Buffer
+			z, _ := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+			if _, err = z.Write(data); err != nil {
+				return err
+			}
+			if err = z.Close(); err != nil {
+				return err
+			}
+			data = buf.Bytes()
+			compressed = true
 		}
 		reader = bytes.NewReader(data)
 	}
@@ -765,6 +788,9 @@ func (c *client) doJSON(ctx context.Context, method, path string, body any, out 
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if compressed {
+		req.Header.Set("Content-Encoding", "gzip")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

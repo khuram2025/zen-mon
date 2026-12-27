@@ -44,6 +44,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.client_ip import client_ip
+from app.services.collector_origin import verified_origin
 from app.core.database import POOL_SIZE, get_db, get_clickhouse_client
 from app.schemas.agent import (
     AgentCommandPoll,
@@ -560,6 +561,7 @@ async def _enroll_pending_agent(
     data: AgentEnrollRequest,
     client_ip: Optional[str],
     db: AsyncSession,
+    collector_site: Optional[UUID] = None,
 ) -> AgentEnrollResponse:
     if not data.pending_secret:
         raise HTTPException(400, "pending_secret required when enrollment_token is omitted")
@@ -577,15 +579,15 @@ async def _enroll_pending_agent(
             text("""INSERT INTO agents
                       (agent_uid, hostname, platform, version, install_id,
                        policy_id, pending_secret_hash, authorization_source,
-                       status, current_version, last_ip)
+                       status, current_version, last_ip, site_id)
                     VALUES (:uid, :hn, :plat, :v, :iid,
                             :pol, :pending, 'pending',
-                            'enrolling', :v, :ip)
+                            'enrolling', :v, :ip, :site)
                     RETURNING id"""),
             {
                 "uid": agent_uid, "hn": data.hostname, "plat": data.platform,
                 "v": data.version, "iid": data.install_id, "pol": policy_id,
-                "pending": pending_hash, "ip": client_ip,
+                "pending": pending_hash, "ip": client_ip, "site": collector_site,
             },
         )).first()
         await db.commit()
@@ -595,6 +597,8 @@ async def _enroll_pending_agent(
         )
 
     current = dict(current)
+    if collector_site and current.get("site_id") and current["site_id"] != collector_site:
+        raise HTTPException(403, "Agent belongs to another site")
     stored_pending = current.get("pending_secret_hash")
     if not stored_pending or not hmac.compare_digest(str(stored_pending), pending_hash):
         # A cloned installation keeps reporting the template's agent_uid until
@@ -734,11 +738,16 @@ async def enroll(
     db: AsyncSession = Depends(get_db),
 ):
     """Register pending, or exchange authorization for a long-lived API key."""
-    client_ip = _client_ip(request)
+    client_ip = await verified_origin(request, db, _client_ip(request))
     agent_uid = data.agent_uid.strip()
     enrollment_token = (data.enrollment_token or "").strip()
     if not enrollment_token:
+        site = getattr(request.state, "collector_site_id", None)
+        if site:
+            return await _enroll_pending_agent(data, client_ip, db, site)
         return await _enroll_pending_agent(data, client_ip, db)
+    if getattr(request.state, "collector_site_id", None):
+        raise HTTPException(403, "Use pending enrollment through a collector")
     tok, _first_claim = await _claim_enrollment_token(
         db,
         token_hash=_sha256(enrollment_token),
@@ -926,7 +935,7 @@ async def heartbeat(
     authorization: str = Header(default=""),
 ):
     agent = await _authenticate(x_agent_id, _strip_bearer(authorization), db)
-    client_ip = _client_ip(request)
+    client_ip = await verified_origin(request, db, _client_ip(request), agent)
     capabilities = (
         _capability_list(data.capabilities)
         if data.capabilities is not None
