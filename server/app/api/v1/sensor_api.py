@@ -712,6 +712,10 @@ async def _config_etag(sensor_id: UUID, db: AsyncSession) -> str:
         "service_checks": [dict(row) for row in service_checks],
         "probe_trust": await load_probe_trust(db),
     }
+    from app.services.collector_addresses import aliases_for_sensor
+    aliases = await aliases_for_sensor(db, sensor_id)
+    if aliases:
+        material["site_addresses"] = aliases
     # Added only when this sensor has entries, so existing ETags stay as they are.
     host_overrides = host_overrides_payload((await load_host_overrides(db))["entries"], sensor_id)
     if host_overrides:
@@ -773,6 +777,8 @@ async def get_config(
     from app.services.sensor_service_checks import service_auth_config
     snmp = await sensor_snmp_config(sensor["id"], db)
     probe_trust = await load_probe_trust(db)
+    from app.services.collector_addresses import aliases_for_sensor
+    aliases = await aliases_for_sensor(db, sensor["id"])
     return ConfigResponse(
         probe_trust=probe_trust,
         host_overrides=host_overrides_payload((await load_host_overrides(db))["entries"], sensor["id"]),
@@ -781,7 +787,7 @@ async def get_config(
         sensor_name=sensor["name"],
         devices=[
             ConfigDevice(
-                id=str(d["id"]), hostname=d["hostname"], ip_address=d["ip_address"],
+                id=str(d["id"]), hostname=d["hostname"], ip_address=aliases.get(str(d["ip_address"]),d["ip_address"]),
                 ping_enabled=bool(d["ping_enabled"]),
                 ping_interval=d.get("ping_interval") or 60,
                 snmp_enabled=bool(d.get("snmp_enabled") or False),

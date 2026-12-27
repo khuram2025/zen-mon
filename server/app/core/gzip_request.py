@@ -30,7 +30,9 @@ class GzipRequestMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if (
             scope.get("type") != "http"
-            or not scope.get("path", "").startswith(AGENT_PATH_PREFIX)
+            or not (scope.get("path", "").startswith(AGENT_PATH_PREFIX) or
+                    (scope.get("path", "").startswith("/api/v1/sensor/collector/") and
+                     scope.get("path", "").endswith("/results")))
             or _header(scope, b"content-encoding").strip().lower() != b"gzip"
         ):
             await self.app(scope, receive, send)

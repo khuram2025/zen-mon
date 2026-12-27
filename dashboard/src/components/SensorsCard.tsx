@@ -1,6 +1,7 @@
 import { regionalDate } from '@/lib/regionalTime'
 import { Link } from 'react-router-dom'
 import { SensorSiteEditor } from '@/components/SensorSiteEditor'
+import { CollectorPanel } from '@/components/CollectorPanel'
 /**
  * SensorsCard — admin UI for remote sensors (Phase 1).
  *
@@ -1087,6 +1088,7 @@ export function SensorDetailDialog({
         <div className="my-4 border-t border-border" />
 
         <SensorSiteEditor key={sensor.id} sensor={sensor} onChanged={onChanged} />
+        {sensor.site_id && <CollectorPanel key={sensor.site_id} site={sensor.site_id} />}
         <div>
           <div className="mb-2 flex items-center justify-between gap-3">
             <div>
