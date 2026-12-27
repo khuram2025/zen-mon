@@ -8,8 +8,8 @@ registers it on the next package listing (``sync_agent_packages``).
 Published bytes for a version are immutable: when the store already holds a
 file under that name it is kept, whatever this release carries, because a
 replaced file would be quarantined and the package withdrawn. Older versions
-stay published. Never fails the update for a package problem; the appliance
-works without it and the Linux install script reports the missing package.
+stay published. Signed releases refuse conflicting builds during preflight.
+A publication error fails the hook so the updater can initiate recovery.
 """
 
 from __future__ import annotations
