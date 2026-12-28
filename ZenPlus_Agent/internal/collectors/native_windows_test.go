@@ -93,7 +93,9 @@ func TestCountEventsMatchesGetWinEvent(t *testing.T) {
 	filters := []config.EventLogFilter{{Channel: "System", Levels: []string{"Information"}}}
 	cfg := config.Default().Collectors.EventLog
 	cfg.Filters = &filters
-	cfg.LookbackMinutes = 24 * 60
+	// A circular System log can evict its oldest records while the second
+	// reader runs. Stay within recent history on busy hosts.
+	cfg.LookbackMinutes = 30
 	queries, err := eventLogQueries(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -101,13 +103,13 @@ func TestCountEventsMatchesGetWinEvent(t *testing.T) {
 	// Both readers must see the same interval, even on a busy Windows host.
 	// Relative lookbacks advance during the native scan and PowerShell startup.
 	end := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
-	start := end.Add(-24 * time.Hour).Format(time.RFC3339)
+	start := end.Add(-time.Duration(cfg.LookbackMinutes) * time.Minute).Format(time.RFC3339)
 	stop := end.Format(time.RFC3339)
 	q := queries[0]
-	q.XPaths[0] = strings.Replace(q.XPaths[0], "timediff(@SystemTime) <= 86400000",
+	q.XPaths[0] = strings.Replace(q.XPaths[0], "timediff(@SystemTime) <= 1800000",
 		"@SystemTime >= '"+start+"' and @SystemTime <= '"+stop+"'", 1)
 	if !strings.Contains(q.XPaths[0], start) {
-		t.Fatal("expected a 24-hour event filter")
+		t.Fatal("expected a 30-minute event filter")
 	}
 	count, sample, err := countEvents(q)
 	if err != nil {
