@@ -153,7 +153,9 @@ func TestFimBaselineIsSilentThenEveryChangeIsReported(t *testing.T) {
 	// Permissions (os.Chmod changes only the read-only attribute on Windows;
 	// the DACL digest is checked there by the Windows validation).
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(filepath.Join(h.dir, "renamed.txt"), 0o600); err != nil {
+		// With a private umask the file already has mode 0600. Remove
+		// owner write permission so this always exercises a real change.
+		if err := os.Chmod(filepath.Join(h.dir, "renamed.txt"), 0o400); err != nil {
 			t.Fatal(err)
 		}
 		h.w.paths = append(h.w.paths, filepath.Join(h.dir, "renamed.txt"))

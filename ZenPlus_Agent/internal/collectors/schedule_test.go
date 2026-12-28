@@ -19,6 +19,22 @@ func TestDueHonoursInterval(t *testing.T) {
 	}
 }
 
+func TestDueAllowsBoundedTickJitterWithoutAdvancingSchedule(t *testing.T) {
+	ResetSchedule()
+	start := time.Unix(1000, 0)
+	for _, ms := range []int{0, 29960, 59980, 89800} {
+		if !due("cpu", 30, start.Add(time.Duration(ms)*time.Millisecond)) {
+			t.Fatalf("missed CPU tick at %d ms", ms)
+		}
+	}
+	if due("cpu", 30, start.Add(119600*time.Millisecond)) {
+		t.Fatal("early runs accumulated into an early sample")
+	}
+	if !due("cpu", 30, start.Add(120*time.Second)) {
+		t.Fatal("missed scheduled sample")
+	}
+}
+
 func TestDueZeroIntervalRunsEveryTick(t *testing.T) {
 	ResetSchedule()
 	now := time.Now().UTC()

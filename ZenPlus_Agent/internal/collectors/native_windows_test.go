@@ -93,19 +93,31 @@ func TestCountEventsMatchesGetWinEvent(t *testing.T) {
 	filters := []config.EventLogFilter{{Channel: "System", Levels: []string{"Information"}}}
 	cfg := config.Default().Collectors.EventLog
 	cfg.Filters = &filters
-	cfg.LookbackMinutes = 24 * 60
+	// A circular System log can evict its oldest records while the second
+	// reader runs. Stay within recent history on busy hosts.
+	cfg.LookbackMinutes = 30
 	queries, err := eventLogQueries(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	count, sample, err := countEvents(queries[0])
+	// Both readers must see the same interval, even on a busy Windows host.
+	// Relative lookbacks advance during the native scan and PowerShell startup.
+	end := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
+	start := end.Add(-time.Duration(cfg.LookbackMinutes) * time.Minute).Format(time.RFC3339)
+	stop := end.Format(time.RFC3339)
+	q := queries[0]
+	q.XPaths[0] = strings.Replace(q.XPaths[0], "timediff(@SystemTime) <= 1800000",
+		"@SystemTime >= '"+start+"' and @SystemTime <= '"+stop+"'", 1)
+	if !strings.Contains(q.XPaths[0], start) {
+		t.Fatal("expected a 30-minute event filter")
+	}
+	count, sample, err := countEvents(q)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var psCount int
-	powerShellJSON(t, `@(Get-WinEvent -FilterHashtable @{LogName='System';Level=4;StartTime=(Get-Date).AddMinutes(-1440)} -ErrorAction SilentlyContinue).Count | ConvertTo-Json`, &psCount)
-	// New events can arrive between the two reads.
-	if count < psCount-5 || count > psCount+5 {
+	powerShellJSON(t, `@(Get-WinEvent -FilterHashtable @{LogName='System';Level=4;StartTime=[datetime]'`+start+`';EndTime=[datetime]'`+stop+`'} -ErrorAction SilentlyContinue).Count | ConvertTo-Json`, &psCount)
+	if count != psCount {
 		t.Fatalf("native count %d, Get-WinEvent count %d", count, psCount)
 	}
 	if count > 0 && (len(sample) == 0 || len(sample) > eventLogSampleIDs) {

@@ -96,8 +96,18 @@ func due(name string, interval int, now time.Time) bool {
 	defer lastRun.Unlock()
 	last, seen := lastRun.at[name]
 	// Fire on the first tick so a freshly started agent reports immediately.
-	if seen && now.Sub(last) < time.Duration(interval)*time.Second {
-		return false
+	if seen {
+		// A tick delayed by an upload can be followed by an on-time tick
+		// just short of the nominal interval. Do not skip a whole cycle.
+		period := time.Duration(interval) * time.Second
+		deadline := last.Add(period)
+		if now.Before(deadline) {
+			if deadline.Sub(now) > min(period/100, 250*time.Millisecond) {
+				return false
+			}
+			// Carry the nominal deadline forward so early ticks cannot compound.
+			now = deadline
+		}
 	}
 	lastRun.at[name] = now
 	return true
