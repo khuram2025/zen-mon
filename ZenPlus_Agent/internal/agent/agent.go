@@ -675,7 +675,16 @@ func marshalCollection(batch model.Batch, limit int) ([]byte, error) {
 	return json.Marshal(batch)
 }
 
+// Pending enrollment has no stable server identity. Do not consume event
+// cursors or queue batches that will be rejected on the first replay.
+func canCollectHost(enrollment enroll.Result) bool {
+	return enrollment.Enrolled && enrollment.Identity.AgentID != "" && enrollment.Identity.ServerID != ""
+}
+
 func runCollection(ctx context.Context, cfg config.Config, paths runtime.Paths, store *spool.Store, status *model.Status, enrollment enroll.Result, logf func(string, ...any)) {
+	if !canCollectHost(enrollment) {
+		return
+	}
 	timeout := config.Duration(cfg.CollectorTimeoutSeconds, 20*time.Second)
 	collectCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
