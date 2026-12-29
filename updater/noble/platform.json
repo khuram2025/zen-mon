@@ -170,10 +170,10 @@
   "curl": {
     "arch": "amd64",
     "old": "8.5.0-2ubuntu10.16",
-    "sha256": "b981dd27b940902363c8d29a508971b0158e910c80600fed8b4067bad7c52faa",
+    "sha256": "ac351cbca924ab43c2cb4fe30a56a2d7e7709c616d5978849ecdcec3345fcf70",
     "size": 226490,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/curl/curl_8.5.0-2ubuntu10.17_amd64.deb",
-    "version": "8.5.0-2ubuntu10.17"
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/c/curl/curl_8.5.0-2ubuntu10.18_amd64.deb",
+    "version": "8.5.0-2ubuntu10.18"
   },
   "dbus": {
     "arch": "amd64",
@@ -730,42 +730,42 @@
   "libc-bin": {
     "arch": "amd64",
     "old": "2.39-0ubuntu8.12",
-    "sha256": "12b06e00f91375635149b5f6a20da4bb85da6f916a57128dbb429653764fb18b",
-    "size": 681618,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-bin_2.39-0ubuntu8.13_amd64.deb",
-    "version": "2.39-0ubuntu8.13"
+    "sha256": "0e0338d2f768c6956f36de80d2687a78f383039aed87858460480026529e712b",
+    "size": 681732,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/libc-bin_2.39-0ubuntu8.14_amd64.deb",
+    "version": "2.39-0ubuntu8.14"
   },
   "libc-dev-bin": {
     "arch": "amd64",
     "old": "2.39-0ubuntu8.12",
-    "sha256": "f7b3bfd606da7458d889cb98b87741bf24e436b379c666c221ea01ddb7abdc76",
+    "sha256": "432948a6c0af8e7fb8b08a6b1452fd6a26cfbcd95efdadd9a960e566bddbb749",
     "size": 20426,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-dev-bin_2.39-0ubuntu8.13_amd64.deb",
-    "version": "2.39-0ubuntu8.13"
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/libc-dev-bin_2.39-0ubuntu8.14_amd64.deb",
+    "version": "2.39-0ubuntu8.14"
   },
   "libc-devtools": {
     "arch": "amd64",
     "old": "2.39-0ubuntu8.12",
-    "sha256": "c3dd02acf8a2d9ba8644eabe4cea4382a607dd208706bccf72c1e1d1e730c6f5",
-    "size": 29348,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc-devtools_2.39-0ubuntu8.13_amd64.deb",
-    "version": "2.39-0ubuntu8.13"
+    "sha256": "36077b57341eb32a59467784e8b653ab82b410beed3b4896fc5c34d778af8f87",
+    "size": 29352,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/libc-devtools_2.39-0ubuntu8.14_amd64.deb",
+    "version": "2.39-0ubuntu8.14"
   },
   "libc6": {
     "arch": "amd64",
     "old": "2.39-0ubuntu8.12",
-    "sha256": "e6fe66bfd5bbb40043020611458689937464965f928832128bb952deb6c4e37f",
-    "size": 3265412,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.39-0ubuntu8.13_amd64.deb",
-    "version": "2.39-0ubuntu8.13"
+    "sha256": "d8a19cfaa7f524f8027ba84763c984c2ca1667cc73f22c8bf9b9f8160e1019b6",
+    "size": 3267734,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/libc6_2.39-0ubuntu8.14_amd64.deb",
+    "version": "2.39-0ubuntu8.14"
   },
   "libc6-dev": {
     "arch": "amd64",
     "old": "2.39-0ubuntu8.12",
-    "sha256": "130349d4f3ac508d349fcd822aa7b27516c27d21996e6fd1c448bc36741c2a49",
-    "size": 2123998,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.13_amd64.deb",
-    "version": "2.39-0ubuntu8.13"
+    "sha256": "1ee6a7cef6d2ee9afb84dad70f68723ec749110503d0ea70485beec2d1487d54",
+    "size": 2123856,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/libc6-dev_2.39-0ubuntu8.14_amd64.deb",
+    "version": "2.39-0ubuntu8.14"
   },
   "libcc1-0": {
     "arch": "amd64",
@@ -810,18 +810,18 @@
   "libcurl3t64-gnutls": {
     "arch": "amd64",
     "old": "8.5.0-2ubuntu10.16",
-    "sha256": "778570a03489013d989636fd92c8658cffef8e2e5b477b7afdad7576e935c454",
-    "size": 336652,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl3t64-gnutls_8.5.0-2ubuntu10.17_amd64.deb",
-    "version": "8.5.0-2ubuntu10.17"
+    "sha256": "d0763f163b391203c9833e58cbaa99e10ac4425e9c58b7b907b128095d9bf3fb",
+    "size": 336886,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/c/curl/libcurl3t64-gnutls_8.5.0-2ubuntu10.18_amd64.deb",
+    "version": "8.5.0-2ubuntu10.18"
   },
   "libcurl4t64": {
     "arch": "amd64",
     "old": "8.5.0-2ubuntu10.16",
-    "sha256": "02325919a8fcfda5f0cd5de7516409530adad2ef7e11cf1b7cf78afd33121c2c",
-    "size": 344790,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.17_amd64.deb",
-    "version": "8.5.0-2ubuntu10.17"
+    "sha256": "53a94a2587c0b3315cd58699711026c7e74d3b0c7aa7fc6dd6afd1451c2f89ef",
+    "size": 345090,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.18_amd64.deb",
+    "version": "8.5.0-2ubuntu10.18"
   },
   "libdbus-1-3": {
     "arch": "amd64",
@@ -882,18 +882,18 @@
   "libexpat1": {
     "arch": "amd64",
     "old": "2.6.1-2ubuntu0.7",
-    "sha256": "a0e034d5f62655f7176c888da29ce30578513d8fdfebccad7d0bc3decae224c2",
-    "size": 103734,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.9_amd64.deb",
-    "version": "2.6.1-2ubuntu0.9"
+    "sha256": "e059cb8b504046e381a472dbe5ae781c940f9cd0f2f958dfd819490b5e6ca942",
+    "size": 103752,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1_2.6.1-2ubuntu0.10_amd64.deb",
+    "version": "2.6.1-2ubuntu0.10"
   },
   "libexpat1-dev": {
     "arch": "amd64",
     "old": "2.6.1-2ubuntu0.7",
-    "sha256": "ac728f0cc030a0dbb126ac6028962b7d6a8e04cf0899979cb3f6d58acbcada48",
-    "size": 152828,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1-dev_2.6.1-2ubuntu0.9_amd64.deb",
-    "version": "2.6.1-2ubuntu0.9"
+    "sha256": "18b419520f1da576074621c2e074a789f09b61c58d0392eace52b90d76969f3d",
+    "size": 151822,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/e/expat/libexpat1-dev_2.6.1-2ubuntu0.10_amd64.deb",
+    "version": "2.6.1-2ubuntu0.10"
   },
   "libfdisk1": {
     "arch": "amd64",
@@ -1082,34 +1082,34 @@
   "libheif-plugin-aomdec": {
     "arch": "amd64",
     "old": "1.17.6-1ubuntu4.10",
-    "sha256": "963ee86a0cb81e754197528f2e5d6a2d1e1ece9a321c05af463b0bd839a05d26",
-    "size": 12292,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomdec_1.17.6-1ubuntu4.11_amd64.deb",
-    "version": "1.17.6-1ubuntu4.11"
+    "sha256": "334611091f8e727b59e86349b29bd632972707e04eb3a4704beff4be2aae7b32",
+    "size": 12460,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomdec_1.17.6-1ubuntu4.12_amd64.deb",
+    "version": "1.17.6-1ubuntu4.12"
   },
   "libheif-plugin-aomenc": {
     "arch": "amd64",
     "old": "1.17.6-1ubuntu4.10",
-    "sha256": "8ba0242f6005f14165fc6ce51631e470fcf8aa5e50185a0a11037ea632edd9b9",
-    "size": 14662,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomenc_1.17.6-1ubuntu4.11_amd64.deb",
-    "version": "1.17.6-1ubuntu4.11"
+    "sha256": "289c6289bb4d5f70aff5ac41129b8debee66d9ba67ee63752df66687f5f92a9d",
+    "size": 14654,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-aomenc_1.17.6-1ubuntu4.12_amd64.deb",
+    "version": "1.17.6-1ubuntu4.12"
   },
   "libheif-plugin-libde265": {
     "arch": "amd64",
     "old": "1.17.6-1ubuntu4.10",
-    "sha256": "5030ae364a9e1d247a8c9a8c72b717bb4210b80afcb305f6b2b75bcca1f9f785",
-    "size": 8170,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-libde265_1.17.6-1ubuntu4.11_amd64.deb",
-    "version": "1.17.6-1ubuntu4.11"
+    "sha256": "b0e207cf153ab2b65d1c50505ca8d499fd00f2d38244acba107f35baa403c90e",
+    "size": 8172,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif-plugin-libde265_1.17.6-1ubuntu4.12_amd64.deb",
+    "version": "1.17.6-1ubuntu4.12"
   },
   "libheif1": {
     "arch": "amd64",
     "old": "1.17.6-1ubuntu4.10",
-    "sha256": "2abed48826343e8fca6eb77b510ba8993fe34dab46654bf2b538cccf7fca741e",
-    "size": 280978,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif1_1.17.6-1ubuntu4.11_amd64.deb",
-    "version": "1.17.6-1ubuntu4.11"
+    "sha256": "715cb26fcc20c9598d5efd33ab56f934dda22161aaff292aebdf02a4cca8f671",
+    "size": 280462,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/libh/libheif/libheif1_1.17.6-1ubuntu4.12_amd64.deb",
+    "version": "1.17.6-1ubuntu4.12"
   },
   "libhwasan0": {
     "arch": "amd64",
@@ -1906,10 +1906,10 @@
   "locales": {
     "arch": "all",
     "old": "2.39-0ubuntu8.12",
-    "sha256": "235236bc5c63de7e79a1ae940a808b3e3418ea631fb9ecbe8dab7358965e64aa",
-    "size": 4232344,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glibc/locales_2.39-0ubuntu8.13_all.deb",
-    "version": "2.39-0ubuntu8.13"
+    "sha256": "1afb4a9ad1686b93c757f3bb93377cb0b8269afdd2b66eb7bb6f1b7b11b805ed",
+    "size": 4236846,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/g/glibc/locales_2.39-0ubuntu8.14_all.deb",
+    "version": "2.39-0ubuntu8.14"
   },
   "login": {
     "arch": "amd64",
@@ -2362,10 +2362,10 @@
   "rsyslog": {
     "arch": "amd64",
     "old": "8.2312.0-3ubuntu9.5",
-    "sha256": "473faf148a820eef0a071bd2aea5d58dd5d05ffbfa1136e180dbed8378050a3f",
-    "size": 514862,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/r/rsyslog/rsyslog_8.2312.0-3ubuntu9.7_amd64.deb",
-    "version": "8.2312.0-3ubuntu9.7"
+    "sha256": "9c740bbcc2095cac5858ff90467ddd66583809921aa480e3862cba21349196ce",
+    "size": 515606,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/r/rsyslog/rsyslog_8.2312.0-3ubuntu9.8_amd64.deb",
+    "version": "8.2312.0-3ubuntu9.8"
   },
   "snapd": {
     "arch": "amd64",
@@ -2378,10 +2378,10 @@
   "sudo": {
     "arch": "amd64",
     "old": "1.9.15p5-3ubuntu5.24.04.4",
-    "sha256": "3cb8544909319fba6da6db92067ff416bb7b61423232f94b941683578a957ad1",
-    "size": 955476,
-    "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sudo/sudo_1.9.15p5-3ubuntu5.24.04.5_amd64.deb",
-    "version": "1.9.15p5-3ubuntu5.24.04.5"
+    "sha256": "a263bb218c1940cda678fd865c6955a29646c91e90aa083e5e6d6f586705bfb6",
+    "size": 955602,
+    "url": "https://security.ubuntu.com/ubuntu/pool/main/s/sudo/sudo_1.9.15p5-3ubuntu5.24.04.6_amd64.deb",
+    "version": "1.9.15p5-3ubuntu5.24.04.6"
   },
   "systemd": {
     "arch": "amd64",

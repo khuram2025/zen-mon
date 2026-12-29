@@ -28,18 +28,22 @@ import (
 
 type roleGrant struct {
 	Sensor, Site, Role, Scope          string
-	Active, Legacy, Paired             bool
+	Active, Legacy, Paired, Replay     bool
 	Revision, Epoch, Interval, Expires int64
 	Addresses                          []string
 }
 type stats struct {
-	Version     string `json:"version"`
-	Queued      int64  `json:"queued"`
-	Errors      uint64 `json:"errors"`
-	Dropped     uint64 `json:"dropped"`
-	KernelDrops uint64 `json:"kernel_drops"`
-	Accepted    uint64 `json:"accepted"`
-	Oldest      int64  `json:"oldest_s"`
+	Version     string            `json:"version"`
+	Queued      int64             `json:"queued"`
+	Quarantined int64             `json:"quarantined"`
+	Replay      bool              `json:"replay_capable"`
+	Errors      uint64            `json:"errors"`
+	Dropped     uint64            `json:"dropped"`
+	KernelDrops uint64            `json:"kernel_drops"`
+	Accepted    uint64            `json:"accepted"`
+	Oldest      int64             `json:"oldest_s"`
+	Causes      map[string]uint64 `json:"error_causes,omitempty"`
+	Retries     uint64            `json:"lease_retries,omitempty"`
 }
 type observation struct {
 	Source string         `json:"source"`
@@ -55,15 +59,17 @@ type block struct {
 	Scope    string        `json:"scope,omitempty"`
 }
 type worker struct {
-	c                                 *client
-	role, dir                         string
-	cipher                            cipher.AEAD
-	maxBytes                          int64
-	loss, failures, sent, kernelDrops atomic.Uint64
-	bytes, oldest                     atomic.Int64
-	records                           chan observation
-	allowed                           map[string]bool
-	grant                             roleGrant
+	c                       *client
+	role, dir               string
+	cipher                  cipher.AEAD
+	maxBytes                int64
+	failures                failureCounters
+	leaseRetries            atomic.Uint64
+	loss, sent, kernelDrops atomic.Uint64
+	bytes, oldest, held     atomic.Int64
+	records                 chan observation
+	allowed                 map[string]bool
+	grant                   roleGrant
 }
 
 func (w *worker) report() stats {
@@ -71,7 +77,9 @@ func (w *worker) report() stats {
 	if oldest := w.oldest.Load(); oldest != 0 {
 		age = max(0, time.Now().Unix()-oldest)
 	}
-	return stats{sensorVersion(), w.bytes.Load(), w.failures.Load(), w.loss.Load(), w.kernelDrops.Load(), w.sent.Load(), age}
+	held := w.held.Load()
+	total, causes := w.failures.snapshot()
+	return stats{sensorVersion(), max(0, w.bytes.Load()-held), held, true, total, w.loss.Load(), w.kernelDrops.Load(), w.sent.Load(), age, causes, w.leaseRetries.Load()}
 }
 func (w *worker) emit(source string, data map[string]any) {
 	item := observation{source, time.Now().Unix(), data}
@@ -119,8 +127,47 @@ func (w *worker) authorize(ctx context.Context) (roleGrant, error) {
 	if _, err = uuid.Parse(grant.Site); err != nil {
 		return roleGrant{}, errors.New("invalid site")
 	}
+	if grant.Replay && (grant.Active || !grant.Paired || grant.Epoch != 0 || !replayRole(w.role)) {
+		return roleGrant{}, errors.New("invalid replay grant")
+	}
 	return grant, nil
 }
+
+// Only a transient lease service refusal is retried. The original lookup
+// budget and active grant deadline apply to both attempts.
+func (w *worker) renew(ctx context.Context, expires int64) (roleGrant, error) {
+	deadline := time.Now().Add(8 * time.Second)
+	if expires > 0 && time.Unix(expires, 0).Before(deadline) {
+		deadline = time.Unix(expires, 0)
+	}
+	lookup, finish := context.WithDeadline(ctx, deadline)
+	defer finish()
+	grant, err := w.authorize(lookup)
+	var r *responseError
+	if !errors.As(err, &r) || r.statusCode != http.StatusServiceUnavailable {
+		return grant, err
+	}
+	delay := max(350*time.Millisecond, r.retryAfter)
+	if time.Until(deadline) <= delay+500*time.Millisecond {
+		return grant, err
+	}
+	select {
+	case <-lookup.Done():
+		return roleGrant{}, lookup.Err()
+	case <-time.After(delay):
+		w.leaseRetries.Add(1)
+		return w.authorize(lookup)
+	}
+}
+
+func replayRole(role string) bool {
+	switch role {
+	case "interfaces", "discovery", "traps", "sflow", "netflow", "syslog":
+		return true
+	}
+	return false
+}
+
 func runRole(cfg *runtimeConfig, c *client, role string) error {
 	switch role {
 	case "interfaces", "discovery", "netflow", "sflow", "traps", "syslog", "agents", "apm", "ncm":
@@ -157,21 +204,30 @@ func runRole(cfg *runtimeConfig, c *client, role string) error {
 		if stop != nil && time.Now().Unix() >= until {
 			shutdown()
 		}
-		lookup, finish := context.WithTimeout(ctx, 8*time.Second)
-		grant, err := w.authorize(lookup)
-		finish()
+		var expires int64
+		if stop != nil {
+			expires = until
+		}
+		grant, err := w.renew(ctx, expires)
+		// A slow renewal must never keep a previous owner running past expiry.
+		if stop != nil && time.Now().Unix() >= until {
+			shutdown()
+		}
 		if err != nil {
-			w.failures.Add(1)
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				return nil
+			}
+			w.fail(failureKind("lease", err))
 			var r *responseError
 			if time.Now().Unix() >= until || (errors.As(err, &r) && r.statusCode >= 400 && r.statusCode < 500 && r.statusCode != 429) {
 				shutdown()
 			}
 		} else {
 			same := grant.Site == w.grant.Site && grant.Revision == w.grant.Revision && grant.Epoch == w.grant.Epoch && strings.Join(grant.Addresses, ",") == strings.Join(w.grant.Addresses, ",")
-			if !grant.Active || !same {
+			if (!grant.Active && !grant.Replay) || !same || grant.Replay != w.grant.Replay {
 				shutdown()
 			}
-			if grant.Active {
+			if grant.Active || grant.Replay {
 				until = grant.Expires
 				if !grant.Paired {
 					until += 72*3600 - 35
@@ -231,6 +287,12 @@ func (w *worker) launch(parent context.Context) (context.CancelFunc, chan error)
 	return cancel, result
 }
 func (w *worker) collect(ctx context.Context) error {
+	if w.grant.Replay {
+		// A standby can flush its old files but cannot start polling or listen.
+		w.measureSpool()
+		w.drain(ctx)
+		return nil
+	}
 	writeCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); w.queue(writeCtx) }()
@@ -305,15 +367,23 @@ func (w *worker) store(items []observation) error {
 	w.bytes.Add(int64(len(buf)))
 	return syncStateDirectory(w.dir)
 }
-func (w *worker) queue(ctx context.Context) {
+func (w *worker) measureSpool() {
 	paths, _ := filepath.Glob(filepath.Join(w.dir, "*.batch*"))
-	var size int64
+	var size, held int64
 	for _, p := range paths {
 		if s, e := os.Stat(p); e == nil {
 			size += s.Size()
+			if !strings.HasSuffix(p, ".batch") {
+				held += s.Size()
+			}
 		}
 	}
 	w.bytes.Store(size)
+	w.held.Store(held)
+}
+
+func (w *worker) queue(ctx context.Context) {
+	w.measureSpool()
 	done := make(chan struct{})
 	go func() { defer close(done); w.drain(ctx) }()
 	timer := time.NewTicker(time.Second)
@@ -330,7 +400,7 @@ func (w *worker) queue(ctx context.Context) {
 		if len(items) > 0 {
 			if err := w.store(items); err != nil {
 				w.loss.Add(uint64(len(items)))
-				w.failures.Add(1)
+				w.fail("spool_store")
 			}
 			items = items[:0]
 			used = 0
@@ -387,13 +457,14 @@ func (w *worker) drain(ctx context.Context) {
 			}
 			raw, err := os.ReadFile(path)
 			if err != nil {
-				w.failures.Add(1)
+				w.fail("spool_read")
 				break
 			}
 			b, e := w.open(raw)
 			if e != nil {
-				w.failures.Add(1)
+				w.fail("spool_decode")
 				if os.Rename(path, path+".corrupt") == nil {
+					w.held.Add(int64(len(raw)))
 					w.loss.Add(1)
 				}
 				continue
@@ -408,6 +479,7 @@ func (w *worker) drain(ctx context.Context) {
 			}
 			if rejected {
 				if os.Rename(path, path+".rejected") == nil {
+					w.held.Add(int64(len(raw)))
 					w.loss.Add(uint64(len(b.Records)))
 				}
 				continue
@@ -415,14 +487,21 @@ func (w *worker) drain(ctx context.Context) {
 			if time.Now().Unix()-b.Observed >= 72*3600 {
 				w.loss.Add(uint64(len(b.Records)))
 			} else {
-				b.Epoch = w.grant.Epoch
+				if !w.grant.Replay {
+					b.Epoch = w.grant.Epoch
+				}
 				var ack struct{ Accepted int }
 				err = w.c.doJSON(ctx, http.MethodPost, "/api/v1/sensor/collector/"+w.role+"/results", b, &ack, "")
 				if err != nil || ack.Accepted != len(b.Records) {
 					var resp *responseError
-					w.failures.Add(1)
+					if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+						// Shutdown leaves the unacknowledged file for replay.
+						return
+					}
+					w.fail(failureKind("upload", err))
 					if errors.As(err, &resp) && (resp.statusCode == 422 || resp.statusCode == 413) {
 						if os.Rename(path, path+".rejected") == nil {
+							w.held.Add(int64(len(raw)))
 							w.loss.Add(uint64(len(b.Records)))
 						}
 						continue

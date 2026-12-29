@@ -124,7 +124,7 @@ def test_ownership_write_statements_are_recognised():
 
 
 def test_hook_invalidates_on_commit_only():
-    conn = SimpleNamespace(info={})
+    conn = SimpleNamespace(info={}, closed=False, invalidated=False)
     gen = access._cache.generation
     access._on_execute(conn, None, "UPDATE devices SET tags = $1", None, None, False)
     access._on_rollback(conn)

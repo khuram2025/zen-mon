@@ -63,6 +63,7 @@ PUBLIC_ROUTES: frozenset[str] = frozenset({
     "/api/v1/sensor/results/service",
     "/api/v1/sensor/results/snmp",
     "/api/v1/sensor/events",
+    "/api/v1/ha/route/{site}/{role}",
     "/api/v1/sensor/collector/{role}/lease",
     "/api/v1/sensor/collector/{role}/results",
     "/api/v1/sensor/collector/ncm/backup",

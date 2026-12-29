@@ -58,7 +58,14 @@ logger = logging.getLogger(__name__)
 # ── Tables ────────────────────────────────────────────────────────────────────
 # Every table name is qualified through table_ref() so tests can point the
 # query builders at a scratch database (monkeypatch CH_DB) without rewriting SQL.
-CH_DB = "zenplus"
+def _database_name(value: str) -> str:
+    # Identifiers are interpolated into SQL rather than bound as values.
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,254}", value):
+        raise ValueError("Invalid ClickHouse database identifier")
+    return value
+
+
+CH_DB = _database_name(_database.settings.CLICKHOUSE_DB)
 
 RAW = "flow_records"
 CONVERSATIONS_1H = "flow_conversations_1h"

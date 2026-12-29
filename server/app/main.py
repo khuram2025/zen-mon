@@ -199,6 +199,10 @@ def create_app() -> FastAPI:
     app.include_router(sensor_api.router, prefix="/api/v1")
     from app.api.v1 import collector
     app.include_router(collector.router, prefix="/api/v1")
+    from app.services.site_ha import local_node
+    from app.api.v1 import high_availability, ha_migration
+    app.include_router(ha_migration.router, prefix="/api/v1")
+    app.include_router(high_availability.router, prefix="/api/v1")
     app.include_router(agents_runtime_api.router, prefix="/api/v1")
     app.include_router(servers_admin_api.router, prefix="/api/v1", dependencies=[policy("servers")])
     app.include_router(servers_admin_api.policies_router, prefix="/api/v1", dependencies=[policy("servers")])
@@ -252,6 +256,16 @@ def create_app() -> FastAPI:
 
     @app.on_event("startup")
     async def _start_background_tasks():
+        if local_node():
+            # Collection and ingestion run on each node. A separately supervised
+            # process owns the background jobs for the entire pair.
+            from app.services.site_ha import heartbeat
+            await apm_ingest_api.start_batch_writer()
+            app.state.ha_loop = asyncio.create_task(heartbeat())
+            return
+        await _start_jobs()
+
+    async def _start_jobs():
         from app.services.virtualization_service import polling_loop
         app.state.virtualization_poller = asyncio.create_task(polling_loop())
         from app.services import controller_recovery
@@ -265,7 +279,7 @@ def create_app() -> FastAPI:
                 await reconcile_builtin_roles(_db)
         except Exception:
             logging.getLogger(__name__).exception("built-in role reconciliation skipped")
-        # Agent/server staleness sweep (online → stale → offline + alerts).
+        # Agent/server staleness sweep (online â†’ stale â†’ offline + alerts).
         from app.services.server_health_service import health_sweeper_loop
         app.state.health_sweeper = asyncio.create_task(health_sweeper_loop())
         # Remote probes: online -> degraded -> offline, lifecycle events and
@@ -323,7 +337,8 @@ def create_app() -> FastAPI:
         from app.services.report_scheduler import report_scheduler_loop
         app.state.report_scheduler = asyncio.create_task(report_scheduler_loop())
         # APM OTLP fallback receiver: buffered batch writer to ClickHouse apm_spans.
-        await apm_ingest_api.start_batch_writer()
+        if not local_node():
+            await apm_ingest_api.start_batch_writer()
         # APM service registry: upsert apm_services + denormalise health from RED.
         app.state.apm_service_registry = asyncio.create_task(apm_services_api.apm_service_registry_loop())
         # APM service graph: incremental parent/child rollup so the service map
@@ -418,14 +433,18 @@ def create_app() -> FastAPI:
         watchdog = getattr(app.state, "loop_watchdog", None)
         if watchdog:
             watchdog.stop()
-        for attr in ("virtualization_poller", "controller_recovery", "health_sweeper", "sensor_health_sweeper", "sensor_transition_outbox", "network_capture_sweeper", "file_check_sweeper", "siem_sender", "discovery_scheduler", "discovery_rules", "host_alert_evaluator", "network_alert_evaluator", "service_metric_alert_evaluator", "monitoring_gap_alert_evaluator", "combined_rule_evaluator", "virtualization_alert_evaluator", "appliance_alert_evaluator", "report_scheduler", "apm_service_registry", "storage_sweeper", "appliance_health_sampler", "apm_service_graph", "apm_alert_evaluator", "apm_slo_burn", "apm_synthetic_runner", "udt_sweeper", "udt_alert_evaluator", "udt_ad_poller", "udt_gateway_poller", "managed_device_sync", "netpath_enrichment", "netpath_alert_evaluator", "baseline_repair", "inventory_normalize", "inventory_snapshot", "inventory_catalog_warmer", "device_template_resync", "device_group_reconcile"):
+        for attr in ("ha_loop", "virtualization_poller", "controller_recovery", "health_sweeper", "sensor_health_sweeper", "sensor_transition_outbox", "network_capture_sweeper", "file_check_sweeper", "siem_sender", "discovery_scheduler", "discovery_rules", "host_alert_evaluator", "network_alert_evaluator", "service_metric_alert_evaluator", "monitoring_gap_alert_evaluator", "combined_rule_evaluator", "virtualization_alert_evaluator", "appliance_alert_evaluator", "report_scheduler", "apm_service_registry", "storage_sweeper", "appliance_health_sampler", "apm_service_graph", "apm_alert_evaluator", "apm_slo_burn", "apm_synthetic_runner", "udt_sweeper", "udt_alert_evaluator", "udt_ad_poller", "udt_gateway_poller", "managed_device_sync", "netpath_enrichment", "netpath_alert_evaluator", "baseline_repair", "inventory_normalize", "inventory_snapshot", "inventory_catalog_warmer", "device_template_resync", "device_group_reconcile"):
             task = getattr(app.state, attr, None)
             if task:
                 task.cancel()
-        task = getattr(app.state, "virtualization_poller", None)
-        if task:
-            await asyncio.gather(task, return_exceptions=True)
+        for name in ("ha_loop", "virtualization_poller"):
+            task = getattr(app.state, name, None)
+            if task:
+                await asyncio.gather(task, return_exceptions=True)
         await apm_ingest_api.stop_batch_writer()
+        # The supervised jobs process owns recovery transitions on HA nodes.
+        if getattr(app.state, "ha_loop", None) is not None:
+            return
         try:
             from datetime import datetime, timezone
             from app.core.database import AsyncSessionLocal
@@ -436,6 +455,8 @@ def create_app() -> FastAPI:
         except Exception:
             logging.getLogger(__name__).exception("Could not record graceful monitoring interruption")
 
+    if local_node():
+        app.state.start_ha_jobs = _start_jobs
     return app
 
 

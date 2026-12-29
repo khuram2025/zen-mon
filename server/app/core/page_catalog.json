@@ -1432,6 +1432,20 @@
       ]
     },
     {
+      "key": "/settings/general?tab=ha",
+      "label": "High availability",
+      "group": "administration",
+      "group_label": "Administration",
+      "parent": "Settings",
+      "gates": [
+        {
+          "any": [
+            "system.admin"
+          ]
+        }
+      ]
+    },
+    {
       "key": "/settings/general?tab=sensors",
       "label": "Sensors",
       "group": "administration",

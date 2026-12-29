@@ -84,7 +84,7 @@ virt-customize -a "$WORK_QCOW2" \
   --run-command 'chmod 0700 /var/lib/zenplus-sensor/collector' \
   --run-command 'for role in interfaces discovery agents apm netflow sflow syslog traps ncm; do rm -f "/etc/systemd/system/multi-user.target.wants/zenplus-collector@$role.service" && systemctl add-wants zenplus-sensor.service "zenplus-collector@$role.service" || exit 1; done' \
   --run-command 'systemctl enable cloud-init.service cloud-config.service cloud-final.service || true' \
-  --run-command 'cloud-init clean --logs || true'
+  --run-command 'cloud-init clean --logs && printf "uninitialized\\n" > /etc/machine-id && chmod 0444 /etc/machine-id'
 
 echo "Converting disk to stream-optimized VMDK"
 qemu-img convert -O vmdk -o subformat=streamOptimized "$WORK_QCOW2" "$VMDK"

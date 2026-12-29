@@ -17,8 +17,52 @@ logger = logging.getLogger(__name__)
 # PostgreSQL async engine
 POOL_SIZE = 20
 POOL_OVERFLOW = 10
+def _pair_args():
+    import os
+    if not os.getenv("ZENPLUS_HA_NODE"):
+        return {}
+    hosts = os.environ["ZENPLUS_HA_DATABASE_HOSTS"].split(",")
+    if (len(hosts) not in (2, 3) or len({h.lower() for h in hosts}) != len(hosts)
+            or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", h) for h in hosts)):
+        raise ValueError("HA requires two or three distinct database hosts")
+    return {"host": hosts, "target_session_attrs": "read-write",
+            "ssl": "verify-full", "timeout": 6, "command_timeout": 30}
+
+
+class WriterUnavailable(ConnectionError):
+    """The configured HA members did not provide a writable connection."""
+
+
+_last_writer = None
+
+
+async def connect_writer(dsn=None, *, server_settings=None):
+    """Budget TLS and role detection per member. Never replay a query or transaction."""
+    import asyncpg
+    global _last_writer
+    if dsn is None:
+        dsn = settings.DATABASE_URL.replace("postgresql+asyncpg://", "postgresql://", 1)
+    args = _pair_args()
+    hosts = args.pop("host")
+    # asyncpg applies a single deadline across all hosts in a host list.
+    # The last verified writer is only a hint. Re-check the role on every connection.
+    ordered = sorted(hosts, key=lambda host: host != _last_writer)
+    args["timeout"] /= len(hosts)
+    for index, host in enumerate(ordered):
+        try:
+            conn = await asyncpg.connect(dsn, host=host, server_settings=server_settings, **args)
+        except (OSError, asyncpg.PostgresConnectionError,
+                asyncpg.CannotConnectNowError, asyncpg.TargetServerAttributeNotMatched):
+            if index == len(ordered)-1:
+                raise WriterUnavailable("No writable HA member available") from None
+            continue
+        _last_writer = host
+        return conn
+
+
 engine = create_async_engine(
     settings.DATABASE_URL,
+    **({"async_creator": connect_writer} if _pair_args() else {}),
     echo=settings.DEBUG,
     pool_size=POOL_SIZE,
     max_overflow=POOL_OVERFLOW,
@@ -260,12 +304,31 @@ class Base(DeclarativeBase):
     pass
 
 
+def _writer_unavailable(exc):
+    """Only map loss of a database connection or leader, never application errors."""
+    import asyncpg
+    from sqlalchemy.exc import DBAPIError
+    if isinstance(exc, DBAPIError):
+        return exc.connection_invalidated or getattr(exc.orig, "sqlstate", "") in {
+            "08003", "08006", "57P01", "57P02", "57P03", "25006",
+        }
+    return isinstance(exc, (asyncpg.PostgresConnectionError, asyncpg.CannotConnectNowError,
+                            asyncpg.TargetServerAttributeNotMatched, WriterUnavailable))
+
+
 async def get_db() -> AsyncSession:
     async with AsyncSessionLocal() as session:
         session._zp_idle_release = True
         token = _request_session.set(session)
         try:
             yield session
+        except Exception as exc:
+            if _writer_unavailable(exc) and _pair_args():
+                from fastapi import HTTPException
+                raise HTTPException(503, "Database writer temporarily unavailable. "
+                                    "Check the last operation before retrying.",
+                                    headers={"Retry-After": "3", "Cache-Control": "no-store"}) from None
+            raise
         finally:
             try:
                 _request_session.reset(token)

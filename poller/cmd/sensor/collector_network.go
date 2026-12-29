@@ -48,7 +48,7 @@ func (w *worker) poll(ctx context.Context) error {
 		conf, _, err := w.c.getConfig(fetch, "")
 		cancel()
 		if err != nil {
-			w.failures.Add(1)
+			w.fail(failureKind("inventory", err))
 			var rejected *responseError
 			if errors.As(err, &rejected) && rejected.statusCode >= 400 && rejected.statusCode < 500 && rejected.statusCode != 429 {
 				cached = nil
@@ -81,11 +81,11 @@ func (w *worker) poll(ctx context.Context) error {
 					defer func() {
 						<-sem
 						if recover() != nil {
-							w.failures.Add(1)
+							w.fail("poll_panic")
 						}
 					}()
 					if err := w.readSNMP(ctx, d, prev); err != nil {
-						w.failures.Add(1)
+						w.fail("snmp_poll")
 						w.emit(d.IPAddress, map[string]any{"device": d.ID, "poll_failed": true})
 					}
 				}(d)

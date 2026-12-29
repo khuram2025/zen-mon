@@ -1,0 +1,15 @@
+[Unit]
+After=zenha-etcd.service
+[Service]
+User=etcd
+RuntimeDirectory=zenha-voters
+RuntimeDirectoryMode=0755
+UMask=0022
+ExecStart=/usr/bin/python3 -IB /opt/zenplus/appliance/ha/voters.py
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+[Install]
+WantedBy=multi-user.target

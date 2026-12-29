@@ -17,6 +17,12 @@ def test_cli_and_helpers_are_delivered_but_running_binaries_are_preserved(tmp_pa
     code.mkdir()
     monkeypatch.setattr(builder, 'ZENPLUS_DIR', ROOT)
     builder.stage_code_files(code)
+    ha_files = {p.relative_to(ROOT).as_posix() for p in (ROOT / 'appliance/ha').rglob('*')
+                if p.is_file() and p.suffix in {'.py', '.sql', '.service', '.conf'}}
+    assert 'appliance/ha/stage_migration.py' in ha_files
+    assert {f for f in builder.CODE_FILES if f.startswith('appliance/ha/')} == ha_files
+    for relative in ha_files:
+        assert (code / relative).read_bytes() == (ROOT / relative).read_bytes()
     assert (code / 'bin/zenplus-management').read_bytes() == (ROOT / 'bin/zenplus-management').read_bytes()
     assert (code / 'bin/zenplus-apply-ntp.sh').read_bytes() == (ROOT / 'bin/zenplus-apply-ntp.sh').read_bytes()
     for retired in builder.RETIRED_CODE_FILES:
@@ -24,6 +30,9 @@ def test_cli_and_helpers_are_delivered_but_running_binaries_are_preserved(tmp_pa
     write_payload_manifest(code, managed_files=[*builder.CODE_FILES, *builder.RETIRED_CODE_FILES])
     destination = tmp_path / 'installed'
     (destination / 'bin').mkdir(parents=True)
+    local = destination / 'appliance/ha/local.json'
+    local.parent.mkdir(parents=True)
+    local.write_text('{"enabled":false}')
     for name in ('zenplus-poller', 'zenplus-netflow-collector', 'local-operator-helper'):
         (destination / 'bin' / name).write_bytes(b'keep running inode')
     (destination / 'bin/zenplus-management').write_bytes(b'old management cli')
@@ -33,6 +42,9 @@ def test_cli_and_helpers_are_delivered_but_running_binaries_are_preserved(tmp_pa
     apply = importlib.import_module('updater.steps.apply_code')
     monkeypatch.setattr(apply, 'ZENPLUS_DIR', destination)
     apply._apply_replace({'source': 'code'}, str(tmp_path))
+    assert local.read_text() == '{"enabled":false}'
+    for relative in ha_files:
+        assert (destination / relative).read_bytes() == (ROOT / relative).read_bytes()
     assert (destination / 'bin/zenplus-management').read_bytes() == (ROOT / 'bin/zenplus-management').read_bytes()
     assert not (destination / 'bin/zenplus-cli').exists(), 'upgrade removes the retired CLI'
     assert not (destination / 'bin/zenplus-apply-network.sh').exists()

@@ -74,9 +74,9 @@ func (cache *releaseCache) windows(w *worker, out http.ResponseWriter, r *http.R
 			serve(f, "hit")
 			return true
 		}
-		w.failures.Add(1)
+		w.fail("windows_cache")
 	}
-	bad := func() bool { w.failures.Add(1); out.WriteHeader(502); return true }
+	bad := func() bool { w.fail("windows_package"); out.WriteHeader(502); return true }
 	req, e := http.NewRequestWithContext(r.Context(), "GET", w.c.baseURL+r.URL.RequestURI(), nil)
 	if e != nil {
 		return bad()
@@ -140,7 +140,7 @@ func (cache *releaseCache) serve(w *worker, out http.ResponseWriter, r *http.Req
 				serve(f, "hit")
 				return true
 			}
-			w.failures.Add(1)
+			w.fail("linux_cache")
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
@@ -152,7 +152,7 @@ func (cache *releaseCache) serve(w *worker, out http.ResponseWriter, r *http.Req
 		}
 		return w.c.httpClient.Do(req)
 	}
-	unavailable := func() bool { w.failures.Add(1); out.WriteHeader(http.StatusBadGateway); return true }
+	unavailable := func() bool { w.fail("linux_package"); out.WriteHeader(http.StatusBadGateway); return true }
 	manifest, err := get("/api/v1/agents/packages/manifest?platform=linux&flavor=full&arch=amd64&version=" + v)
 	if err != nil {
 		return unavailable()

@@ -448,6 +448,10 @@ def run_update(cfg: AgentConfig, release: dict) -> bool:
     logger.info("Starting update: %s → %s", from_version, version)
     logger.info("=" * 60)
 
+    if Path("/etc/zenplus-ha/profile.json").exists() or os.environ.get("ZENPLUS_HA_NODE"):
+        logger.error("The standalone updater cannot service commissioned HA members")
+        return False
+
     # Enforce prerequisites for every caller, including direct/API execution.
     try:
         validate_transition(release, from_version)
