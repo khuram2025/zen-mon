@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 from .code_inventory import (
     DEFAULT_MANAGED_FILES,
     DEFAULT_MANAGED_ROOTS,
+    HA_RELEASE_FILES,
     DEFAULT_PRESERVE_PATHS,
     remove_stale_managed_files,
 )
@@ -35,7 +36,7 @@ SENSOR_RELEASE_FILES = tuple(
     "artifacts/sensors/bin/linux-amd64/" + name
     for name in ("zenplus-sensor", "zenplus-sensor.sha256", "manifest.json", "manifest.json.sig")
 )
-BACKUP_MANAGED_FILES = (*DEFAULT_MANAGED_FILES, *SENSOR_RELEASE_FILES)
+BACKUP_MANAGED_FILES = (*DEFAULT_MANAGED_FILES, *SENSOR_RELEASE_FILES, *HA_RELEASE_FILES)
 BACKUP_TARGETS = [*BACKUP_MANAGED_ROOTS, *BACKUP_MANAGED_FILES]
 
 # These paths contain appliance-local state and are neither replaced nor rolled

@@ -35,6 +35,32 @@ DEFAULT_MANAGED_FILES = (
     PAYLOAD_MANIFEST,
 )
 
+# Only these HA files belong to the release. The surrounding directory may
+# also hold local settings that must survive an install and rollback.
+HA_RELEASE_FILES = (
+    "appliance/ha/agent_route.py",
+    "appliance/ha/analytics_profile.py",
+    "appliance/ha/analytics_schema.py",
+    "appliance/ha/bind-site.sql",
+    "appliance/ha/cache_proxy.py",
+    "appliance/ha/cache_recovery.py",
+    "appliance/ha/cache_start.py",
+    "appliance/ha/cell.py",
+    "appliance/ha/database_profile.py",
+    "appliance/ha/replication-health.sql",
+    "appliance/ha/rolling.py",
+    "appliance/ha/stage_migration.py",
+    "appliance/ha/udp_handoff.py",
+    "appliance/ha/voters.py",
+    "appliance/ha/worker-ready.conf",
+    "appliance/ha/worker_ready.py",
+    "appliance/ha/zenha-api.service.d/shutdown.conf",
+    "appliance/ha/zenha-jobs.service",
+    "appliance/ha/zenha-proxy.service.d/election.conf",
+    "appliance/ha/zenha-redis.service.d/recovery.conf",
+    "appliance/ha/zenha-voters.service",
+)
+
 # Paths populated on an appliance rather than owned by a release.  Matching is
 # prefix based, so (for example) every file below updater/config is preserved.
 DEFAULT_PRESERVE_PATHS = (
@@ -281,6 +307,9 @@ def remove_stale_managed_files(
         if _is_preserved(file_name, preserve):
             continue
         path = destination / Path(*PurePosixPath(file_name).parts)
+        for parent in path.relative_to(destination).parents:
+            if (destination / parent).is_symlink():
+                raise ValueError(f"managed file parent is a symlink: {file_name}")
         if path.is_symlink():
             path.unlink()
             removed += 1

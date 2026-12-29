@@ -101,12 +101,16 @@ def main():
     validate_transition(manifest, current)
     if (PAYLOAD / ".version").read_text().splitlines()[0].strip() != manifest["version"]:
         raise ValueError("Signed manifest and payload version mismatch")
+    # Older updaters run their already-loaded unit installer. Reject masks
+    # in the signed first hook, before stopping services or writing files.
+    from updater.unit_safety import check_unit_targets
+    check_unit_targets(manifest.get("steps", []))
     check_agent_store(installed, PAYLOAD.parent, manifest)
     if not check_database_window(manifest):
         return 1
     if not check_python_packages(installed):
         return 1
-    if manifest["version"] == "1.25.84":
+    if manifest["version"] == "1.25.85":
         from updater.preflight_group import run
         if not manifest.get("platform") or not run(PAYLOAD.parent):
             return 1
