@@ -25,6 +25,7 @@ import { toast } from '@/components/ui/Toast'
 import { UpdatesTabContent } from '@/components/UpdatesTabContent'
 import { LicensesTabContent } from '@/components/LicensesTabContent'
 import { SensorsCard } from '@/components/SensorsCard'
+import { HighAvailability } from '@/components/HighAvailability'
 import { SupportTabContent } from '@/components/SupportTabContent'
 import { SystemStatusTabContent } from '@/components/SystemStatusTabContent'
 import { SYSTEM_STATUS_TAB, SYSTEM_STATUS_TAB_ALIASES } from '@/components/system/sections'
@@ -52,6 +53,7 @@ const TABS = [
   // The appliance's own health and its storage. The address stays `storage` (role page lists, links in sent reports).
   { value: 'storage', label: 'System status', icon: ServerCog, permission: 'system.admin' },
   { value: 'security', label: 'Security & TLS', icon: ShieldCheck, permission: 'system.admin' },
+  { value: 'ha', label: 'High availability', icon: Activity, permission: 'system.admin' },
   { value: 'sensors', label: 'Sensors', icon: Plug, permission: 'settings.manage' },
   { value: 'mibs', label: 'MIB Library', icon: Upload, permission: 'settings.manage' },
   // Every support-bundle route is administrator-only; shown to everyone, the tab was a form that could only fail.
@@ -146,6 +148,7 @@ export function GeneralSettingsPage() {
         <TabsContent value="security">
           <SecurityTabContent />
         </TabsContent>
+        <TabsContent value="ha"><HighAvailability /></TabsContent>
         <TabsContent value="sensors">
           <SensorsCard />
         </TabsContent>

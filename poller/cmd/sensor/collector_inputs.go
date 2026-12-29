@@ -91,7 +91,7 @@ func (w *worker) udp(ctx context.Context, port int) error {
 			continue
 		}
 		if e = w.decode(src, buf[:n], cache9, cache10); e != nil {
-			w.failures.Add(1)
+			w.fail("udp_decode")
 		}
 	}
 }
@@ -233,7 +233,7 @@ func (w *worker) syslogTLS(ctx context.Context) error {
 				}
 				n, e := strconv.Atoi(string(header[:len(header)-1]))
 				if e != nil || n <= 0 || n > 65535 {
-					w.failures.Add(1)
+					w.fail("syslog_framing")
 					return
 				}
 				data := make([]byte, n)
@@ -286,7 +286,12 @@ func (w *worker) relay(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	rproxy := httputil.ReverseProxy{Transport: w.c.httpClient.Transport, Rewrite: func(r *httputil.ProxyRequest) {
+	rproxy := httputil.ReverseProxy{ErrorHandler: func(out http.ResponseWriter, req *http.Request, err error) {
+		if req.Context().Err() == nil {
+			w.fail(failureKind("relay", err))
+		}
+		out.WriteHeader(http.StatusBadGateway)
+	}, Transport: w.c.httpClient.Transport, Rewrite: func(r *httputil.ProxyRequest) {
 		r.SetURL(u)
 		r.Out.Header.Del("X-ZenPlus-Origin")
 		r.Out.Host = u.Host
@@ -306,7 +311,7 @@ func (w *worker) relay(ctx context.Context) error {
 		if resp.StatusCode < 300 {
 			w.sent.Add(1)
 		} else if resp.StatusCode >= 400 {
-			w.failures.Add(1)
+			w.fail(fmt.Sprintf("%s_http_%d", relayKind(resp.Request), resp.StatusCode))
 		}
 		return nil
 	}}

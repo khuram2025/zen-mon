@@ -56,7 +56,7 @@ func (w *worker) backup(ctx context.Context) error {
 		}
 		body := map[string]any{"site": w.grant.Site, "source": peer, "epoch": w.grant.Epoch, "content": string(blob)}
 		if e = w.c.doJSON(in.Context(), http.MethodPost, "/api/v1/sensor/collector/ncm/backup", body, nil, ""); e != nil {
-			w.failures.Add(1)
+			w.fail("backup")
 			out.WriteHeader(503)
 			return
 		}

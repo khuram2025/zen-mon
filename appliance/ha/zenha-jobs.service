@@ -1,0 +1,27 @@
+[Unit]
+Description=ZenPlus paired background job supervisor
+After=zenha-api.service zenha-voters.service
+[Service]
+User=zenapi
+WorkingDirectory=/opt/ha-lab/server
+Environment=PYTHONPATH=/opt/ha-lab/venv/site-packages:/opt/ha-lab/server
+EnvironmentFile=/etc/zenplus-ha/api.env
+ExecStart=/usr/bin/python3 -B -m app.services.ha_jobs
+Type=notify
+NotifyAccess=main
+WatchdogSec=12
+WatchdogSignal=SIGKILL
+TimeoutAbortSec=2
+TimeoutStopSec=3
+KillMode=control-group
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+RuntimeDirectory=zenha-jobs
+StateDirectory=zenplus-storage
+StateDirectoryMode=0750
+Environment=HOME=/run/zenha-jobs
+PrivateTmp=yes
+ProtectHome=yes
+[Install]
+WantedBy=multi-user.target

@@ -18,6 +18,7 @@ from app.api.v1.sensors import SENSOR_MANAGE
 from app.core.database import get_db, get_clickhouse_client
 from app.core.security import user_has_permission
 from app.services.audit_service import write_audit_log
+from app.services import site_ha
 from app.services.collector_addresses import site_map, validate_aliases
 from app.services.sensor_rate_limit import enforce_sensor_quota
 
@@ -50,11 +51,24 @@ class Policy(BaseModel):
 class Report(BaseModel):
     version: str = Field(max_length=100)
     queued: int = Field(ge=0)
+    quarantined: int = Field(default=0, ge=0)
+    replay_capable: bool = False
     dropped: int = Field(ge=0)
     kernel_drops: int = Field(default=0, ge=0)
-    errors: int = Field(ge=0)
+    errors: int = Field(ge=0, le=2**63-1)
+    lease_retries: int = Field(default=0, ge=0, le=2**63-1)
+    error_causes: dict[str, int] = Field(default_factory=dict, max_length=64)
     accepted: int = Field(ge=0)
     oldest_s: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_counts(self):
+        if self.error_causes:
+            import re
+            if any(not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key) or n <= 0
+                   for key, n in self.error_causes.items()) or sum(self.error_causes.values()) != self.errors:
+                raise ValueError("Invalid collector error breakdown")
+        return self
 
 
 async def _caller(request, db):
@@ -124,6 +138,12 @@ async def configure(site: UUID, policy: Policy, request: Request, revision: int,
     if (previous.addresses or policy.addresses or policy.native_reporting != previous.native_reporting):
         if not await user_has_permission(db, user, "devices.manage"):
             raise HTTPException(403,"Device management permission required")
+    if site_ha.local_node():
+        bound = (await db.execute(text("""
+            SELECT first_sensor,second_sensor FROM ha_sites WHERE site_id=:site FOR SHARE
+        """), {"site":site})).first()
+        if bound and set(policy.members) != set(bound):
+            raise HTTPException(409, "Change the registered HA pair before replacing its members")
     assignments = None
     for sid in policy.members:
         row = (await db.execute(text("""SELECT id FROM sensors WHERE site_id=:site AND id=:id
@@ -170,6 +190,44 @@ def seal(payload, bearer):
             "mac": hmac.digest(bearer.encode(), b"collector-v1:"+msg, "sha256").hex()}
 
 
+async def replay_allowed(db, site, sid, role, revision, *, batch=None):
+    """Only an authenticated member may flush records from its own expired grant."""
+    node = site_ha.local_node()
+    if not node or role not in STREAMS or not site_ha.voter_status()["quorum"]:
+        return False
+    args = dict(site=site, sid=sid, role=role, node=node, revision=revision)
+    extra = ""
+    if batch is not None:
+        times = [batch.observed, *(item["at"] for item in batch.records)]
+        args.update(first=min(times), last=max(times), epoch=batch.epoch)
+        extra = " AND w.epoch=:epoch AND w.started<=:first AND w.deadline>=:last"
+    row = (await db.execute(text("""
+        SELECT 1 FROM ha_observation_windows w
+        JOIN ha_sites h ON w.site_id=h.site_id
+        JOIN ha_controllers n ON n.node=:node
+        WHERE w.site_id=:site AND w.sensor_id=:sid AND w.role=:role AND w.revision=:revision
+          AND w.sensor_id=CASE n.slot WHEN 1 THEN h.first_sensor ELSE h.second_sensor END
+          AND NOT n.draining AND n.seen>clock_timestamp()-interval '15 seconds'
+          AND w.deadline BETWEEN extract(epoch FROM clock_timestamp())-259200
+                             AND extract(epoch FROM clock_timestamp())
+    """ + extra + " LIMIT 1"), args)).first()
+    return bool(row)
+
+
+async def remember_window(db, args, row, revision):
+    await db.execute(text("""
+        INSERT INTO ha_observation_windows(site_id,sensor_id,role,epoch,revision,started,deadline)
+        SELECT :site,:sid,:role,:epoch,:revision,:deadline-35,:deadline
+          WHERE EXISTS(SELECT FROM ha_sites WHERE site_id=:site)
+        ON CONFLICT(site_id,sensor_id,role,epoch,revision) DO UPDATE
+          SET deadline=GREATEST(ha_observation_windows.deadline, EXCLUDED.deadline)
+    """), {**args, "epoch":row.epoch, "revision":revision, "deadline":row.deadline-10})
+    if row.deadline % 64 == 0:
+        await db.execute(text("""DELETE FROM ha_observation_windows WHERE ctid IN
+            (SELECT ctid FROM ha_observation_windows WHERE
+             deadline<extract(epoch FROM clock_timestamp())-259200 LIMIT 512)"""))
+
+
 @router.post("/sensor/collector/{role}/lease")
 async def lease(role: str, report: Report, request: Request, db=Depends(get_db)):
     if role not in ROLES:
@@ -197,24 +255,43 @@ async def lease(role: str, report: Report, request: Request, db=Depends(get_db))
             VALUES(:sid,:role,CAST(:stats AS jsonb))
             ON CONFLICT(sensor_id,role) DO UPDATE SET stats=EXCLUDED.stats, reported_at=now()"""),
             {**args, "stats": report.model_dump_json()})
+        if site_ha.local_node():
+            permitted = await site_ha.admit(db, site, sid, role, cfg.members)
+            if not permitted:
+                replay = report.replay_capable and await replay_allowed(db, site, sid, role, revision)
+                addresses = sorted(site_map(await _addresses(db,sid), cfg.addresses)) if replay else []
+                if len(addresses) > 1000:
+                    raise HTTPException(409, "Too many assigned addresses")
+                await db.commit()
+                return seal(dict(sensor=str(sid), site=str(site), role=role, revision=revision,
+                    active=False, replay=replay, epoch=0, interval=cfg.interval, legacy=cfg.legacy_syslog,
+                    addresses=addresses, paired=True, scope=assignment_scope(cfg), expires=int(time.time())+35), key)
+            before = (await db.execute(text("""SELECT sensor_id FROM collector_leases
+                WHERE site_id=:site AND role=:role AND until_at>clock_timestamp()"""),args)).scalar()
         # A standby can take over only after expiry; avoid flapping back to the primary.
         row = (await db.execute(text("""INSERT INTO collector_leases(site_id,role,sensor_id,until_at)
-            VALUES (:site,:role,:sid,now()+interval '45 seconds')
+            VALUES (:site,:role,:sid,clock_timestamp()+interval '45 seconds')
             ON CONFLICT(site_id,role) DO UPDATE SET sensor_id=:sid, until_at=EXCLUDED.until_at,
-            epoch=collector_leases.epoch+CASE WHEN collector_leases.sensor_id=:sid THEN 0 ELSE 1 END
-            WHERE collector_leases.sensor_id=:sid OR collector_leases.until_at<now()
-            RETURNING epoch"""), args)).first()
+            epoch=collector_leases.epoch+CASE WHEN collector_leases.sensor_id=:sid
+              AND collector_leases.until_at>clock_timestamp() THEN 0 ELSE 1 END
+            WHERE collector_leases.sensor_id=:sid OR collector_leases.until_at<clock_timestamp()
+            RETURNING epoch, floor(extract(epoch FROM until_at))::bigint AS deadline"""), args)).first()
         active = bool(row)
+        if active and site_ha.local_node() and role in STREAMS:
+            await remember_window(db, args, row, revision)
+        if active and site_ha.local_node() and before != sid:
+            await site_ha.event(db, "acquired", site=site, role=role, epoch=row.epoch)
     if active and role == "agents":
         from app.services.collector_origin import register
         await register(sid, row.epoch, key)
-    addresses = sorted(site_map(await _addresses(db, sid), cfg.addresses)) if active else []
+    replay = not active and report.replay_capable and await replay_allowed(db, site, sid, role, revision)
+    addresses = sorted(site_map(await _addresses(db, sid), cfg.addresses)) if active or replay else []
     if len(addresses)>1000:
         raise HTTPException(409, "Too many assigned addresses")
     payload = dict(sensor=str(sid), site=str(site), role=role, revision=revision,
-                   active=active, epoch=row.epoch if active else 0, interval=cfg.interval,
+                   active=active, replay=replay, epoch=row.epoch if active else 0, interval=cfg.interval,
                    legacy=cfg.legacy_syslog, addresses=addresses, paired=len(cfg.members)>1,
-                   scope=assignment_scope(cfg),expires=int(time.time())+35)
+                   scope=assignment_scope(cfg),expires=row.deadline-10 if active else int(time.time())+35)
     await db.commit()
     return seal(payload, key)
 
@@ -334,7 +411,7 @@ async def results(role: str, batch: Batch, request: Request, db=Depends(get_db))
     sid, site = sensor["id"], sensor["site_id"]
     if batch.site != site:
         raise HTTPException(403, "Invalid site")
-    _, cfg = await _policy(db, site, True)
+    revision, cfg = await _policy(db, site, True)
     if role not in cfg.roles or sid not in cfg.members:
         raise HTTPException(403, "Disabled channel")
     for name, identity, cap in (("sensor",sid,900000),("site",site,1200000)):
@@ -367,7 +444,7 @@ async def results(role: str, batch: Batch, request: Request, db=Depends(get_db))
     lease_ok = (await db.execute(text("""SELECT 1 FROM collector_leases WHERE site_id=:site
         AND role=:role AND sensor_id=:sid AND epoch=:epoch AND until_at>now() FOR SHARE"""),
         {"role":role,"site":site,"sid":sid,"epoch":batch.epoch})).first()
-    if not lease_ok:
+    if not lease_ok and not await replay_allowed(db, site, sid, role, revision, batch=batch):
         raise HTTPException(409,"Refresh collector lease")
     if cfg.native_reporting:
         await _native(db, role, batch, sid)

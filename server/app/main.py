@@ -199,6 +199,10 @@ def create_app() -> FastAPI:
     app.include_router(sensor_api.router, prefix="/api/v1")
     from app.api.v1 import collector
     app.include_router(collector.router, prefix="/api/v1")
+    from app.services.site_ha import local_node
+    from app.api.v1 import high_availability, ha_migration
+    app.include_router(ha_migration.router, prefix="/api/v1")
+    app.include_router(high_availability.router, prefix="/api/v1")
     app.include_router(agents_runtime_api.router, prefix="/api/v1")
     app.include_router(servers_admin_api.router, prefix="/api/v1", dependencies=[policy("servers")])
     app.include_router(servers_admin_api.policies_router, prefix="/api/v1", dependencies=[policy("servers")])
@@ -252,6 +256,16 @@ def create_app() -> FastAPI:
 
     @app.on_event("startup")
     async def _start_background_tasks():
+        if local_node():
+            # Collection and ingestion run on each node. A separately supervised
+            # process owns the background jobs for the entire pair.
+            from app.services.site_ha import heartbeat
+            await apm_ingest_api.start_batch_writer()
+            app.state.ha_loop = asyncio.create_task(heartbeat())
+            return
+        await _start_jobs()
+
+    async def _start_jobs():
         from app.services.virtualization_service import polling_loop
         app.state.virtualization_poller = asyncio.create_task(polling_loop())
         from app.services import controller_recovery
@@ -323,7 +337,8 @@ def create_app() -> FastAPI:
         from app.services.report_scheduler import report_scheduler_loop
         app.state.report_scheduler = asyncio.create_task(report_scheduler_loop())
         # APM OTLP fallback receiver: buffered batch writer to ClickHouse apm_spans.
-        await apm_ingest_api.start_batch_writer()
+        if not local_node():
+            await apm_ingest_api.start_batch_writer()
         # APM service registry: upsert apm_services + denormalise health from RED.
         app.state.apm_service_registry = asyncio.create_task(apm_services_api.apm_service_registry_loop())
         # APM service graph: incremental parent/child rollup so the service map
@@ -415,6 +430,13 @@ def create_app() -> FastAPI:
 
     @app.on_event("shutdown")
     async def _stop_background_tasks():
+        if getattr(app.state, "ha_loop", None):
+            app.state.ha_loop.cancel()
+            await asyncio.gather(app.state.ha_loop, return_exceptions=True)
+            await apm_ingest_api.stop_batch_writer()
+            if watchdog := getattr(app.state, "loop_watchdog", None):
+                watchdog.stop()
+            return
         watchdog = getattr(app.state, "loop_watchdog", None)
         if watchdog:
             watchdog.stop()
@@ -436,6 +458,8 @@ def create_app() -> FastAPI:
         except Exception:
             logging.getLogger(__name__).exception("Could not record graceful monitoring interruption")
 
+    if local_node():
+        app.state.start_ha_jobs = _start_jobs
     return app
 
 

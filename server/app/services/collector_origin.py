@@ -2,13 +2,21 @@
 import hashlib
 import hmac
 from ipaddress import ip_address
+import os
 import time
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
-from app.services.sensor_rate_limit import _redis_client
+from app.services.sensor_rate_limit import HA_CACHE_RETRY_S, _redis_client
+
+
+def _lease_unavailable():
+    # A quota timeout can open the same cache circuit before registration.
+    # Keep the worker's single retry outside that interval and inside its grant.
+    headers = {"Retry-After": str(HA_CACHE_RETRY_S)} if os.getenv("ZENPLUS_HA_NODE") else None
+    return HTTPException(503, "Collector origin service unavailable", headers=headers)
 
 
 async def register(sid, epoch, bearer):
@@ -16,11 +24,11 @@ async def register(sid, epoch, bearer):
     derived = hmac.digest(bearer.encode(), f"agent-origin-v1:{epoch}".encode(), "sha256")
     client = await _redis_client()
     if not client:
-        raise HTTPException(503, "Collector origin service unavailable")
+        raise _lease_unavailable()
     try:
         await client.set(f"collector-origin:{sid}:{epoch}", derived.hex(), ex=45)
     except Exception:
-        raise HTTPException(503, "Collector origin service unavailable") from None
+        raise _lease_unavailable() from None
 
 
 async def verified_origin(request, db, direct, agent=None):

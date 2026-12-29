@@ -552,7 +552,7 @@ def _read_app_names() -> dict[int, tuple[str, str]]:
     try:
         res = _names_client().query(
             "SELECT app_id, argMax(name, updated_at) AS n, argMax(category, updated_at) AS c "
-            "FROM zenplus.flow_app_names WHERE app_id != 0 GROUP BY app_id HAVING n != ''",
+            "FROM flow_app_names WHERE app_id != 0 GROUP BY app_id HAVING n != ''",
             settings={"max_execution_time": NAMES_QUERY_BUDGET_S},
         )
     except Exception:

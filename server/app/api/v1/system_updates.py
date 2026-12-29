@@ -726,6 +726,9 @@ async def install_update(body: InstallUpdateRequest,
                          user: User = Depends(require_admin_user),
                          db: AsyncSession = Depends(get_db)):
     """Queue only the currently offered path explicitly selected by an admin."""
+    from app.services.site_ha import local_node
+    if local_node():
+        raise HTTPException(409, detail="A paired controller requires coordinated maintenance.")
     if not _registration_is_valid():
         raise HTTPException(status_code=400, detail='Appliance is not registered')
     if _updater_service_is_running():

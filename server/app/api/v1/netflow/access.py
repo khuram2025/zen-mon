@@ -618,7 +618,11 @@ def _on_commit(conn):
 
 
 def _on_rollback(conn):
-    conn.info.pop(_DIRTY_KEY, None)
+    # Accessing .info on an invalidated transaction attempts a reconnect
+    # during rollback and masks the original disconnect. Its pool metadata
+    # is already discarded along with the physical connection.
+    if not conn.invalidated and not conn.closed:
+        conn.info.pop(_DIRTY_KEY, None)
 
 
 def _install_engine_hooks() -> None:

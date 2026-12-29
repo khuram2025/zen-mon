@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
+import os
 import time
 
 from fastapi import HTTPException
@@ -10,9 +11,16 @@ from fastapi import HTTPException
 from app.core.config import get_settings
 
 _WINDOW_S = 60
+HA_CACHE_RETRY_S = 1
 _buckets: dict[str, deque[float]] = defaultdict(deque)
 _redis = None
 _redis_disabled_until = 0.0
+
+
+def _retry_at():
+    # Paired agent leases renew every ten seconds. A 30-second circuit break
+    # after the cache election would suppress three successive renewals.
+    return time.monotonic() + (HA_CACHE_RETRY_S if os.getenv("ZENPLUS_HA_NODE") else 30)
 
 
 async def _redis_client():
@@ -29,7 +37,7 @@ async def _redis_client():
                 socket_timeout=0.15,
             )
         except Exception:
-            _redis_disabled_until = time.monotonic() + 30
+            _redis_disabled_until = _retry_at()
             return None
     return _redis
 
@@ -71,5 +79,5 @@ async def enforce_sensor_quota(scope: str, identity: str, *, amount: int, limit:
         except HTTPException:
             raise
         except Exception:
-            _redis_disabled_until = time.monotonic() + 30
+            _redis_disabled_until = _retry_at()
     _fallback(key, amount, limit)
