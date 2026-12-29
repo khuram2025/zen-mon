@@ -16,7 +16,10 @@ def main() -> int:
     manifest = json.loads((CODE.parent / 'manifest.json').read_text())
     previous = os.umask(0o077)
     try:
-        backup = create_transaction_backup(manifest['update_id'])
+        linux = manifest.get('linux_agent_package')
+        backup = create_transaction_backup(
+            manifest['update_id'], linux_package=linux['file_name'] if linux else None
+        )
     finally:
         os.umask(previous)
     print('Completed OTA backup:', backup.name)

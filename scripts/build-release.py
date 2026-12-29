@@ -44,7 +44,7 @@ import unified_release  # noqa: E402
 import platform_release  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from updater.code_inventory import write_payload_manifest  # noqa: E402
+from updater.code_inventory import HA_RELEASE_FILES, write_payload_manifest  # noqa: E402
 import release_source  # noqa: E402  (imports updater.package_trust, so the repo root must be on sys.path)
 from release_source import INVENTORY_EXCLUDED, INVENTORY_KEY  # noqa: E402,F401
 
@@ -73,28 +73,7 @@ CODE_FILES = [
     "bin/zenplus-management", "bin/zenplus-apply-ntp.sh",
     "bin/first-boot-init.sh", "bin/wait-for-deps.sh", "bin/expand-storage.sh",
     "bin/verify-ship-ready.sh",
-    # Ship only reviewed HA helpers. Do not own appliance-local settings or enable units.
-    "appliance/ha/agent_route.py",
-    "appliance/ha/analytics_profile.py",
-    "appliance/ha/analytics_schema.py",
-    "appliance/ha/bind-site.sql",
-    "appliance/ha/cache_proxy.py",
-    "appliance/ha/cache_recovery.py",
-    "appliance/ha/cache_start.py",
-    "appliance/ha/cell.py",
-    "appliance/ha/database_profile.py",
-    "appliance/ha/replication-health.sql",
-    "appliance/ha/rolling.py",
-    "appliance/ha/stage_migration.py",
-    "appliance/ha/udp_handoff.py",
-    "appliance/ha/voters.py",
-    "appliance/ha/worker-ready.conf",
-    "appliance/ha/worker_ready.py",
-    "appliance/ha/zenha-api.service.d/shutdown.conf",
-    "appliance/ha/zenha-jobs.service",
-    "appliance/ha/zenha-proxy.service.d/election.conf",
-    "appliance/ha/zenha-redis.service.d/recovery.conf",
-    "appliance/ha/zenha-voters.service",
+    *HA_RELEASE_FILES,
 ]
 # Files earlier releases shipped and this one deletes. They stay in the signed
 # inventory's managed_files (but not in the payload), so apply_code removes

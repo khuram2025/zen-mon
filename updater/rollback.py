@@ -6,6 +6,7 @@ import json
 import gzip
 import logging
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from .code_inventory import (
     DEFAULT_MANAGED_FILES,
     DEFAULT_MANAGED_ROOTS,
+    HA_RELEASE_FILES,
     DEFAULT_PRESERVE_PATHS,
     remove_stale_managed_files,
 )
@@ -35,7 +37,7 @@ SENSOR_RELEASE_FILES = tuple(
     "artifacts/sensors/bin/linux-amd64/" + name
     for name in ("zenplus-sensor", "zenplus-sensor.sha256", "manifest.json", "manifest.json.sig")
 )
-BACKUP_MANAGED_FILES = (*DEFAULT_MANAGED_FILES, *SENSOR_RELEASE_FILES)
+BACKUP_MANAGED_FILES = (*DEFAULT_MANAGED_FILES, *SENSOR_RELEASE_FILES, *HA_RELEASE_FILES)
 BACKUP_TARGETS = [*BACKUP_MANAGED_ROOTS, *BACKUP_MANAGED_FILES]
 
 # These paths contain appliance-local state and are neither replaced nor rolled
@@ -79,7 +81,19 @@ def _backup_filter(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
     return member
 
 
-def create_backup(backup_dir: str, version: str, include_db: bool = True) -> str:
+def _linux_release_files(name: str | None) -> tuple[str, ...]:
+    # Startup scans the store for the newest Linux package. Leaving a newly
+    # published pair there would promote it again after a database restore.
+    if name is None:
+        return ()
+    if not re.fullmatch(r"zenplus-agent-[0-9]+\.[0-9]+\.[0-9]+\.tar\.gz", name):
+        raise ValueError("Invalid release Linux package name")
+    path = "artifacts/agents/linux/" + name
+    return (path, path + ".sig")
+
+
+def create_backup(backup_dir: str, version: str, include_db: bool = True, *,
+                  linux_package: str | None = None) -> str:
     """Create a pre-update backup.
 
     Returns the backup directory path.
@@ -93,11 +107,20 @@ def create_backup(backup_dir: str, version: str, include_db: bool = True) -> str
     if version_file.exists():
         shutil.copy2(version_file, backup_path / "version.txt")
 
+    linux_files = _linux_release_files(linux_package)
+    # Explicit entries must be files, never a directory of local state.
+    for relative in (*HA_RELEASE_FILES, *linux_files):
+        path = ZENPLUS_DIR / relative
+        if any((ZENPLUS_DIR / parent).is_symlink() for parent in Path(relative).parents):
+            raise ValueError(f"Invalid release file parent: {relative}")
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise ValueError(f"Invalid release file: {relative}")
+
     # Create code archive
     logger.info("Creating code backup ...")
     code_archive = backup_path / "code.tar.gz"
     with tarfile.open(code_archive, "w:gz") as tar:
-        for target in BACKUP_TARGETS:
+        for target in (*BACKUP_TARGETS, *linux_files):
             target_path = ZENPLUS_DIR / target
             if target_path.exists():
                 tar.add(str(target_path), arcname=target, filter=_backup_filter)
@@ -113,7 +136,7 @@ def create_backup(backup_dir: str, version: str, include_db: bool = True) -> str
         json.dumps({
             "format_version": BACKUP_MANIFEST_VERSION,
             "managed_roots": list(BACKUP_MANAGED_ROOTS),
-            "managed_files": list(BACKUP_MANAGED_FILES),
+            "managed_files": [*BACKUP_MANAGED_FILES, *linux_files],
             "preserve_paths": list(BACKUP_PRESERVE_PATHS),
             "files": archived_files,
         }, indent=2, sort_keys=True) + "\n",
