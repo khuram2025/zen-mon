@@ -7,9 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from ..unit_safety import check_unit_targets
-
 from ..executor import step_handler
+from ..unit_safety import check_unit_targets
 
 logger = logging.getLogger("zenplus.updater")
 
@@ -29,14 +28,14 @@ def install_systemd(step: dict, extract_dir: str, cfg) -> None:
     unit_name = os.path.basename(src_path)
     dest_path = os.path.join(SYSTEMD_DIR, unit_name)
 
-    check_unit_targets([step], directory=Path(SYSTEMD_DIR))
+    check_unit_targets([{**step, "type": "install_systemd"}], directory=Path(SYSTEMD_DIR))
     fd, temporary = tempfile.mkstemp(prefix=".zenplus-unit-", dir=SYSTEMD_DIR)
     try:
         with os.fdopen(fd, "wb") as dst, open(src_path, "rb") as src:
             shutil.copyfileobj(src, dst)
             os.fchmod(dst.fileno(), 0o644)
             os.fsync(dst.fileno())
-        check_unit_targets([step], directory=Path(SYSTEMD_DIR))
+        check_unit_targets([{**step, "type": "install_systemd"}], directory=Path(SYSTEMD_DIR))
         os.replace(temporary, dest_path)
     finally:
         Path(temporary).unlink(missing_ok=True)

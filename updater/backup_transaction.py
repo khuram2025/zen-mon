@@ -25,12 +25,13 @@ def _marker(update_id: str) -> Path:
         raise ValueError('A signed update identifier is required')
     return TRANSACTIONS / (hashlib.sha256(update_id.encode()).hexdigest() + '.json')
 
-def create_transaction_backup(update_id: str) -> Path:
+def create_transaction_backup(update_id: str, *, linux_package: str | None = None) -> Path:
     _prepare()
     marker = _marker(update_id)
     # A retry must not recover a stale successful attempt if its own backup fails.
     marker.unlink(missing_ok=True)
-    backup = Path(create_backup(str(BACKUPS), 'current', include_db=True))
+    backup = Path(create_backup(str(BACKUPS), 'current', include_db=True,
+                                linux_package=linux_package))
     for required in ('code.tar.gz', 'pg_dump.sql.gz', 'version.txt'):
         if not (backup / required).is_file():
             raise RuntimeError('OTA backup is incomplete')

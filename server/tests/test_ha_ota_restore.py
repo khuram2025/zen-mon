@@ -80,3 +80,30 @@ def test_unit_install_keeps_local_link_and_replaces_regular_file(tmp_path, monke
     assert dst.read_bytes() == (tmp_path / step["source"]).read_bytes()
     assert dst.stat().st_ino != inode and dst.stat().st_mode & 0o777 == 0o644
     assert mock.call_count == 2
+
+
+@pytest.mark.parametrize("already_present", [False, True])
+def test_restore_linux_package_selection_without_changing_history(tmp_path, monkeypatch, already_present):
+    installed = tmp_path / "appliance"
+    store = installed / "artifacts/agents/linux"
+    store.mkdir(parents=True)
+    old = store / "zenplus-agent-1.19.7.tar.gz"
+    old.write_bytes(b"existing")
+    incoming = "zenplus-agent-1.19.8.tar.gz"
+    files = (store / incoming, store / (incoming + ".sig"))
+    if already_present:
+        for path in files:
+            path.write_bytes(b"original")
+    monkeypatch.setattr(rollback, "ZENPLUS_DIR", installed)
+    backups = tmp_path / "backups"
+    chosen = Path(rollback.create_backup(
+        str(backups), "current", include_db=False, linux_package=incoming))
+    for path in files:
+        path.write_bytes(b"new")
+    rollback.restore_backup(str(backups), selected_backup=chosen)
+    assert old.read_bytes() == b"existing"
+    for path in files:
+        if already_present:
+            assert path.read_bytes() == b"original"
+        else:
+            assert not path.exists()
