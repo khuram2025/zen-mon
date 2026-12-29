@@ -411,6 +411,7 @@ export const NAV_GROUPS: NavGroup[] = [
           settingsTab('updates', 'Updates', Download, 'system.admin'),
           // The appliance's own health and its storage; the address keeps the tab's old name.
           settingsTab('storage', 'System status', ServerCog, 'system.admin'),
+          settingsTab('ha', 'High availability', Activity, 'system.admin'),
           settingsTab('sensors', 'Sensors', Plug, 'settings.manage'),
           settingsTab('mibs', 'MIB Library', Upload, 'settings.manage'),
           settingsTab('support', 'Support', LifeBuoy, 'system.admin'),
